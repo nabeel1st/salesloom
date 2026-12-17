@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rfp-bid-engine"
+version = "2.0.0"
+description = "Local-first Opportunity Qualification & Dual-Proposal Engine built on Python & OpenClaw"
+requires-python = ">=3.11"
+dependencies = [
+  "pyyaml>=6.0.1",
+  "pydantic>=2.7.0",
+  "sqlalchemy>=2.0.0",
+  "pymupdf>=1.24.0",
+  "python-docx>=1.1.0",
+  "openpyxl>=3.1.2",
+  "lancedb>=0.12.0",
+  "fastembed>=0.3.4",
+  "rank-bm25>=0.2.2",
+  "watchdog>=4.0.0",
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.32.0",
+  "python-multipart>=0.0.12",
+  "playwright>=1.45.0",
+  "beautifulsoup4>=4.12.0",
+  "httpx>=0.27.0",
+  "ddgs>=9.0.0",
+  "mcp>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2.0",
+]
+
+[tool.setuptools]
+packages = ["server", "server.mcp", "engines", "engines.discovery", "engines.discovery.core", "engines.discovery.agent", "engines.rag", "engines.rag.core", "engines.qualifier", "engines.qualifier.core"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"

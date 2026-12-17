@@ -1,0 +1,68 @@
+# Critical Engine Settings Only (Editable keywords/WAF lists live in config/dictionaries.yaml; Sites live in config/sources.yaml)
+
+storage:
+  tenders_dir: "engines/discovery/data"
+  archives_subdir: "portals"
+  recipes_subdir: "recipes"
+  filtered_subdir: "filtered"
+  logs_subdir: "logs"
+  database_filename: "discovery.db"
+
+files:
+  sources_file: "engines/discovery/config/sources.yaml"
+  dictionaries_file: "engines/discovery/config/dictionaries.yaml"
+  credentials_file: "engines/discovery/config/credentials.json"   # Gitignored optional login credentials
+  custom_sources_file: "engines/discovery/config/custom_sources.json"
+
+agent_scout:
+  driver: "groq-direct"             # Registry key: groq-direct | openclaw | custom registered driver
+  agent_id: "rfp-discovery-scout"
+  search_provider: "ddgs"           # Registry key: ddgs | custom registered search provider
+  max_steps: 12
+  max_pages_per_portal: 5
+  max_detail_fetches: 45
+  web_search_max_results: 10
+  compact_dom_max_chars: 8000
+  compact_dom_max_rows: 25
+
+crawling:
+  fetcher_chain:                    # Ordered PageFetcherRegistry keys
+    - "playwright"
+    - "httpx"
+  max_concurrent_portals: 3
+  request_delay_seconds: 1.5
+  page_timeout_ms: 25000
+  http_timeout_seconds: 20
+  max_attachment_bytes: 26214400  # 25 MB aligned with API upload ceiling
+  preserve_previous_on_failure: true
+  preserve_existing_tenders: true   # Incremental sweeps must never discard earlier discovered tenders
+  default_sweep_window: "all"       # Default time window: today | week | month | all
+  block_heavy_browser_assets: true
+  snapshot_enabled: true            # Store gzip HTML snapshots under engines/discovery/data/snapshots/
+  snapshot_subdir: "snapshots"
+  detail_enrichment_enabled: true   # Selectively fetch detail pages for incomplete non-excluded rows
+  detail_enrichment_delay_seconds: 0.75
+
+level1_domain_filter:
+  active_filters:                   # Ordered RelevanceFilterRegistry pipeline keys
+    - "keyword_l1"
+  skip_expired_deadlines: true
+  enable_semantic: true             # Reuse cached BAAI/bge-small-en-v1.5 offline embeddings
+  selective_llm_enabled: false      # Opt-in selective LLM disambiguation strictly for borderline rows
+  provisional_thresholds:
+    thresholds_validated: false     # Calibrated against live 14-portal sweep before formal labelled benchmark
+    semantic_candidate_min: 0.74
+    semantic_review_min: 0.68
+    capability_candidate_min: 0.45
+    hybrid_candidate_min: 0.45
+    hybrid_review_min: 0.25
+
+# Note: Stage 2 Company Fit, PDF OCR & Gate 1 Go/No-Go belong strictly to `engines/qualifier/`.
+
+handoff:
+  max_auto_qualify_per_run: 5       # Safety cap for human-approved batch qualification runs
+  require_local_attachment: true    # Skip listings without a verified downloaded PDF/DOCX/XLSX
+
+retention:
+  max_age_days: 30                  # Ask permission before pruning unpromoted sweeps older than 30 days
+  snooze_days: 30                   # Keep older sweeps for another 30 days when user approves retention

@@ -1,0 +1,70 @@
+# Qualifier Module Configuration — Verbatim Doc Reader, Qwen 3.6 Settings & Red-Flag Rules
+doc_reader:
+  cache_dir: "engines/qualifier/data/.cache"
+  supported_extensions:
+    - ".pdf"
+    - ".docx"
+    - ".xlsx"
+    - ".md"
+    - ".txt"
+
+vision_ocr:
+  enabled: true
+  mode: "smart_hybrid"
+  model: "qwen/qwen3.6-27b"
+  dpi: 180
+  max_images_per_request: 3
+  max_vlm_pages_per_pdf: 100  # was 25: a hard cap silently dropped the Bid Data Sheet / BOQ pages of 79-page tenders
+  sparse_chars_threshold: 120
+  image_area_trigger_ratio: 0.12
+  garble_ratio_threshold: 0.10
+  vector_drawings_threshold: 40
+
+large_doc_distiller:
+  enabled: true
+  threshold_chars: 32000
+  window_chars: 12000
+  model_role: "gate1_qualifier"
+
+qualification:
+  traffic_lights:
+    GREEN: "Verified match with local knowledge base citation"
+    YELLOW: "Missing company evidence — requires human input"
+    RED: "Hard capability, capacity, or policy mismatch"
+
+  mandatory_keywords:
+    - "must"
+    - "shall"
+    - "mandatory"
+    - "required"
+    - "minimum"
+  desirable_keywords:
+    - "should"
+    - "preferred"
+    - "desirable"
+    - "optional"
+    - "nice to have"
+
+# Configurable Red-Flag Metadata (populate specific thresholds once department shares rules)
+red_flag_rules:
+  enabled: true
+  rules: []
+
+override_governance:
+  allow_force_override: true
+  require_risk_acknowledged_flag: true
+  require_citations_for_green: true
+
+context_pack:
+  max_pack_tokens: 14000
+  max_mandatory_reqs: 25
+  max_desirable_reqs: 10
+  max_tables: 8
+  top_k_per_lens: 4
+  use_reranker: false             # Flip true when GPU or >=16 GB RAM is available; RRF + canonical 1.35x runs in <1s on CPU
+  rag_lenses:
+    statutory_legal: "SECP incorporation years NTN STRN ATL PST PRA SRB KPRA PEC PSEB registration non-blacklisting"
+    financial_capacity: "audited financial statements net turnover FY2024 FY2025 working capital equity net worth"
+    capabilities_and_certs: "core technical capabilities ISO certifications OEM partnerships stack delivery"
+    past_performance: "comparable past performance projects contracts work orders completion certificates"
+    exclusions_and_readiness: "readiness checklist missing OCR pending commercial rate card exclusions"

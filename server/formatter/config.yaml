@@ -1,0 +1,17 @@
+# Formatter Module Configuration — Styling, Branding & Split .docx Export
+# Update ONLY this file and drop master_template.docx in company_data/templates/ once branding arrives.
+
+export:
+  split_documents: true
+  business_filename: "Business_Proposal.docx"
+  technical_filename: "Technical_Proposal.docx"
+  strip_internal_risk_banners: true
+
+branding:
+  template_path: "company_data/templates/master_template.docx"  # Falls back to clean default if missing
+  company_name: "Your Company Name"
+  primary_color_hex: "1B365D"
+  accent_color_hex: "2B6CB0"
+  font_family: "Calibri"
+  body_font_size_pt: 11
+  include_cover_page: true

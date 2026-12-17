@@ -1,0 +1,179 @@
+# Dynamic Procurement Portal Registry (Add / Remove / Toggle sites cleanly)
+# Schema (`PortalSourceCatalog` in schemas.py):
+#   schema_version: 1
+#   sources:
+#     - portal_id: "<unique-slug>"
+#       label: "<Human Display Name>"
+#       province: "Federal | Punjab | Sindh | Khyber Pakhtunkhwa | AJK | ..."
+#       source_url: "https://..."
+#       fetch_method: "playwright | httpx"
+#       auth_mode: "public | optional_download_login | credentials"
+#       enabled: true | false
+#       preserve_previous_on_failure: true | false
+#       allowed_domains: ["example.gov.pk"]
+#       credential_ref: null  # Optional key matching gitignored credentials.json
+
+schema_version: 1
+sources:
+  - portal_id: "punjab-eproc"
+    label: "Punjab e-Procurement"
+    province: "Punjab"
+    source_url: "https://eproc.punjab.gov.pk/ActiveTenders.aspx"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "eproc.punjab.gov.pk"
+
+  - portal_id: "ppra-federal"
+    label: "PPRA Federal EPMS"
+    province: "Federal"
+    source_url: "https://epms.ppra.gov.pk/public/tenders/active-tenders"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "epms.ppra.gov.pk"
+
+  - portal_id: "epads-federal"
+    label: "EPADS Federal"
+    province: "Federal"
+    source_url: "https://epads.gov.pk/?jurisdiction=federal"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "epads.gov.pk"
+      - "pa.epads.gov.pk"
+      - "vendors.epads.gov.pk"
+
+  - portal_id: "moitt"
+    label: "Ministry of IT & Telecom"
+    province: "Federal"
+    source_url: "https://moitt.gov.pk/Tenders"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "moitt.gov.pk"
+
+  - portal_id: "kppra-kpk"
+    label: "KPPRA Khyber Pakhtunkhwa"
+    province: "Khyber Pakhtunkhwa"
+    source_url: "https://kppra.gov.pk/activetenders"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "kppra.gov.pk"
+      - "www.kppra.gov.pk"
+
+  - portal_id: "ajkppra"
+    label: "AJK PPRA"
+    province: "AJK"
+    source_url: "https://www.ajkppra.gov.pk/advertisements.php"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "www.ajkppra.gov.pk"
+
+  - portal_id: "sbp"
+    label: "State Bank of Pakistan"
+    province: "Federal"
+    source_url: "https://www.sbp.org.pk/tenders/2026/2026.asp"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    portal_category: "public"
+    health_flag: "flagged"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "www.sbp.org.pk"
+
+  - portal_id: "nbp"
+    label: "National Bank of Pakistan"
+    province: "Federal"
+    source_url: "https://www.nbp.com.pk/TENDER/Tenders.aspx?t=all"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "www.nbp.com.pk"
+
+  - portal_id: "bop"
+    label: "Bank of Punjab"
+    province: "Punjab"
+    source_url: "https://www.bop.com.pk/Tender%20Notice"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    portal_category: "public"
+    health_flag: "flagged"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "www.bop.com.pk"
+
+  - portal_id: "bok"
+    label: "Bank of Khyber"
+    province: "Khyber Pakhtunkhwa"
+    source_url: "https://bok.com.pk/downloads?field_city_target_id=137"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "bok.com.pk"
+
+  - portal_id: "sindh-bank"
+    label: "Sindh Bank"
+    province: "Sindh"
+    source_url: "https://www.sindhbank.com.pk/tenders/"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "www.sindhbank.com.pk"
+
+  - portal_id: "ztbl"
+    label: "Zarai Taraqiati Bank (ZTBL)"
+    province: "Federal"
+    source_url: "https://ztbl.com.pk/tenders-eoi/"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "ztbl.com.pk"
+
+  - portal_id: "fwbl"
+    label: "First Women Bank Limited"
+    province: "Federal"
+    source_url: "https://fwbl.com.pk/tenders/"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "fwbl.com.pk"
+
+  - portal_id: "ppcbl"
+    label: "Punjab Provincial Cooperative Bank"
+    province: "Punjab"
+    source_url: "https://ppcbl.com.pk/media/ads"
+    fetch_method: "playwright"
+    auth_mode: "public"
+    portal_category: "public"
+    health_flag: "flagged"
+    enabled: true
+    preserve_previous_on_failure: true
+    allowed_domains:
+      - "ppcbl.com.pk"

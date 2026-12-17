@@ -1,0 +1,37 @@
+# Global Configuration — rfp-bid-engine
+system:
+  name: "rfp-bid-engine"
+  version: "2.0.0"
+  environment: "local"
+
+llm:
+  provider: "groq"
+  mode: "groq-direct" # groq-direct | openclaw
+  default_model: "qwen/qwen3.6-27b"
+  modules:
+    module1_qualifier: "qwen/qwen3.6-27b"
+    module2_analysis: "openai/gpt-oss-120b"
+  models:
+    vision_reader: "qwen/qwen3.6-27b"
+    gate1_qualifier: "qwen/qwen3.6-27b"
+    deep_drafting: "openai/gpt-oss-120b"
+  tier_profile: "developer" # developer (paid tier: 250K TPM, parallel) | free
+  temperature: 0.1
+  max_chunk_tokens: 48000
+
+paths:
+  authoritative_dir: "engines/rag/data/authoritative"
+  knowledge_base_dir: "engines/rag/data/historical"
+  templates_dir: "company_data/templates"
+  index_dir: "engines/rag/data/.index"
+  workspaces_dir: "workspaces"
+  tenders_dir: "engines/discovery/data"
+
+modules:
+  enabled:
+    - core
+    - discovery
+    - knowledge
+    - qualifier
+    - orchestrator
+    - formatter

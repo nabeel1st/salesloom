@@ -1,0 +1,33 @@
+# Core Module Configuration — Semantic Pipeline Stages, Gate Sign-Offs & Loop Caps
+pipeline:
+  stages:
+    - QUALIFICATION
+    - ANALYSIS
+    - MASTER_PLAN
+    - DRAFTING
+    - FINAL_REVIEW
+    - COMPLETED
+
+  # Non-gate work stages automatically advance upon clean completion
+  auto_advance_stages:
+    - ANALYSIS
+    - DRAFTING
+
+  # Bounded review cap between bid-architect and proposal-writer
+  max_architect_writer_loops: 2
+
+  # Require explicit human sign-off before advancing past these 3 gates
+  human_gates:
+    - QUALIFICATION
+    - MASTER_PLAN
+    - FINAL_REVIEW
+
+# Lifecycle hooks for plugging in future modules (e.g., pricing, notifications, CRM)
+# Format: "module.submodule:callable_name"
+hooks:
+  on_ingest: []
+  on_qualify:
+    - "engines.qualifier.core.validator:hook_validate_qualification"
+  on_plan: []
+  on_draft: []
+  on_export: []

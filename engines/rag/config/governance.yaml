@@ -1,0 +1,96 @@
+# Zero-Leakage PII Redaction & Sensitivity Tier Governance (`engines/rag/`)
+# Rules are loaded dynamically by PrivacyGuard — edit YAML here without modifying code.
+
+default_consumer_profile: "public_proposal"   # FAIL-CLOSED default for external/unspecified callers
+
+pii_rules:
+  sensitive_json_keys:
+    - "cnic"
+    - "passport"
+    - "passport_no"
+    - "bank_account"
+    - "personal_phone"
+    - "home_address"
+    - "ntn_password"
+    - "pin"
+  regex_placeholders:
+    - name: "cnic"
+      pattern: '\b\d{5}-\d{7}-\d\b'
+      placeholder: "[REDACTED-CNIC]"
+    - name: "pak_mobile"
+      pattern: '(?<!\d)(?:\+92[-\s]?|0)3\d{2}[-\s]?\d{7}\b'
+      placeholder: "[REDACTED-MOBILE]"
+    - name: "iban"
+      pattern: '\b[A-Z]{2}\d{2}[A-Z0-9]{10,28}\b'
+      placeholder: "[REDACTED-IBAN]"
+
+sensitivity_tiers:
+  public_proposal_safe:
+    rank: 0
+    index_mode: "full"
+  commercial_confidential:
+    rank: 1
+    index_mode: "full"
+  confidential_financial:
+    rank: 2
+    index_mode: "full"
+  internal_commercial_confidential:
+    rank: 2
+    index_mode: "full"
+  restricted_defense:
+    rank: 3
+    index_mode: "anonymize_details"
+    masked_fields:
+      - "client_name"
+      - "contract_reference"
+      - "geography"
+      - "file_name"
+      - "project_title"
+    placeholder_summary: "[RESTRICTED-DEFENSE-CAPABILITY: Verified defense/paramilitary delivery capability held; verbatim client identity, contract ref, and deployment details redacted by sensitivity governance.]"
+  restricted_official_secrets_act:
+    rank: 4
+    index_mode: "anonymize_strict"
+    masked_fields:
+      - "client_name"
+      - "contract_reference"
+      - "geography"
+      - "file_name"
+      - "project_title"
+      - "issuing_authority_or_client"
+      - "title"
+    placeholder_summary: "[RESTRICTED-OFFICIAL-SECRETS-ACT-1923: Verified sovereign public-sector engagement on record; client identity, project scope, and reference details strictly withheld under Official Secrets Act 1923 governance.]"
+
+consumer_profiles:
+  public_proposal:
+    description: "External client proposals & `.docx` deliverables — strictly public_proposal_safe only."
+    allowed_tiers:
+      - "public_proposal_safe"
+    anonymized_tiers: []
+    scrub_commercial_pricing: true
+    forbidden_output_terms:
+      - "Official Secrets Act"
+      - "sensitive_defense_network"
+
+  internal_qualification:
+    description: "Gate 1–3 analysts, Level 2 Discovery Fit & Bid Chat — allows verified financials/confidential contracts; restricted defense/OSA always anonymized."
+    allowed_tiers:
+      - "public_proposal_safe"
+      - "commercial_confidential"
+      - "confidential_financial"
+      - "internal_commercial_confidential"
+    anonymized_tiers:
+      - "restricted_defense"
+      - "restricted_official_secrets_act"
+    scrub_commercial_pricing: false
+
+  internal_kb_qa:
+    description: "Internal Company Knowledge Q&A — PII always redacted; restricted OSA/defense surfaced only in anonymized summary form."
+    allowed_tiers:
+      - "public_proposal_safe"
+      - "commercial_confidential"
+      - "confidential_financial"
+      - "internal_commercial_confidential"
+    anonymized_tiers:
+      - "restricted_defense"
+      - "restricted_official_secrets_act"
+    scrub_commercial_pricing: false

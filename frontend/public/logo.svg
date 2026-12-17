@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="rfpBrandGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+  </defs>
+  <rect width="36" height="36" rx="9" fill="url(#rfpBrandGrad)" />
+  <path d="M18 8.5L25.5 12.75V21.25L18 25.5L10.5 21.25V12.75L18 8.5Z" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" />
+  <circle cx="18" cy="17" r="2.5" fill="#FFFFFF" />
+</svg>

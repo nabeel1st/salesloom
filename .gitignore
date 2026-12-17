@@ -1,0 +1,97 @@
+# ============================================================
+# rfp-bid-engine — .gitignore (source code only; no secrets, data, DBs, scraped content)
+# ============================================================
+
+# ---------- Secrets & credentials (NEVER push) ----------
+.env
+.env.*
+!.env.example
+!frontend/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials*.json
+*secret*
+!**/*secret*.example
+token*.json
+cookies*.json
+*.cookies
+storage_state*.json
+engines/discovery/config/credentials.json
+company_data/
+
+# ---------- Runtime data, databases, logs ----------
+data/
+tenders/
+workspaces/
+server/data/
+engines/discovery/data/
+engines/rag/data/
+engines/data-ext/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+*.jsonl
+logs/
+uploads/
+exports/
+*.tmp
+*.bak
+
+# ---------- Not part of the public Module 1 push ----------
+tests/
+frontend/tests/
+scripts/
+docker-compose.yml
+docker-compose.*.yml
+compose.yml
+frontend/Dockerfile
+frontend/.dockerignore
+frontend/nginx.conf
+
+# ---------- Scraped / crawled content ----------
+**/portals/
+**/snapshots/
+**/scraped/
+**/crawl*/
+*.html.gz
+!frontend/index.html
+
+# ---------- Python ----------
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------- Node / frontend ----------
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# ---------- Editors / OS / tooling ----------
+.vscode/
+.idea/
+.claude/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

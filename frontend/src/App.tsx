@@ -1,0 +1,41 @@
+import ProjectWorkspace from './features/workspace/ProjectWorkspace';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { AuthPage } from './features/auth/AuthPage';
+import './styles/tokens.css';
+import './styles/layout.css';
+import './styles/components.css';
+import './styles/features.css';
+
+function AppContent() {
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="auth-splash-screen">
+        <div style={{ fontSize: '20px', fontWeight: 700, color: '#f8fafc', letterSpacing: '-0.02em' }}>
+          RFP Bid Studio
+        </div>
+        <div className="auth-splash-sub">Verifying bid workspace session…</div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <AuthPage />;
+  }
+
+  return <ProjectWorkspace />;
+}
+
+function App() {
+  return (
+    <ThemeProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </ThemeProvider>
+  );
+}
+
+export default App;

@@ -1,0 +1,20 @@
+# Orchestrator Module Configuration — Groq Direct (openai/gpt-oss-120b) & Optional OpenClaw
+orchestrator:
+  llm_mode: "groq-direct" # "groq-direct" | "openclaw"
+  model: "openai/gpt-oss-120b"
+  tier_profile: "developer" # "developer" (paid tier: 250K TPM, parallel) | "free"
+  temperature: 0.1
+  max_output_tokens: 8192
+  max_chunk_tokens: 48000
+  inter_chunk_delay_seconds: 0.0
+  agent_timeout_seconds: 300
+  parallel_stage2_analysts: true
+  parallel_stage3_drafts: true
+  max_architect_writer_loops: 2
+
+agents:
+  qualifier: "rfp-qualifier"
+  business_analyst: "rfp-business-analyst"
+  technical_analyst: "rfp-technical-analyst"
+  bid_architect: "rfp-bid-architect"
+  proposal_writer: "rfp-proposal-writer"

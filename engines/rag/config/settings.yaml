@@ -1,0 +1,47 @@
+# Core Settings — Local CPU Hybrid RAG & Level 2 Engine (`engines/rag/`)
+
+sync:
+  mode: "background_watch"        # background_watch | manual_batch
+  watch_poll_seconds: 3.0
+  authoritative_dir: "engines/rag/data/authoritative"
+  historical_dir: "engines/rag/data/historical"
+  index_dir: "engines/rag/data/.index"
+  ignore_suffixes:
+    - ".template.md"
+  supported_extensions:
+    - ".json"
+    - ".md"
+    - ".txt"
+    - ".pdf"
+    - ".docx"
+    - ".xlsx"
+
+embeddings:
+  provider: "fastembed"           # 100% local ONNX CPU embeddings
+  model_name: "BAAI/bge-small-en-v1.5"
+
+retrieval:
+  fusion: "rrf"                   # rrf | relative_score
+  rrf_k: 60
+  dense_top_k: 30
+  sparse_top_k: 30
+  canonical_multiplier: 1.35      # Priority boost for authoritative truth records
+  older_version_multiplier: 0.55  # Soft penalty for superseded / older versions
+  recency_half_life_days: 365
+  recency_min_weight: 0.72
+  default_top_k: 6
+  vector_weight: 0.6
+  bm25_weight: 0.4
+
+reranker:
+  enabled: true
+  provider: "fastembed"
+  model: "Xenova/ms-marco-MiniLM-L-6-v2"
+  top_n_candidates: 20
+  batch_size: 16
+  include_section: true
+
+context:
+  max_context_tokens: 3500
+  dedup_threshold: 0.85
+  ordering: "grouped"             # grouped | relevance
