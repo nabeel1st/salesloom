@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Dict, Optional
 
 from fastapi import Header, HTTPException
 
@@ -29,7 +29,6 @@ from server.core.env import load_dotenv_file
 load_dotenv_file(ROOT_DIR)
 
 ALLOWED_RFP_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".md", ".txt"}
-ALLOWED_KB_EXTENSIONS = {".json", ".pdf", ".docx", ".xlsx", ".md", ".txt"}
 ALLOWED_TEMPLATE_EXTENSIONS = {".docx"}
 ALLOWED_EDIT_EXTENSIONS = {".md"}
 MAX_RFP_UPLOAD_MB = max(1, int(os.environ.get("MAX_RFP_UPLOAD_MB", "25") or "25"))
@@ -76,3 +75,20 @@ def verify_internal_token(x_internal_token: Optional[str] = Header(default=None)
     expected = os.environ.get("INTERNAL_API_TOKEN", "").strip()
     if expected and x_internal_token != expected:
         raise HTTPException(status_code=403, detail="Invalid internal bridge token.")
+
+
+def require_permission(action: str) -> Callable[..., Dict[str, Any]]:
+    """Route dependency: the signed-in user, if their system role may perform `action` (server/core/permissions.yaml)."""
+
+    def check(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+        from server.api.routes.auth import get_optional_user
+        from server.core.permissions import is_allowed
+
+        user = get_optional_user(authorization)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Sign in required.")
+        if not is_allowed(user.get("system_role"), action):
+            raise HTTPException(status_code=403, detail=f"Your account may not perform '{action}' (admin only).")
+        return user
+
+    return check

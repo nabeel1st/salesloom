@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from 'react';
-import { askKnowledgeBase } from '../../api/knowledgeApi';
+import { askKnowledgeBase, knowledgeErrorText } from '../../api/knowledgeApi';
 import type { KbChatMessage } from '../knowledge/KnowledgeChatPanel';
 import { ChatCardHeader, type ChatCardMode, type RecentChatSummary } from './ChatCardHeader';
 import { ChatWindow } from './ChatWindow';
@@ -56,7 +56,7 @@ export function DualChatCard({
         },
       ]);
     } catch (err) {
-      setKbError(err instanceof Error ? err.message : 'Failed to query Company Knowledge Base');
+      setKbError(knowledgeErrorText(err));
     } finally {
       setKbSending(false);
     }

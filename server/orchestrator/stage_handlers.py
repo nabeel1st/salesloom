@@ -111,14 +111,14 @@ def _run_analysis(runner: OrchestratorRunner, ctx: StageExecutionContext) -> Lis
 
         biz_prompt = (
             f"Produce `02a_business_analysis.md` for RFP '{ctx.rfp_id}'. Include Commercial Structure, Value Proposition, "
-            "Applicable Case Studies (`[source: ...]`), SLA/Governance Risk Matrix, Effort & Staffing Model, and Missing Commercial Inputs.\n\n"
+            "Applicable Case Studies (`[evidence card id]`), SLA/Governance Risk Matrix, Effort & Staffing Model, and Missing Commercial Inputs.\n\n"
             f"### Gate 1 Qualification Overview\n{overview_text[:6000]}\n\n"
             f"### Company Knowledge Base Excerpts\n{biz_kb}\n\n"
             f"### RFP Findings\n{rfp_digest}"
         )
         tech_prompt = (
             f"Produce `02b_technical_analysis.md` for RFP '{ctx.rfp_id}'. Include Solution Architecture, Stack Justification, "
-            "Security & Compliance Controls (`[source: ...]`), Integration & Data Flow, Delivery Phasing, and Technical Risk/Placeholder register.\n\n"
+            "Security & Compliance Controls (`[evidence card id]`), Integration & Data Flow, Delivery Phasing, and Technical Risk/Placeholder register.\n\n"
             f"### Gate 1 Qualification Overview\n{overview_text[:6000]}\n\n"
             f"### Company Knowledge Base Excerpts\n{tech_kb}\n\n"
             f"### RFP Findings\n{rfp_digest}"
@@ -200,8 +200,8 @@ def _run_drafting(runner: OrchestratorRunner, ctx: StageExecutionContext) -> Lis
         parsed_text = parsed_abs.read_text(encoding="utf-8", errors="replace") if parsed_abs.is_file() else ""
         writer_sys = runner._load_agent_system_prompt("proposal_writer")
         arch_sys = runner._load_agent_system_prompt("bid_architect")
-        biz_kb = runner._gather_kb_context("executive summary company profile case studies SLA compliance", top_k=6, consumer_profile="public_proposal")
-        tech_kb = runner._gather_kb_context("technical architecture security ISO compliance delivery roadmap", top_k=6, consumer_profile="public_proposal")
+        biz_kb = runner._gather_kb_context("executive summary company profile case studies SLA compliance", top_k=6, profile="external")
+        tech_kb = runner._gather_kb_context("technical architecture security ISO compliance delivery roadmap", top_k=6, profile="external")
         rfp_audit_digest = (
             runner._prepare_rfp_context(
                 parsed_text,
@@ -225,7 +225,7 @@ def _run_drafting(runner: OrchestratorRunner, ctx: StageExecutionContext) -> Lis
                 f"- Write Business Proposal Markdown to: {biz_draft_abs}\n\n"
                 "Draft the complete Business Proposal (Executive Summary, Company Qualifications, "
                 "Relevant Case Studies, Delivery Governance, Commercial & SLA Alignment, Compliance Matrix) "
-                "using [source: ...] citations or [PLACEHOLDER: ...] tags. "
+                "using [evidence card id] citations or [PLACEHOLDER: ...] tags. "
                 "Write to the exact output path AND include the full Markdown in your final response."
             )
             tech_draft_prompt = (
@@ -237,7 +237,7 @@ def _run_drafting(runner: OrchestratorRunner, ctx: StageExecutionContext) -> Lis
                 f"- Write Technical Proposal Markdown to: {tech_draft_abs}\n\n"
                 "Draft the complete Technical Proposal (Technical Understanding, Solution Architecture, "
                 "Security & Compliance Controls, Implementation Roadmap, Team & Resource Plan, Risk Mitigation) "
-                "using [source: ...] citations or [PLACEHOLDER: ...] tags. "
+                "using [evidence card id] citations or [PLACEHOLDER: ...] tags. "
                 "Write to the exact output path AND include the full Markdown in your final response."
             )
             biz_stdout, tech_stdout = runner._run_dual_tasks(
@@ -252,7 +252,7 @@ def _run_drafting(runner: OrchestratorRunner, ctx: StageExecutionContext) -> Lis
             biz_prompt = (
                 f"Draft Stage 4 Business Proposal (`04_business_draft.md`, pass {loop_idx}/{runner.max_loops}) for RFP '{ctx.rfp_id}'.\n"
                 "Include: Executive Summary, Company Qualifications, Relevant Case Studies, Delivery Governance, "
-                "Commercial & SLA Alignment, Compliance Matrix. Use `[source: ...]` citations or `[PLACEHOLDER: ...]` tags.\n\n"
+                "Commercial & SLA Alignment, Compliance Matrix. Use `[evidence card id]` citations or `[PLACEHOLDER: ...]` tags.\n\n"
                 f"### Master Plan\n{plan_text[:6500]}\n\n"
                 f"### Business Analysis\n{biz_analysis_text[:7000]}\n\n"
                 f"### Company Knowledge Base Excerpts\n{biz_kb}{rev_block}"
@@ -260,7 +260,7 @@ def _run_drafting(runner: OrchestratorRunner, ctx: StageExecutionContext) -> Lis
             tech_prompt = (
                 f"Draft Stage 4 Technical Proposal (`04_technical_draft.md`, pass {loop_idx}/{runner.max_loops}) for RFP '{ctx.rfp_id}'.\n"
                 "Include: Technical Understanding, Solution Architecture, Security & Compliance Controls, "
-                "Implementation Roadmap, Team & Resource Plan, Risk Mitigation. Use `[source: ...]` citations or `[PLACEHOLDER: ...]` tags.\n\n"
+                "Implementation Roadmap, Team & Resource Plan, Risk Mitigation. Use `[evidence card id]` citations or `[PLACEHOLDER: ...]` tags.\n\n"
                 f"### Master Plan\n{plan_text[:6500]}\n\n"
                 f"### Technical Analysis\n{tech_analysis_text[:7000]}\n\n"
                 f"### Company Knowledge Base Excerpts\n{tech_kb}{rev_block}"

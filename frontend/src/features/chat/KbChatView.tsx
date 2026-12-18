@@ -17,26 +17,26 @@ import { ChatInput } from './ChatInput';
 
 const KB_STARTERS = [
   {
-    label: 'Verify Company Certifications',
-    prompt: 'List our active certifications, compliance attestations, and any compliance exclusions.',
+    label: 'Registrations & Certifications',
+    prompt: 'Which registrations and certifications do we hold, and when do they expire?',
     icon: FiAward,
     tone: 'purple',
   },
   {
-    label: 'Engineering Headcount & Hubs',
-    prompt: 'What is our verified engineering headcount, delivery hubs, and core technical roles?',
+    label: 'Key Personnel',
+    prompt: 'Which key personnel roles and qualifications do we have?',
     icon: FiUsers,
     tone: 'blue',
   },
   {
-    label: 'Commercial & SLA Guardrails',
-    prompt: 'Summarize our commercial boundaries, minimum contract values, payment terms, and liability caps.',
+    label: 'Capability Domains',
+    prompt: 'What are our main capability domains and technologies?',
     icon: FiShield,
     tone: 'emerald',
   },
   {
-    label: 'Past Case Studies & Experience',
-    prompt: 'Summarize our verified past case studies and reference engagements relevant to enterprise RFP bids.',
+    label: 'Comparable Past Projects',
+    prompt: 'Which past projects are comparable to a bank data center refresh?',
     icon: FiLayers,
     tone: 'amber',
   },
@@ -71,7 +71,7 @@ export function KbChatView({
           <section className="home-empty-welcome">
             <h2 className="home-empty-title">Ask Verified Company Knowledge</h2>
             <p className="home-empty-subtitle">
-              Query your authoritative standards, certifications, case studies, and commercial guardrails with source citations.
+              Answers come only from the company data pack, citing the evidence cards they use (admin only).
             </p>
             <div className="home-starter-grid">
               {KB_STARTERS.map((starter) => {
@@ -125,23 +125,15 @@ export function KbChatView({
                         </div>
                         {isOpen && (
                           <div className="kb-citations-stack">
-                            {citations.map((hit, idx) => {
-                              const shortFile = hit.source_file.split('/').pop() || hit.source_file;
-                              return (
-                                <div key={`${msg.id}-cit-${idx}`} className="kb-hit-card">
-                                  <div className="kb-hit-top">
-                                    <span className="kb-hit-source">
-                                      {shortFile} • {hit.section_path} ({hit.page_or_row})
-                                    </span>
-                                    <span className="surface-row-meta">
-                                      {hit.doc_version ? `${hit.doc_version} • ` : ''}
-                                      {hit.is_canonical ? 'Authoritative Standard' : 'Historical Reference'}
-                                    </span>
-                                  </div>
-                                  <p className="kb-hit-snippet">{hit.snippet}</p>
+                            {citations.map((hit, idx) => (
+                              <div key={`${msg.id}-cit-${idx}`} className="kb-hit-card">
+                                <div className="kb-hit-top">
+                                  <span className="kb-hit-source">{hit.section_path}</span>
+                                  <span className="surface-row-meta">evidence: {hit.page_or_row || 'none'}</span>
                                 </div>
-                              );
-                            })}
+                                <p className="kb-hit-snippet">{hit.snippet}</p>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>

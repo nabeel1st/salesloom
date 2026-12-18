@@ -7,11 +7,11 @@
 ## 2. Inputs
 - Gate 1 Qualification Output: `<workspace_abs>/artifacts/01_overview_and_gaps.md`
 - Parsed RFP Markdown: `<workspace_abs>/artifacts/00_parsed_rfp.md`
-- Local hybrid RAG pack / `KnowledgeRetriever` (`engines/rag`) injected into your prompt context
+- Company knowledge (`engines/knowledge`): company profile and evidence cards injected into your prompt context
 
 ## 3. Step-by-Step Execution Procedure
 1. **Extract Technical Scope & NFRs:** Read `01_overview_and_gaps.md` and `00_parsed_rfp.md` completely. Separate functional requirements from NFRs (scalability, latency, RTO/RPO, security/compliance, legacy integrations).
-2. **Validate Stack Against `company_data/`:** Verify and cite local `[source: ...]` evidence from the Company RAG excerpts for:
+2. **Validate Stack Against `company_data/`:** Verify and cite local `[source: ...]` evidence from the company knowledge excerpts for:
    - `"cloud architecture Terraform landing zone"`
    - `"security certifications ISO 27001 encryption IAM"`
    - `"DevSecOps CI/CD migration methodology staffing"`

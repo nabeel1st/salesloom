@@ -1,4 +1,4 @@
-import { gatewayRequest } from './gatewayClient';
+import { authHeaders, gatewayRequest } from './gatewayClient';
 import config from '../shared/config/config';
 import type { TrafficLightRequirement } from '../features/bids/TrafficLightMatrix';
 
@@ -40,8 +40,7 @@ export interface QualificationData {
   human_remarks?: string;
   rechecked?: boolean;
   recommendation?: string;
-  profile_updated_count?: number;
-  kb_synced?: boolean;
+  knowledge_suggestions?: { created: string[]; skipped: string | null };
   qualification_json: {
     project_title?: string;
     client_name?: string;
@@ -150,7 +149,7 @@ export interface GapResolutionInput {
   req_id: string;
   requirement_text: string;
   response_text: string;
-  save_to_company_profile: boolean;
+  suggest_knowledge_update: boolean; // queue this answer for admin review as a company knowledge update
 }
 
 export async function recheckQualification(
@@ -173,19 +172,18 @@ export async function uploadRequirementEvidence(
   rfpId: string,
   reqId: string,
   file: File,
-  note = '',
-  saveToProfile = true
+  note = ''
 ): Promise<{ status: string; entry: EvidenceEntry }> {
   const form = new FormData();
   form.append('req_id', reqId);
   form.append('submitter', 'Bid Team');
   form.append('note', note);
-  form.append('save_to_profile', String(saveToProfile));
   form.append('file', file);
 
   const resp = await fetch(`${config.apiBaseUrl}/qualification/${encodeURIComponent(rfpId)}/evidence`, {
     method: 'POST',
     body: form,
+    headers: authHeaders(),
   });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {

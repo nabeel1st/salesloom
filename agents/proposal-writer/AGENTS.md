@@ -61,5 +61,5 @@ Before completing your turn, verify every item below:
 ## 4. Workspace & Path Discipline
 
 - OpenClaw executes your turn inside `./agents/proposal-writer`, **not** the repository root.
-- **ALWAYS** use the exact **absolute paths** supplied in the orchestrator prompt for reading `03_master_plan.md`, `02a_business_analysis.md`, and `02b_technical_analysis.md`, querying Company RAG (`KnowledgeRetriever`), and writing `04_business_draft.md` or `04_technical_draft.md`.
+- **ALWAYS** use the exact **absolute paths** supplied in the orchestrator prompt for reading `03_master_plan.md`, `02a_business_analysis.md`, and `02b_technical_analysis.md`, using the company knowledge excerpts supplied in the prompt (cited by card id), and writing `04_business_draft.md` or `04_technical_draft.md`.
 - Always include the complete final Markdown output in your response as a fallback for `OrchestratorRunner._ensure_artifact_written()`.

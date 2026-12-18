@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
+from engines.knowledge import Knowledge, current_knowledge
 from server.core.schemas import (
     QualificationReport,
     RequirementPriority,
     TrafficLight,
 )
 from server.shared.io import load_yaml_safe
-from engines.rag import load_company_context_json
 
 
 def load_qualifier_settings(root_dir: Path | str) -> Dict[str, Any]:
@@ -23,39 +23,18 @@ def load_qualifier_settings(root_dir: Path | str) -> Dict[str, Any]:
 class QualificationValidator:
     """Deterministic guardrails for Gate 1 Qualification Reports."""
 
-    def __init__(self, root_dir: Path) -> None:
+    def __init__(self, root_dir: Path, *, knowledge: Optional[Knowledge] = None) -> None:
         self.root_dir = Path(root_dir).resolve()
         self.cfg: Dict[str, Any] = load_qualifier_settings(self.root_dir)
-
-    def _collect_red_flag_rules(self) -> List[Dict[str, Any]]:
-        rules: List[Dict[str, Any]] = []
-        manual = self.cfg.get("red_flag_rules", {})
-        if manual.get("enabled", True):
-            for r in manual.get("rules", []) or []:
-                if isinstance(r, dict) and r.get("patterns"):
-                    rules.append(r)
-
-        ctx = load_company_context_json(self.root_dir)
-        for ex in ctx.get("explicit_exclusions") or []:
-            if isinstance(ex, dict) and ex.get("keyword_patterns"):
-                rules.append(
-                    {
-                        "label": ex.get("topic", "Canonical Exclusion"),
-                        "patterns": ex["keyword_patterns"],
-                        "severity": "RED",
-                    }
-                )
-        comm_rules = (ctx.get("commercial_boundaries") or {}).get("red_flag_rules") or []
-        for r in comm_rules:
-            if isinstance(r, dict) and r.get("patterns"):
-                rules.append(r)
-        return rules
+        self._knowledge = knowledge
 
     def validate_report(self, report: QualificationReport) -> List[str]:
         """Audits a QualificationReport; downgrades un-cited GREEN items to YELLOW and flags policy exclusions."""
+        from engines.qualifier.core.context_pack import red_flag_rules
+
         warnings: List[str] = []
         require_citations = self.cfg.get("override_governance", {}).get("require_citations_for_green", True)
-        policy_rules = self._collect_red_flag_rules()
+        policy_rules = red_flag_rules(self.cfg, self._knowledge or current_knowledge())
 
         has_mandatory_red = False
         has_mandatory_yellow = False
@@ -67,12 +46,12 @@ class QualificationValidator:
                 if any(re.search(rf"(?<!\w){re.escape(p)}(?!\w)", req_low) for p in pats):
                     label = str(rule.get("label") or "Policy Exclusion")
                     if item.status == TrafficLight.GREEN:
-                        item.status = TrafficLight.RED
+                        item.status = TrafficLight.YELLOW if str(rule.get("severity")).upper() == "YELLOW" else TrafficLight.RED
                         item.gap_reason = (
                             (item.gap_reason or "")
-                            + f" [POLICY RED-FLAG: Conflicts with canonical exclusion '{label}'.]"
+                            + f" [POLICY RED-FLAG: Conflicts with company policy '{label}'.]"
                         ).strip()
-                        warnings.append(f"{item.req_id}: Downgraded GREEN -> RED (matches policy rule '{label}').")
+                        warnings.append(f"{item.req_id}: Downgraded GREEN -> {item.status.value} (matches policy rule '{label}').")
                     elif f"POLICY RED-FLAG" not in (item.gap_reason or ""):
                         item.gap_reason = (
                             (item.gap_reason or "")

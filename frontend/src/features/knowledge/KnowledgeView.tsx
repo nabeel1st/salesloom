@@ -1,317 +1,140 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FiAlertCircle, FiBookOpen, FiCheck, FiClock, FiLoader, FiRefreshCw, FiUpload, FiX } from 'react-icons/fi';
 import {
-  FiAlertCircle,
-  FiBookOpen,
-  FiCheckCircle,
-  FiClock,
-  FiLoader,
-  FiRefreshCw,
-} from 'react-icons/fi';
-import {
+  approveSuggestion,
   askKnowledgeBase,
-  deleteKnowledgeFile,
-  dismissKnowledgeSync,
-  fetchCompanyContext,
-  fetchKnowledgeFiles,
-  fetchKnowledgeHistory,
-  fetchKnowledgeSyncProgress,
-  fetchKnowledgeSyncStatus,
-  syncKnowledgeIndex,
-  uploadKnowledgeFile,
-  type CompanyContextProfile,
-  type KnowledgeBucket,
-  type KnowledgeFileEntry,
-  type KnowledgeSyncJob,
-  type KnowledgeSyncStatus,
-  type SyncHistoryEntry,
-  type SyncPipelineStep,
+  fetchBuildStatus,
+  fetchHealth,
+  fetchSuggestions,
+  knowledgeErrorText,
+  rebuildKnowledge,
+  rejectSuggestion,
+  uploadPack,
+  type BuildStatus,
+  type HealthReport,
+  type PackChange,
+  type Suggestion,
 } from '../../api/knowledgeApi';
 import { IconTile } from '../../shared/ui/IconTile';
 import { formatDateTime } from '../../shared/utils/formatting';
-import { KnowledgeBucketCard } from './KnowledgeBucketCard';
-import { KnowledgeUpdatePanel } from './KnowledgeUpdatePanel';
 import { KnowledgeChatPanel, type KbChatMessage } from './KnowledgeChatPanel';
-import { KnowledgeHistoryDrawer } from './KnowledgeHistoryDrawer';
 
-interface KnowledgeViewProps {
-  externalSyncStatus?: KnowledgeSyncStatus | null;
-  externalCompanyContext?: CompanyContextProfile | null;
-  externalSyncJob?: KnowledgeSyncJob | null;
-  externalSyncHistory?: SyncHistoryEntry[];
-  externalHasUnviewedReport?: boolean;
-  externalIsSyncing?: boolean;
-  externalIsDismissing?: boolean;
-  externalSyncError?: string | null;
-  onExternalSync?: (force: boolean) => Promise<void>;
-  onExternalDismiss?: () => Promise<void>;
-  onExternalClearReport?: () => void;
-  onExternalRefreshHistory?: () => Promise<void>;
-  onExternalSyncStatusUpdate?: (next?: KnowledgeSyncStatus) => void;
-}
+const HEALTH_BADGE: Record<string, string> = { ok: 'synced', info: 'synced', warning: 'pending', critical: 'failed' };
 
-const DEFAULT_PIPELINE_STEPS: SyncPipelineStep[] = [
-  { id: 'scan', label: 'Scan & Version Check', detail: 'Review uploaded documents and version metadata', status: 'pending' },
-  { id: 'parse', label: 'Extract Document Sections', detail: 'Parse tables, headings, and policy blocks', status: 'pending' },
-  { id: 'index', label: 'Index Knowledge Search', detail: 'Build semantic and keyword search indexes', status: 'pending' },
-  { id: 'compile', label: 'Update Company Profile', detail: 'Refresh company summary & qualification rules', status: 'pending' },
-];
-
-export function KnowledgeView({
-  externalSyncStatus,
-  externalCompanyContext,
-  externalSyncJob,
-  externalSyncHistory,
-  externalHasUnviewedReport,
-  externalIsSyncing,
-  externalIsDismissing,
-  externalSyncError,
-  onExternalSync,
-  onExternalDismiss,
-  onExternalClearReport,
-  onExternalRefreshHistory,
-  onExternalSyncStatusUpdate,
-}: KnowledgeViewProps) {
-  const [authFiles, setAuthFiles] = useState<KnowledgeFileEntry[]>([]);
-  const [histFiles, setHistFiles] = useState<KnowledgeFileEntry[]>([]);
-  const [lastUpdatedIso, setLastUpdatedIso] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [uploadingBucket, setUploadingBucket] = useState<KnowledgeBucket | null>(null);
-
-  const [localSyncStatus, setLocalSyncStatus] = useState<KnowledgeSyncStatus | null>(null);
-  const [localIsSyncing, setLocalIsSyncing] = useState(false);
-  const [localIsDismissing, setLocalIsDismissing] = useState(false);
-  const [localContext, setLocalContext] = useState<CompanyContextProfile | null>(null);
-  const [localSyncJob, setLocalSyncJob] = useState<KnowledgeSyncJob | null>(null);
-  const [localHistory, setLocalHistory] = useState<SyncHistoryEntry[]>([]);
-  const [localUnviewedReport, setLocalUnviewedReport] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
-
-  const [bypassToContext, setBypassToContext] = useState(false);
-  const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+/** Company knowledge (admin): build status, data health, the Gate 1 suggestions queue, pack upload and chat. */
+export function KnowledgeView() {
+  const [status, setStatus] = useState<BuildStatus | null>(null);
+  const [health, setHealth] = useState<HealthReport | null>(null);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const packInput = useRef<HTMLInputElement | null>(null);
 
   const [chatInput, setChatInput] = useState('');
   const [isSendingChat, setIsSendingChat] = useState(false);
   const [chatMessages, setChatMessages] = useState<KbChatMessage[]>([]);
 
-  const syncStatus = externalSyncStatus !== undefined ? externalSyncStatus : localSyncStatus;
-  const companyContext = externalCompanyContext !== undefined ? externalCompanyContext : localContext;
-  const syncJob = externalSyncJob !== undefined ? externalSyncJob : localSyncJob;
-  const syncHistory = externalSyncHistory !== undefined ? externalSyncHistory : localHistory;
-  const hasUnviewedReport =
-    externalHasUnviewedReport !== undefined ? externalHasUnviewedReport : localUnviewedReport;
-  const isSyncing = externalIsSyncing ?? localIsSyncing;
-  const isDismissing = externalIsDismissing ?? localIsDismissing;
-  const activeError = externalSyncError || localError;
-
-  const isOutOfSync = Boolean(syncStatus?.out_of_sync);
-  const isPendingPrompt = Boolean(syncStatus?.out_of_sync && !syncStatus?.dismissed);
-  const totalDocs =
-    authFiles.filter((f) => !f.relative_path.endsWith('.template.md')).length +
-    histFiles.filter((f) => !f.relative_path.endsWith('.template.md')).length;
-  const formattedLastUpdated = formatDateTime(
-    syncJob?.completed_at || companyContext?.compiled_at || lastUpdatedIso
-  );
-
-  const showUpdateView = isSyncing || hasUnviewedReport || (isPendingPrompt && !bypassToContext);
-
-  const loadFiles = async () => {
-    setIsLoading(true);
-    setLocalError(null);
+  const load = useCallback(async () => {
+    setError(null);
     try {
-      const data = await fetchKnowledgeFiles();
-      setAuthFiles(data.authoritative || []);
-      setHistFiles(data.historical || []);
-      if (data.last_updated) setLastUpdatedIso(data.last_updated);
+      const nextStatus = await fetchBuildStatus();
+      setStatus(nextStatus);
+      setSuggestions(await fetchSuggestions('pending'));
+      setHealth(nextStatus.current ? await fetchHealth() : null);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Failed to load company knowledge documents');
+      setError(knowledgeErrorText(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const run = async (label: string, action: () => Promise<string>) => {
+    setBusy(label);
+    setError(null);
+    setNotice(null);
+    try {
+      setNotice(await action());
+      await load();
+    } catch (err) {
+      setError(knowledgeErrorText(err));
     } finally {
-      setIsLoading(false);
+      setBusy(null);
     }
   };
 
-  useEffect(() => {
-    void loadFiles();
-    if (externalCompanyContext === undefined) void fetchCompanyContext().then(setLocalContext).catch(() => {});
-    if (externalSyncStatus === undefined) void fetchKnowledgeSyncStatus().then(setLocalSyncStatus).catch(() => {});
-    if (externalSyncJob === undefined) void fetchKnowledgeSyncProgress().then(setLocalSyncJob).catch(() => {});
-    if (externalSyncHistory === undefined) void fetchKnowledgeHistory().then(setLocalHistory).catch(() => {});
-  }, [externalCompanyContext, externalSyncStatus, externalSyncJob, externalSyncHistory]);
+  const handleRebuild = () =>
+    run('rebuild', async () => {
+      const result = await rebuildKnowledge(true);
+      return result.status === 'built' ? 'Company knowledge rebuilt.' : `Build ${String(result.status)}.`;
+    });
 
-  useEffect(() => {
-    return () => {
-      if (onExternalClearReport) onExternalClearReport();
-      else setLocalUnviewedReport(false);
-    };
-  }, [onExternalClearReport]);
-
-  useEffect(() => {
-    if (syncJob?.status === 'completed') void loadFiles();
-  }, [syncJob?.status, syncJob?.completed_at]);
-
-  useEffect(() => {
-    if (externalSyncJob !== undefined || !localIsSyncing) return;
-    const pollId = window.setInterval(() => {
-      void (async () => {
-        try {
-          const job = await fetchKnowledgeSyncProgress();
-          setLocalSyncJob(job);
-          if (job.status === 'completed') {
-            setLocalIsSyncing(false);
-            setLocalUnviewedReport(true);
-            const [ctx, st, runs] = await Promise.all([
-              fetchCompanyContext().catch(() => null),
-              fetchKnowledgeSyncStatus().catch(() => null),
-              fetchKnowledgeHistory().catch(() => null),
-            ]);
-            if (ctx) setLocalContext(ctx);
-            if (st) setLocalSyncStatus(st);
-            if (runs) setLocalHistory(runs);
-            await loadFiles();
-          } else if (job.status === 'failed') {
-            setLocalIsSyncing(false);
-            setLocalUnviewedReport(true);
-            setLocalError(job.error || job.message || 'Knowledge Base update failed');
-          }
-        } catch {
-          // ignore transient poll hiccups
-        }
-      })();
-    }, 350);
-    return () => window.clearInterval(pollId);
-  }, [externalSyncJob, localIsSyncing]);
-
-  const handleStartSync = async (force = false) => {
-    setLocalError(null);
-    setBypassToContext(false);
-    if (onExternalSync) {
-      await onExternalSync(force);
-      return;
-    }
-    setLocalIsSyncing(true);
-    setLocalUnviewedReport(false);
-    try {
-      const resp = await syncKnowledgeIndex(force, true);
-      if (resp.job) setLocalSyncJob(resp.job as KnowledgeSyncJob);
-    } catch (err) {
-      setLocalIsSyncing(false);
-      setLocalError(err instanceof Error ? err.message : 'Knowledge Base update failed');
-    }
-  };
-
-  const handleDismiss = async () => {
-    setBypassToContext(true);
-    if (onExternalDismiss) {
-      await onExternalDismiss();
-      return;
-    }
-    if (!localSyncStatus) return;
-    setLocalIsDismissing(true);
-    try {
-      await dismissKnowledgeSync(localSyncStatus.signature);
-      setLocalSyncStatus((prev) => (prev ? { ...prev, dismissed: true } : prev));
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Failed to dismiss reminder');
-    } finally {
-      setLocalIsDismissing(false);
-    }
-  };
-
-  const handleDoneReport = () => {
-    setBypassToContext(false);
-    if (onExternalClearReport) onExternalClearReport();
-    else setLocalUnviewedReport(false);
-  };
-
-  const handleOpenHistory = () => {
-    setShowHistoryDrawer(true);
-    if (onExternalRefreshHistory) void onExternalRefreshHistory();
-    else void fetchKnowledgeHistory().then(setLocalHistory).catch(() => {});
-  };
-
-  const handleUploadToBucket = async (targetBucket: KnowledgeBucket, file: File | undefined) => {
+  const handleUploadPack = (file: File | undefined) => {
     if (!file) return;
-    setLocalError(null);
-    setUploadingBucket(targetBucket);
-    setBypassToContext(false);
-    try {
-      const resp = await uploadKnowledgeFile(targetBucket, file);
-      if (onExternalSyncStatusUpdate) onExternalSyncStatusUpdate(resp.sync_status);
-      else if (resp.sync_status) setLocalSyncStatus(resp.sync_status);
-      await loadFiles();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Upload failed');
-    } finally {
-      setUploadingBucket(null);
-    }
+    void run('upload', async () => {
+      const result = await uploadPack(file);
+      return `Pack v${result.pack_version} saved and company knowledge rebuilt.`;
+    });
   };
 
-  const handleDelete = async (entry: KnowledgeFileEntry) => {
-    setLocalError(null);
-    setBypassToContext(false);
-    try {
-      const resp = await deleteKnowledgeFile(entry.bucket, entry.relative_path);
-      if (onExternalSyncStatusUpdate) onExternalSyncStatusUpdate(resp.sync_status);
-      else if (resp.sync_status) setLocalSyncStatus(resp.sync_status);
-      await loadFiles();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Delete failed');
+  const handleApprove = (suggestion: Suggestion) => {
+    let changes: PackChange[] = [];
+    if (!suggestion.changes.length && !suggestion.attachments.length) {
+      const raw = window.prompt(
+        'This answer has no structured change yet. Enter the pack change as JSON, e.g.\n' +
+          '{"op": "add", "path": "/registrations/-", "value": {...}}'
+      );
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as PackChange | PackChange[];
+        changes = Array.isArray(parsed) ? parsed : [parsed];
+      } catch {
+        setError('That is not valid JSON.');
+        return;
+      }
     }
+    void run(suggestion.id, async () => {
+      const result = await approveSuggestion(suggestion.id, changes);
+      const rechecked = (result.build.bids_rechecked || []).filter((b) => b.changed?.length).length;
+      return `Suggestion ${suggestion.id} approved; the pack was updated and knowledge rebuilt` +
+        (rechecked ? `; ${rechecked} open bid(s) re-checked with changed results.` : '.');
+    });
+  };
+
+  const handleReject = (suggestion: Suggestion) => {
+    const reason = window.prompt('Why is this suggestion rejected?');
+    if (!reason?.trim()) return;
+    void run(suggestion.id, async () => {
+      await rejectSuggestion(suggestion.id, reason.trim());
+      return `Suggestion ${suggestion.id} rejected.`;
+    });
   };
 
   const sendChatQuestion = async (rawText: string) => {
-    const trimmed = rawText.trim();
-    if (!trimmed || isSendingChat) return;
-
-    const userMsg: KbChatMessage = { id: `kb_u_${Date.now()}`, role: 'user', content: trimmed };
-    const nextHistory = chatMessages.map((m) => ({ role: m.role, content: m.content }));
-    setChatMessages((prev) => [...prev, userMsg]);
+    const question = rawText.trim();
+    if (!question || isSendingChat) return;
+    const history = chatMessages.map((m) => ({ role: m.role, content: m.content }));
+    setChatMessages((prev) => [...prev, { id: `kb_u_${Date.now()}`, role: 'user', content: question }]);
     setChatInput('');
     setIsSendingChat(true);
-    setLocalError(null);
-
     try {
-      const res = await askKnowledgeBase(trimmed, 5, nextHistory);
+      const res = await askKnowledgeBase(question, 5, history);
       setChatMessages((prev) => [
         ...prev,
-        {
-          id: `kb_a_${Date.now()}`,
-          role: 'assistant',
-          content: res.answer,
-          answerMode: res.answer_mode,
-          citations: res.results,
-        },
+        { id: `kb_a_${Date.now()}`, role: 'assistant', content: res.answer, answerMode: res.answer_mode, citations: res.results },
       ]);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Failed to get answer from Knowledge Base');
+      setError(knowledgeErrorText(err));
     } finally {
       setIsSendingChat(false);
     }
   };
 
-  const pipelineStatus =
-    isSyncing || syncJob?.status === 'running'
-      ? 'running'
-      : syncJob?.status === 'failed'
-      ? 'failed'
-      : isOutOfSync
-      ? 'pending'
-      : 'synced';
-
-  const progressPct =
-    isSyncing || syncJob?.status === 'running'
-      ? Math.max(syncJob?.progress_pct ?? 8, 8)
-      : syncJob?.status === 'completed'
-      ? 100
-      : 0;
-
-  const pipelineSteps =
-    syncJob?.steps && syncJob.steps.length > 0 ? syncJob.steps : DEFAULT_PIPELINE_STEPS;
-
-  const changedItems = [
-    ...(syncStatus?.added || []).map((f) => ({ ...f, kind: 'New' as const })),
-    ...(syncStatus?.modified || []).map((f) => ({ ...f, kind: 'Updated' as const })),
-    ...(syncStatus?.removed || []).map((f) => ({ ...f, kind: 'Removed' as const })),
-  ];
+  const current = status?.current;
+  const healthStatus = health?.status || current?.health.status || 'ok';
+  const lastFailure = status?.history.find((h) => h.status === 'failed');
 
   return (
     <div className="kb-page-container">
@@ -320,140 +143,153 @@ export function KnowledgeView({
           <IconTile size="lg"><FiBookOpen size={19} /></IconTile>
           <div>
             <div className="kb-header-title-row">
-              <h2>Company Knowledge Base</h2>
-              <span className={`kb-status-badge ${pipelineStatus}`}>
-                {pipelineStatus === 'running' && (
-                  <>
-                    <FiLoader size={11} className="spin-icon" /> Updating {progressPct}%
-                  </>
-                )}
-                {pipelineStatus === 'pending' && <>Update Available</>}
-                {pipelineStatus === 'synced' && (
-                  <>
-                    <FiCheckCircle size={11} /> Up to Date
-                  </>
-                )}
-                {pipelineStatus === 'failed' && <>Update Failed</>}
-              </span>
-              {formattedLastUpdated && (
-                <span className="kb-last-updated-pill" title="Last completed update">
+              <h2>Company Knowledge</h2>
+              {current ? (
+                <span className={`kb-status-badge ${HEALTH_BADGE[healthStatus] || 'pending'}`}>Data health: {healthStatus}</span>
+              ) : (
+                <span className="kb-status-badge pending">Not built</span>
+              )}
+              {current && (
+                <span className="kb-last-updated-pill" title="Last build">
                   <FiClock size={11} />
-                  <span>Last updated: {formattedLastUpdated}</span>
+                  <span>Built {formatDateTime(current.built_at)}</span>
                 </span>
               )}
             </div>
             <p className="kb-header-sub">
-              {totalDocs} active document{totalDocs === 1 ? '' : 's'} • {companyContext?.total_chunks ?? 0} indexed sections •{' '}
-              {(companyContext?.explicit_exclusions?.length || 0) +
-                (companyContext?.commercial_boundaries?.red_flag_rules?.length || 0)}{' '}
-              policy guardrails
+              {current
+                ? `Pack v${current.pack_version} • ${suggestions.length} pending suggestion${suggestions.length === 1 ? '' : 's'}`
+                  + (current.degraded ? ' • keyword search only (models unavailable)' : '')
+                : 'Upload the company data pack (company_pack.json) to build company knowledge.'}
             </p>
           </div>
         </div>
 
         <div className="kb-header-actions">
-          <button type="button" className="kb-btn kb-btn-secondary" onClick={handleOpenHistory}>
-            <FiClock size={13} />
-            <span>Update History{syncHistory.length > 0 ? ` (${syncHistory.length})` : ''}</span>
+          <input
+            ref={packInput}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              handleUploadPack(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy)} onClick={() => packInput.current?.click()}>
+            {busy === 'upload' ? <FiLoader size={13} className="spin-icon" /> : <FiUpload size={13} />}
+            <span>Upload Pack</span>
           </button>
-
-          {isOutOfSync && !showUpdateView ? (
-            <button type="button" className="kb-btn kb-btn-primary" onClick={() => setBypassToContext(false)}>
-              <FiRefreshCw size={13} />
-              <span>Review Pending Update</span>
-            </button>
-          ) : !showUpdateView ? (
-            <button
-              type="button"
-              className="kb-btn kb-btn-secondary"
-              onClick={() => void handleStartSync(true)}
-              disabled={isSyncing}
-            >
-              <FiRefreshCw size={13} />
-              <span>Rebuild Knowledge</span>
-            </button>
-          ) : null}
+          <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy) || !current} onClick={() => void handleRebuild()}>
+            {busy === 'rebuild' ? <FiLoader size={13} className="spin-icon" /> : <FiRefreshCw size={13} />}
+            <span>Rebuild</span>
+          </button>
         </div>
       </header>
 
       <div className="kb-scroll-body">
         <div className="kb-content-inner">
-          {activeError && (
+          {error && (
             <div className="kb-sync-feedback-bar is-error" role="alert">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FiAlertCircle size={15} />
-                <span>{activeError}</span>
-              </div>
+              <FiAlertCircle size={15} /> <span>{error}</span>
+            </div>
+          )}
+          {notice && (
+            <div className="kb-sync-feedback-bar is-success" role="status">
+              <FiCheck size={15} /> <span>{notice}</span>
+            </div>
+          )}
+          {lastFailure && lastFailure === status?.history[0] && (
+            <div className="kb-sync-feedback-bar is-error" role="alert">
+              <FiAlertCircle size={15} />
+              <span>The last build failed; the previous build is still in use. {(lastFailure.errors || []).slice(0, 2).join('; ')}</span>
             </div>
           )}
 
-          {showUpdateView ? (
-            <KnowledgeUpdatePanel
-              pipelineStatus={pipelineStatus}
-              isSyncing={isSyncing}
-              isDismissing={isDismissing}
-              hasUnviewedReport={hasUnviewedReport}
-              syncJob={syncJob}
-              progressPct={progressPct}
-              pipelineSteps={pipelineSteps}
-              changedItems={changedItems}
-              companyContext={companyContext}
-              totalDocs={totalDocs}
-              formattedLastUpdated={formattedLastUpdated}
-              onStartSync={() => void handleStartSync(false)}
-              onDismiss={() => void handleDismiss()}
-              onSkipToContext={() => setBypassToContext(true)}
-              onDoneReport={handleDoneReport}
-            />
-          ) : (
-            <>
-              <div className="kb-buckets-grid">
-                {isLoading ? (
-                  <div className="surface-empty-box">Loading company knowledge documents…</div>
-                ) : (
-                  <>
-                    <KnowledgeBucketCard
-                      bucket="authoritative"
-                      title="Authoritative Company Standards"
-                      subtitle="Approved profiles, certifications, policies, and baselines that override older records."
-                      canonical
-                      files={authFiles}
-                      isUploading={uploadingBucket === 'authoritative'}
-                      isSyncing={isSyncing}
-                      onUpload={(b, f) => void handleUploadToBucket(b, f)}
-                      onDelete={(entry) => void handleDelete(entry)}
-                    />
-                    <KnowledgeBucketCard
-                      bucket="historical"
-                      title="Historical & Supporting Archive"
-                      subtitle="Past proposals, older profiles, and reference case studies. Authoritative records take priority."
-                      canonical={false}
-                      files={histFiles}
-                      isUploading={uploadingBucket === 'historical'}
-                      isSyncing={isSyncing}
-                      onUpload={(b, f) => void handleUploadToBucket(b, f)}
-                      onDelete={(entry) => void handleDelete(entry)}
-                    />
-                  </>
-                )}
+          {health && (
+            <section className="kb-card">
+              <div className="kb-card-header">
+                <div>
+                  <div className="kb-card-title">Data health</div>
+                  <p className="kb-card-sub">
+                    Checked {health.checked_on}: {health.counts.critical} critical, {health.counts.warning} warnings. Requirements that depend
+                    on missing data are shown as YELLOW at Gate 1, never as a false GREEN.
+                  </p>
+                </div>
               </div>
+              <div className="kb-citations-stack">
+                {health.issues.length === 0 && <p className="kb-card-sub">No issues found.</p>}
+                {health.issues.map((issue) => (
+                  <div key={`${issue.pointer}-${issue.rule}-${issue.message}`} className="kb-hit-card">
+                    <div className="kb-hit-top">
+                      <span className="kb-hit-source">{issue.severity.toUpperCase()} • {issue.pointer}</span>
+                      <span className="surface-row-meta">{issue.rule}</span>
+                    </div>
+                    <p className="kb-hit-snippet">{issue.message}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
-              <KnowledgeChatPanel
-                messages={chatMessages}
-                chatInput={chatInput}
-                isSending={isSendingChat}
-                onInputChange={setChatInput}
-                onSendQuestion={(q) => void sendChatQuestion(q)}
-                onClearChat={() => setChatMessages([])}
-              />
-            </>
+          <section className="kb-card">
+            <div className="kb-card-header">
+              <div>
+                <div className="kb-card-title">Suggested updates ({suggestions.length})</div>
+                <p className="kb-card-sub">
+                  Gate 1 answers that the bid team marked as company knowledge. Nothing changes until you approve; approving saves a new
+                  pack version and rebuilds.
+                </p>
+              </div>
+            </div>
+            <div className="kb-citations-stack">
+              {suggestions.length === 0 && <p className="kb-card-sub">No pending suggestions.</p>}
+              {suggestions.map((s) => (
+                <div key={s.id} className="kb-hit-card">
+                  <div className="kb-hit-top">
+                    <span className="kb-hit-source">
+                      {s.id} • {s.rfp_id || 'manual'} {s.requirement ? `• ${s.requirement}` : ''}
+                    </span>
+                    <span className="surface-row-meta">{s.author} • {formatDateTime(s.created_at)}</span>
+                  </div>
+                  {s.note && <p className="kb-hit-snippet">{s.note}</p>}
+                  {s.changes.map((c, i) => (
+                    <pre key={`${s.id}-c${i}`} className="kb-hit-snippet" style={{ whiteSpace: 'pre-wrap' }}>
+                      {`${c.op} ${c.path}\nnow: ${JSON.stringify(s.current_values?.[i] ?? null)}\nnew: ${JSON.stringify(c.value)}`}
+                    </pre>
+                  ))}
+                  {s.attachments.map((a) => (
+                    <p key={`${s.id}-${a.ref}`} className="kb-hit-snippet">
+                      Attached {a.ref}: {a.file_name} ({String(a.record.category ?? 'evidence')}, {String(a.record.sensitivity ?? '')})
+                    </p>
+                  ))}
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button type="button" className="kb-btn kb-btn-primary" disabled={Boolean(busy)} onClick={() => handleApprove(s)}>
+                      {busy === s.id ? <FiLoader size={13} className="spin-icon" /> : <FiCheck size={13} />}
+                      <span>Approve</span>
+                    </button>
+                    <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy)} onClick={() => handleReject(s)}>
+                      <FiX size={13} />
+                      <span>Reject</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {current && (
+            <KnowledgeChatPanel
+              messages={chatMessages}
+              chatInput={chatInput}
+              isSending={isSendingChat}
+              onInputChange={setChatInput}
+              onSendQuestion={(q) => void sendChatQuestion(q)}
+              onClearChat={() => setChatMessages([])}
+            />
           )}
         </div>
       </div>
-
-      {showHistoryDrawer && (
-        <KnowledgeHistoryDrawer syncHistory={syncHistory} onClose={() => setShowHistoryDrawer(false)} />
-      )}
     </div>
   );
 }

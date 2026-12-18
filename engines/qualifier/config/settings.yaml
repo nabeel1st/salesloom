@@ -1,36 +1,43 @@
-# Qualifier Module Configuration — Verbatim Doc Reader, Qwen 3.6 Settings & Red-Flag Rules
+# Gate 1 Qualifier configuration: document reading, LLM settings, traffic-light rules, red flags and the prompt budget.
+
 doc_reader:
-  cache_dir: "engines/qualifier/data/.cache"
-  supported_extensions:
+  cache_dir: "engines/qualifier/data/.cache"   # parsed-document cache (git-ignored)
+  supported_extensions:                         # Allowed: any of .pdf .docx .xlsx .md .txt (others need a reader)
     - ".pdf"
     - ".docx"
     - ".xlsx"
     - ".md"
     - ".txt"
 
-vision_ocr:
-  enabled: true
-  mode: "smart_hybrid"
-  model: "qwen/qwen3.6-27b"
-  dpi: 180
-  max_images_per_request: 3
-  max_vlm_pages_per_pdf: 100  # was 25: a hard cap silently dropped the Bid Data Sheet / BOQ pages of 79-page tenders
-  sparse_chars_threshold: 120
-  image_area_trigger_ratio: 0.12
-  garble_ratio_threshold: 0.10
-  vector_drawings_threshold: 40
+vision_ocr:                          # reads scanned / image-heavy pages with a vision model
+  enabled: true                      # Allowed: true | false (scanned pages are then flagged, not read)
+  mode: "smart_hybrid"               # Allowed: smart_hybrid (text layer first, vision for weak pages) | always_vision
+  model: "qwen/qwen3.6-27b"          # Allowed: a Groq vision model id
+  dpi: 180                           # page render resolution. Allowed: 100-300 (higher = sharper, slower)
+  max_images_per_request: 3          # Allowed: 1-5
+  max_vlm_pages_per_pdf: 100         # was 25: a hard cap silently dropped the Bid Data Sheet / BOQ pages of 79-page tenders
+  max_output_tokens: 4096            # per vision request. Allowed: 1000-8000
+  sparse_chars_threshold: 120        # a page with fewer text characters is sent to vision. Allowed: 0-1000
+  image_area_trigger_ratio: 0.12     # ... or with more image area than this share. Allowed: 0.0-1.0
+  garble_ratio_threshold: 0.10       # ... or with more garbled characters than this share. Allowed: 0.0-1.0
+  vector_drawings_threshold: 40      # ... or with more vector drawings (tables drawn as lines). Allowed: 0-500
 
-large_doc_distiller:
-  enabled: true
-  threshold_chars: 32000
-  window_chars: 12000
-  model_role: "gate1_qualifier"
+large_doc_distiller:                 # condenses very long solicitations before qualification
+  enabled: true                      # Allowed: true | false
+  threshold_chars: 32000             # documents longer than this are distilled. Allowed: >= 10000
+  window_chars: 12000                # size of each window sent to the LLM. Allowed: 6000-30000
+  max_output_tokens: 2400            # per window. Allowed: 500-8000
+  model_role: "gate1_qualifier"      # Allowed: a key of llm.models in config.yaml
+
+llm:                                 # the main Gate 1 qualification call
+  temperature: 0.0                   # Allowed: 0.0-1.0 (keep 0: repeatable decisions)
+  max_output_tokens: 14000           # Allowed: 4000-32000 (long tenders produce 20+ requirements)
 
 qualification:
   traffic_lights:
-    GREEN: "Verified match with local knowledge base citation"
-    YELLOW: "Missing company evidence — requires human input"
-    RED: "Hard capability, capacity, or policy mismatch"
+    GREEN: "Verified by company facts or a cited evidence card / uploaded proof"
+    YELLOW: "Missing or unverifiable company evidence — requires human input"
+    RED: "Company facts say not met, or a confirmed policy red flag"
 
   mandatory_keywords:
     - "must"
@@ -45,26 +52,31 @@ qualification:
     - "optional"
     - "nice to have"
 
-# Configurable Red-Flag Metadata (populate specific thresholds once department shares rules)
+# Manual red-flag rules, merged with the admin-confirmed policy.exclusions of the company pack.
+# Rule format: {label: "...", patterns: ["phrase", ...], severity: RED | YELLOW}
+# enabled: true | false
 red_flag_rules:
   enabled: true
   rules: []
 
 override_governance:
-  allow_force_override: true
-  require_risk_acknowledged_flag: true
-  require_citations_for_green: true
+  allow_force_override: true         # leadership may advance a NO-GO. Allowed: true | false
+  require_risk_acknowledged_flag: true   # an override is stamped risk_acknowledged. Allowed: true | false
+  require_citations_for_green: true  # GREEN without a citation becomes YELLOW. Allowed: true | false (keep true)
 
-context_pack:
-  max_pack_tokens: 14000
-  max_mandatory_reqs: 25
-  max_desirable_reqs: 10
-  max_tables: 8
-  top_k_per_lens: 4
-  use_reranker: false             # Flip true when GPU or >=16 GB RAM is available; RRF + canonical 1.35x runs in <1s on CPU
-  rag_lenses:
-    statutory_legal: "SECP incorporation years NTN STRN ATL PST PRA SRB KPRA PEC PSEB registration non-blacklisting"
-    financial_capacity: "audited financial statements net turnover FY2024 FY2025 working capital equity net worth"
-    capabilities_and_certs: "core technical capabilities ISO certifications OEM partnerships stack delivery"
-    past_performance: "comparable past performance projects contracts work orders completion certificates"
-    exclusions_and_readiness: "readiness checklist missing OCR pending commercial rate card exclusions"
+context_pack:                        # what goes into the Gate 1 prompt
+  max_pack_tokens: 14000             # whole prompt budget; only RFP text is truncated. Allowed: 6000-60000
+  max_mandatory_reqs: 25             # Allowed: 5-100
+  max_desirable_reqs: 10             # Allowed: 0-50
+  max_tables: 8                      # RFP tables included. Allowed: 0-30
+  table_chars: 1800                  # characters kept per table. Allowed: 500-6000
+  max_data_alerts: 16                # company data-health issues listed in the prompt. Allowed: 0-50
+  data_alert_severities: [critical, warning]   # Allowed: any of critical, warning, info
+  # Company evidence cards searched for each RFP ({topic} = key terms of the solicitation).
+  # Eligibility (registrations, turnover, counts) is not searched: it is checked locally against facts.
+  top_k_per_query: 5                 # Allowed: 1-20
+  evidence_card_chars: 420           # characters kept per evidence card. Allowed: 200-2000
+  topic_max_terms: 35                # key terms taken from the RFP for {topic}. Allowed: 5-60 (fewer = sharper searches)
+  search_queries:                    # name -> query template; add or remove freely
+    capabilities: "capabilities technologies OEM {topic}"
+    past_performance: "comparable past projects {topic}"

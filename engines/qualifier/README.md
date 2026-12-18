@@ -1,66 +1,53 @@
-# Stage 1 Qualification & Go / No-Go Engine (`engines/qualifier/`)
+# Gate 1 Qualification Engine (`engines/qualifier/`)
 
-> **Package Facade:** `from engines.qualifier import QualificationEngine, QualificationPackAssembler, QualificationValidator`  
-> **Scope:** Gate 1 Opportunity Qualification combining verbatim solicitation reading ([doc_reader.py](file:///c:/Users/ai.project/rfp-bid-engine/engines/qualifier/core/doc_reader.py)), 5-lens Company Hybrid RAG evidence (`engines/rag/`), `qwen/qwen3.6-27b` synthesis, deterministic citation/red-flag guardrails, fail-closed PII output scrubbing, and one consolidated executive human deliverable.
+> **Package:** `from engines.qualifier import QualificationEngine, QualificationPackAssembler, QualificationValidator`
+> **Scope:** reads the solicitation verbatim, checks it against company knowledge (`engines/knowledge`), and writes one
+> Go / No-Go deliverable for human review at Gate 1.
 
----
-
-## 1. Directory Structure
+## Files
 
 ```text
 engines/qualifier/
-├── __init__.py                   # Public facade exporting Engine, PackAssembler, Validator, Renderer & Benchmark
-├── README.md                     # Present-state Gate 1 architecture, guardrails & configuration reference
-├── BENCHMARK.md                  # Empirical Pack/Validator/Renderer latency, token budget & adversarial QA results
-├── config/
-│   └── settings.yaml             # Traffic-light rules, red-flag patterns, override governance & 5-lens RAG budget
-├── core/
-│   ├── context_pack.py           # Bounded Dept 1 + Dept 2 + 5-lens Dept 3 `QualificationPackAssembler`
-│   ├── engine.py                 # Structured Groq synthesis, citation grounding, PrivacyGuard & state telemetry
-│   ├── validator.py              # `QualificationValidator`, canonical exclusion checks & `hook_validate_qualification`
-│   ├── renderer.py               # Consolidated human deliverable (`01_overview_and_gaps.md`)
-│   └── benchmark.py              # Isolated real-PDF + adversarial QA benchmark runner (`latest_benchmark.json`)
-└── data/
-    └── benchmarks/               # Raw benchmark telemetry (`latest_benchmark.json`)
+├── config/settings.yaml      # traffic-light rules, manual red-flag rules, override governance, prompt budget
+└── core/
+    ├── doc_reader.py         # verbatim reading of PDF / DOCX / XLSX / MD (cached in the workspace)
+    ├── archive_unpacker.py   # safe unpacking of ZIP tender bundles
+    ├── context_pack.py       # QualificationPackAssembler: RFP text + company knowledge -> one bounded prompt
+    ├── engine.py             # LLM synthesis, local fact checks, citation grounding, output scrub
+    ├── validator.py          # red-flag policy, GREEN-needs-citation, mandatory gap -> NO-GO
+    └── renderer.py           # 01_overview_and_gaps.md
 ```
 
----
-
-## 2. End-to-End Gate 1 Pipeline
+## Pipeline
 
 ```mermaid
 flowchart LR
-    In["Workspace Inputs\n00_parsed_structure.json + state.json"] --> Pack["core/context_pack.py\n5-Lens Hybrid RAG\n(consumer_profile='internal_qualification')\n<= max_pack_tokens"]
-    Pack --> Eng["core/engine.py\nStructured Groq Synthesis\n(openai/gpt-oss-120b JSON Mode\n+ 1-Retry Repair)"]
-    Eng --> Ground["Deterministic Grounding\nVerify every [source: ...] file\nexists in RAG catalog"]
-    Ground --> Val["core/validator.py\nAuto-Downgrade un-cited GREEN -> YELLOW\nCanonical Exclusions -> RED\nMandatory Gap -> NO-GO"]
-    Val --> Inv["enforce_qualification_invariants()\nUnique IDs, Citations, Open Questions"]
-    Inv --> Priv["engines/rag PrivacyGuard\nscrub_output() PII & OSA Firewall"]
-    Priv --> Out1["01_overview_and_gaps.md\n(Executive Summary, Snapshot, Eval Strategy,\nTraffic-Light Req & Gaps, Best Experience, Advice)"]
-    Priv --> Out2["01_qualification.json\n(Gate 1 UI & Override State)"]
+    In["Workspace: parsed RFP + state.json"] --> Pack["context_pack.py\nRFP text + company profile,\nfact catalog (names only),\nevidence cards, data gaps"]
+    Pack --> LLM["engine.py: LLM writes requirements,\ncriteria over the fact catalog,\ncard-id citations"]
+    LLM --> Facts["Local fact checks\nknowledge.evaluate(criteria)\nMET / NOT_MET / UNKNOWN"]
+    Facts --> Ground["Citation grounding\ncard ids or uploaded proofs only"]
+    Ground --> Val["validator.py\nconfirmed red flags -> RED\nuncited GREEN -> YELLOW\nmandatory gap -> NO-GO"]
+    Val --> Out["01_overview_and_gaps.md\n01_qualification.json"]
 ```
 
----
+## Design decisions
 
-## 3. Core Design & Guardrail Decisions
+| Concern | Design | Why |
+| :--- | :--- | :--- |
+| Eligibility (registrations, turnover, counts, validity dates) | The LLM writes **criteria**; the engine evaluates them locally against typed company facts. Any NOT_MET → RED, all MET → GREEN cited to the facts, otherwise YELLOW. | The LLM never sees company values, and yes/no answers come from data, not from model judgement. |
+| Similarity (comparable projects, capabilities) | Evidence cards from company knowledge search, cited by card id (`projects:P-012`). | Only search can answer "is this similar"; card ids are checkable. |
+| Hallucinated proof | A citation must be a real card id or an uploaded proof file; GREEN without one becomes YELLOW. | No fabricated evidence reaches Gate 1. |
+| Policy | Red flags come from admin-confirmed `policy.exclusions` in the company pack, plus manual rules in `settings.yaml`. | Unconfirmed (proposed) rules never affect a decision. |
+| Privacy | The prompt and every saved artifact pass through the knowledge engine's internal view scrub. | Restricted identities and personal data never leave. |
+| Missing company data | Data-health issues go into the prompt; requirements that depend on them stay YELLOW. | An unknown is never shown as a GREEN. |
+| Override | Leadership can override with `risk_acknowledged`; the gaps stay recorded. | Commercial judgement without hiding risk. |
 
-| Layer | Assignment / Job | Chosen Design | Alternatives Considered | Why This Design Wins |
-| :--- | :--- | :--- | :--- | :--- |
-| **Scoring Model** | Classify opportunity fit cleanly for Gate 1 review | **Traffic-Light Matrix Only** (`GREEN` / `YELLOW` / `RED`) separating `MANDATORY` vs `DESIRABLE` | Arbitrary numeric `0–100` match scores | Numeric averages hide single fatal mandatory disqualifiers; traffic lights make gaps and human actions unambiguous. |
-| **Anti-Hallucination** | Prevent fabricated company proofs in `GREEN` items | **Cross-Check + Auto-Downgrade** (`QualificationValidator`) | Trusting raw LLM JSON output directly | Every `GREEN` item must cite an actual local file from `company_data` / `engines/rag`; unverified claims automatically downgrade to `YELLOW`. |
-| **Override Governance** | Allow leadership override without hiding compliance risk | **Adversarial Override (`risk_acknowledged: true`)** | Hard lock blocking Gate 1 permanently; silent override | Teams can override `NO-GO -> GO` when commercially justified, while `RISK_ACKNOWLEDGED` remains stamped internally (and stripped from client `.docx` exports). |
-| **Deliverables** | Present high-signal Gate 1 review without file sprawl | **1 Unified Markdown Deliverable + 1 Machine JSON** (`01_overview_and_gaps.md`, `01_qualification.json`) | Splitting overview, citations, and decision brief across 3–5 separate files | Executives and Bid Engineers review Executive Summary, Snapshot, Strategy, `[Page N] <-> [source: ...]` Requirements & Gaps, Best Experiences, and Bid Advice inside one document (`01_overview_and_gaps.md`). |
-| **PII & Confidentiality** | Stop CNICs, personal mobiles, or classified details in Gate 1 docs | **`PrivacyGuard.scrub_output(..., consumer_profile='internal_qualification')`** | Prompt-only negative instructions | Deterministic regex & tier firewall guarantees `0` leaked CNIC/mobile strings across all 3 saved artifacts (`BENCHMARK.md`). |
+Each report records `key_facts_and_figures.fact_checks` (the verdict per requirement) and `knowledge_build` (which
+company knowledge build it was checked against).
 
----
+## Configuration (`config/settings.yaml`)
 
-## 4. Configuration Reference (`config/settings.yaml`) & Benchmarks
-
-- **`qualification` & `override_governance`:** Defines traffic-light semantics, obligation keywords, `allow_force_override`, `require_risk_acknowledged_flag`, and `require_citations_for_green`.
-- **`red_flag_rules`:** Holds custom policy exclusion patterns (`label`, `patterns`, `severity: RED`), automatically merged at runtime with dynamic exclusions extracted from `company_context.json`.
-- **`context_pack`:** Bounds Stage 1 prompts (`max_pack_tokens: 11000`, `max_mandatory_reqs: 60`, `max_desirable_reqs: 30`, `max_tables: 8`, `top_k_per_lens: 4`, `use_reranker: false`) across 5 RAG query lenses (`statutory_legal`, `financial_capacity`, `capabilities_and_certs`, `past_performance`, `exclusions_and_readiness`).
-- **Benchmarks:** Empirical latency, RAM RSS, validator timing, and adversarial PII QA results live in [BENCHMARK.md](BENCHMARK.md) and are reproducible anytime with:
-
-```powershell
-.\.venv\Scripts\python.exe -c "from pathlib import Path; from engines.qualifier import run_qualifier_benchmarks; run_qualifier_benchmarks(Path('.'), write_report=True)"
-```
+- `qualification`, `override_governance`: traffic-light meaning, `require_citations_for_green`, override rules.
+- `red_flag_rules`: manual policy patterns, merged with the confirmed exclusions in the company pack.
+- `context_pack`: prompt budget (`max_pack_tokens`, requirement and table caps) and `search_queries`, the evidence-card
+  searches run per RFP (`{topic}` = key terms of the solicitation). The company block is never truncated; only RFP text is.

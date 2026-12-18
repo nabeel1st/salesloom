@@ -27,7 +27,6 @@ interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
   isLoading?: boolean;
-  pendingKbSync?: boolean;
   unreadRfpIds?: Set<string>;
 }
 
@@ -41,7 +40,6 @@ export function Sidebar({
   isOpen,
   onClose,
   isLoading = false,
-  pendingKbSync = false,
   unreadRfpIds,
 }: SidebarProps) {
   const { user } = useAuth();
@@ -59,11 +57,12 @@ export function Sidebar({
 
   const bidCount = projects.length > 0 ? String(projects.length) : undefined;
 
+  const isAdmin = user?.systemRole === 'admin';
   const navItems: Array<{ id: SidebarPage; label: string; icon: typeof FiActivity; badge?: string }> = [
     { id: 'discovery', label: 'Tender Discovery', icon: FiCompass },
     { id: 'workflow', label: 'Qualification & Review', icon: FiActivity, badge: bidCount },
     { id: 'portals', label: 'Procurement Portals', icon: FiGlobe },
-    { id: 'knowledge', label: 'Company Knowledge', icon: FiBookOpen, badge: pendingKbSync ? 'Sync' : undefined },
+    ...(isAdmin ? [{ id: 'knowledge' as SidebarPage, label: 'Company Knowledge', icon: FiBookOpen }] : []),
     { id: 'team', label: 'Bid Agents (5)', icon: FiUsers },
     { id: 'settings', label: 'Company Data & Settings', icon: FiSettings },
   ];

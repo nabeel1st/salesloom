@@ -1,0 +1,503 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rfp-bid-engine.local/schemas/company_pack.v1.schema.json",
+  "title": "Company Data Pack v1",
+  "description": "Single source of truth for company knowledge used by Module 1 (Discovery fit, Gate 1 qualification, KB chat). x-sensitivity: public | internal | restricted. Unlabeled fields inherit from the parent; the root default is internal (fail-closed). A record's x-sensitivity-field may raise, never lower, the level declared for its list. x-key names a record's stable key; x-card and x-fact generate retrieval cards and typed facts; x-active-when skips records not in force (e.g. unconfirmed policy); template placeholders accept filters ({field|year}, {field|labels}, {field|band}, {field|slug}).",
+  "type": "object",
+  "additionalProperties": false,
+  "x-sensitivity": "internal",
+  "required": ["meta", "company", "registrations", "financials", "capabilities", "projects", "evidence"],
+  "properties": {
+
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "pack_version", "prepared_at", "prepared_by"],
+      "properties": {
+        "schema_version": { "const": "1.0" },
+        "pack_version": { "type": "integer", "minimum": 1, "description": "Incremented on every approved change." },
+        "prepared_at": { "$ref": "#/$defs/datetime" },
+        "prepared_by": { "type": "string" },
+        "source_documents_reviewed": { "type": "integer", "minimum": 0 }
+      }
+    },
+
+    "company": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-sensitivity": "public",
+      "x-card": { "title": "Company profile: {legal_name}", "body": ["entity_type", "incorporation", "headquarters_city", "website"] },
+      "required": ["legal_name", "entity_type", "incorporation"],
+      "properties": {
+        "legal_name": { "type": "string", "minLength": 2 },
+        "aliases": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "entity_type": { "enum": ["private_limited", "public_limited", "single_member_company", "partnership", "sole_proprietorship", "other"] },
+        "incorporation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["country", "date"],
+          "properties": {
+            "country": { "type": "string", "description": "ISO 3166-1 alpha-2, e.g. PK" },
+            "date": { "$ref": "#/$defs/date" },
+            "registry": { "type": ["string", "null"], "description": "e.g. SECP" },
+            "registration_number": { "type": ["string", "null"], "description": "e.g. CUIN" },
+            "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+          }
+        },
+        "headquarters_city": { "type": ["string", "null"] },
+        "website": { "type": ["string", "null"] },
+        "offices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["office_type", "city", "status"],
+            "properties": {
+              "office_type": { "enum": ["head_office", "registered_office", "branch", "operations_center", "warehouse", "other"] },
+              "city": { "type": "string" },
+              "country": { "type": "string" },
+              "address": { "type": ["string", "null"] },
+              "status": { "enum": ["active", "superseded"] },
+              "period": { "type": ["string", "null"], "description": "Only for superseded addresses, e.g. 2015-2019" },
+              "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+            }
+          }
+        },
+        "workforce": {
+          "type": "array",
+          "x-sensitivity": "internal",
+          "x-disclosure": { "external": "band" },
+          "x-key": "fiscal_year",
+          "x-fact": { "id": "workforce:{fiscal_year}", "collapse": "fiscal_year", "type": "number", "value": "year_end_headcount", "unit": "count" },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fiscal_year", "year_end_headcount"],
+            "properties": {
+              "fiscal_year": { "$ref": "#/$defs/fiscal_year" },
+              "year_end_headcount": { "type": "integer", "minimum": 0 },
+              "average_headcount": { "type": ["integer", "null"], "minimum": 0 },
+              "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+            }
+          }
+        },
+        "ownership": {
+          "type": "object",
+          "additionalProperties": false,
+          "x-sensitivity": "internal",
+          "properties": {
+            "paid_up_capital": { "$ref": "#/$defs/money" },
+            "shareholders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "role", "percentage"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "role": { "type": "string" },
+                  "percentage": { "type": "number", "minimum": 0, "maximum": 100 }
+                }
+              }
+            },
+            "related_entities": { "type": "array", "items": { "type": "string" } },
+            "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+          }
+        }
+      }
+    },
+
+    "registrations": {
+      "type": "array",
+      "x-sensitivity": "public",
+      "x-key": "code",
+      "x-card": { "title": "{kind}: {authority} ({code})", "body": ["number", "status", "status_as_of", "issue_date", "expiry_date", "scope"] },
+      "x-fact": { "id": "registration:{code}", "type": "date_validity", "valid_from": "issue_date", "valid_to": "expiry_date", "held_when": { "status": ["active", "provisional"] } },
+      "x-health": [
+        { "rule": "required_values", "field": "code", "values": ["secp_incorporation", "fbr_ntn", "fbr_strn"], "severity": "critical" },
+        { "rule": "expiry", "field": "expiry_date", "warn_within_days": 60, "unless": "non_expiring", "when": { "status": ["active", "provisional"] } },
+        { "rule": "recommended", "fields": ["number", "issue_date", "evidence_ids"] }
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "kind", "authority", "status"],
+        "properties": {
+          "code": { "$ref": "#/$defs/slug", "description": "Stable unique key, e.g. fbr_ntn, fbr_strn, pra_sales_tax, srb_sales_tax, kpra_ntn, secp_incorporation, pseb_it, pseb_call_center, pec, iso_27001, iso_9001, cmmi, chamber_icci" },
+          "kind": { "enum": ["incorporation", "tax", "sector_regulator", "professional_body", "certification", "chamber_membership", "enlistment", "other"] },
+          "authority": { "type": "string" },
+          "number": { "type": ["string", "null"] },
+          "issue_date": { "$ref": "#/$defs/date_or_null" },
+          "expiry_date": { "$ref": "#/$defs/date_or_null" },
+          "non_expiring": { "type": "boolean", "default": false, "description": "true for registrations that legally do not expire (e.g. SECP incorporation, NTN)." },
+          "status": { "enum": ["active", "provisional", "pending", "expired", "suspended", "superseded"] },
+          "status_as_of": { "$ref": "#/$defs/date_or_null", "description": "Date the status was verified, e.g. ATL check date." },
+          "scope": { "type": ["string", "null"], "description": "Certificate scope or service category." },
+          "certifying_body": { "type": ["string", "null"] },
+          "notes": { "type": ["string", "null"] },
+          "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+        }
+      }
+    },
+
+    "financials": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-sensitivity": "internal",
+      "x-disclosure": { "external": "verdict_only" },
+      "required": ["currency", "fiscal_year_end", "years"],
+      "properties": {
+        "currency": { "$ref": "#/$defs/currency" },
+        "fiscal_year_end": { "type": "string", "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$", "description": "MM-DD, e.g. 06-30" },
+        "years": {
+          "type": "array",
+          "x-key": "fiscal_year",
+          "x-fact": { "id": "financial:{metric}:{fiscal_year}", "collapse": "fiscal_year", "type": "number", "values": "metrics", "unit_pointer": "/financials/currency" },
+          "x-health": [
+            { "rule": "fiscal_years", "field": "fiscal_year", "required": 3, "stale_after_months": 18, "fiscal_year_end_pointer": "/financials/fiscal_year_end", "complete_fields": ["metrics.revenue_net", "metrics.total_assets", "metrics.current_assets", "metrics.current_liabilities", "metrics.equity"], "severity": "critical" }
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fiscal_year", "audited", "metrics"],
+            "properties": {
+              "fiscal_year": { "$ref": "#/$defs/fiscal_year" },
+              "audited": { "type": "boolean" },
+              "auditor": { "type": ["string", "null"] },
+              "audit_opinion": { "enum": ["unqualified", "qualified", "adverse", "disclaimer", "unaudited", null] },
+              "audit_report_date": { "$ref": "#/$defs/date_or_null" },
+              "metrics": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Absolute amounts in the pack currency. Use null when the source does not state the value. Never store derived averages.",
+                "properties": {
+                  "revenue_gross": { "type": ["number", "null"] },
+                  "revenue_net": { "type": ["number", "null"] },
+                  "cost_of_revenue": { "type": ["number", "null"] },
+                  "gross_profit": { "type": ["number", "null"] },
+                  "profit_before_tax_and_levy": { "type": ["number", "null"], "description": "Statutory line 'Profit before income tax and levy'." },
+                  "levy": { "type": ["number", "null"], "description": "Minimum/final tax levy (IFRIC 21), as a positive amount." },
+                  "profit_before_tax": { "type": ["number", "null"], "description": "Statutory line 'Profit before income tax' (after levy)." },
+                  "profit_after_tax": { "type": ["number", "null"] },
+                  "total_assets": { "type": ["number", "null"] },
+                  "current_assets": { "type": ["number", "null"] },
+                  "current_liabilities": { "type": ["number", "null"] },
+                  "working_capital": { "type": ["number", "null"] },
+                  "equity": { "type": ["number", "null"] },
+                  "cash_and_bank": { "type": ["number", "null"] },
+                  "operating_cash_flow": { "type": ["number", "null"] },
+                  "bank_guarantees_outstanding": { "type": ["number", "null"] }
+                }
+              },
+              "revenue_breakdown": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["stream", "amount"],
+                  "properties": {
+                    "stream": { "enum": ["goods_local", "services_local", "services_export", "other"] },
+                    "amount": { "type": "number" }
+                  }
+                }
+              },
+              "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+            }
+          }
+        },
+        "banking_relationships": {
+          "type": "array",
+          "description": "Bank names, facility types and ratings only. Never account numbers, IBANs or SWIFT codes.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["bank"],
+            "properties": {
+              "bank": { "type": "string" },
+              "relationship": { "enum": ["primary_account", "credit_facility", "guarantee_facility", "other"] },
+              "bank_rating": { "type": ["string", "null"], "description": "e.g. PACRA AA+" },
+              "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+            }
+          }
+        }
+      }
+    },
+
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-sensitivity": "public",
+      "required": ["taxonomy", "domains"],
+      "properties": {
+        "taxonomy": {
+          "type": "array",
+          "description": "Controlled vocabulary (aim for 20-40 entries). Projects reference these ids; synonyms drive matching.",
+          "x-key": "id",
+          "x-fact": { "id": "capability:{id}", "type": "set" },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "domain_id"],
+            "properties": {
+              "id": { "$ref": "#/$defs/slug" },
+              "label": { "type": "string" },
+              "domain_id": { "$ref": "#/$defs/slug" },
+              "synonyms": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+            }
+          }
+        },
+        "domains": {
+          "type": "array",
+          "x-key": "id",
+          "x-card": { "title": "Capability domain: {name}", "body": ["description", "capability_ids|labels", "technologies"] },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "description"],
+            "properties": {
+              "id": { "$ref": "#/$defs/slug" },
+              "name": { "type": "string" },
+              "description": { "type": "string", "description": "2-4 factual sentences grounded in evidence." },
+              "capability_ids": { "type": "array", "items": { "$ref": "#/$defs/slug" } },
+              "technologies": { "type": "array", "items": { "type": "string" }, "description": "Products, platforms, OEMs actually delivered." }
+            }
+          }
+        },
+        "oem_partnerships": {
+          "type": "array",
+          "x-health": [ { "rule": "min_items", "min": 1 } ],
+          "x-key": "oem",
+          "x-fact": { "id": "oem:{oem|slug}", "type": "date_validity", "valid_to": "valid_to" },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["oem", "level"],
+            "properties": {
+              "oem": { "type": "string" },
+              "level": { "type": "string", "description": "e.g. Gold Partner, Authorized Reseller, MAF on request" },
+              "valid_to": { "$ref": "#/$defs/date_or_null" },
+              "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+            }
+          }
+        }
+      }
+    },
+
+    "projects": {
+      "type": "array",
+      "description": "Executed or ongoing contracts only. Submitted proposals and lost bids do NOT belong here.",
+      "x-sensitivity": "public",
+      "x-sensitivity-field": "sensitivity",
+      "x-disclosure": { "external": "verdict_only" },
+      "x-key": "project_id",
+      "x-restricted-abstract": "{client.type} client · {award_date|year} · {capability_ids|labels} · value band {contract_value|band}",
+      "x-card": { "title": "Project {project_id}: {title}", "body": ["client", "role", "status", "start_date", "end_date", "scope_summary", "capability_ids|labels", "technologies", "contract_value"] },
+      "x-fact": { "id": "project:{project_id}", "collapse": "project_id", "type": "count", "filters": ["capability_ids", "client.type", "contract_value", "status", "award_date", "end_date"] },
+      "x-health": [
+        { "rule": "recommended", "fields": ["end_date", "completion_evidence_ids"], "when": { "status": ["completed"] } },
+        { "rule": "recommended", "fields": ["start_date"] }
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["project_id", "title", "client", "role", "status", "award_date", "scope_summary", "capability_ids", "contract_value", "sensitivity", "disclosure", "evidence_ids"],
+        "properties": {
+          "project_id": { "type": "string", "pattern": "^P-[0-9]{3}$", "description": "Opaque id P-001, P-002 ... Must not encode client names or acronyms." },
+          "title": { "type": "string" },
+          "client": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type", "country"],
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "enum": ["federal_government", "provincial_government", "local_government", "defense", "regulator", "bank", "fintech", "telecom", "multilateral", "ngo", "private_enterprise", "international_private"] },
+              "sector": { "type": ["string", "null"], "description": "Free-text detail, e.g. Islamic banking" },
+              "country": { "type": "string", "description": "ISO 3166-1 alpha-2" }
+            }
+          },
+          "role": { "enum": ["prime", "subcontractor", "consortium_lead", "consortium_member", "partner_delivery", "oem_reseller"] },
+          "contract_reference": { "type": ["string", "null"] },
+          "award_date": { "$ref": "#/$defs/date" },
+          "start_date": { "$ref": "#/$defs/date_or_null" },
+          "end_date": { "$ref": "#/$defs/date_or_null" },
+          "status": { "enum": ["completed", "ongoing", "awarded_not_started", "warranty_support", "terminated"] },
+          "term_note": { "type": ["string", "null"], "description": "e.g. 3-year managed operations + 24-month renewal" },
+          "scope_summary": { "type": "string", "minLength": 40, "description": "2-4 factual sentences: what was delivered, scale, outcome. Grounded in evidence only." },
+          "capability_ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/slug" } },
+          "technologies": { "type": "array", "items": { "type": "string" } },
+          "contract_value": { "$ref": "#/$defs/contract_value" },
+          "completion_evidence_ids": { "$ref": "#/$defs/evidence_ids", "description": "Completion / acceptance certificates." },
+          "sensitivity": { "enum": ["public", "internal", "restricted"] },
+          "restriction_reason": { "enum": ["defense", "official_secrets", "client_confidentiality", null] },
+          "disclosure": { "$ref": "#/$defs/disclosure" },
+          "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+        }
+      }
+    },
+
+    "key_personnel": {
+      "type": "array",
+      "description": "Professional data only. Never CNIC, personal email, personal phone or home address.",
+      "x-sensitivity": "internal",
+      "x-key": "person_id",
+      "x-card": { "title": "Key personnel: {role_title}", "body": ["name", "qualifications", "certifications", "years_experience"] },
+      "x-health": [ { "rule": "recommended", "fields": ["cv_evidence_id", "years_experience", "qualifications"] } ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["person_id", "name", "role_title"],
+        "properties": {
+          "person_id": { "type": "string", "pattern": "^K-[0-9]{3}$" },
+          "name": { "type": "string" },
+          "role_title": { "type": "string" },
+          "employment": { "enum": ["employee", "contract", "former", "unknown"] },
+          "qualifications": { "type": "array", "items": { "type": "string" } },
+          "certifications": { "type": "array", "items": { "type": "string" } },
+          "years_experience": { "type": ["integer", "null"], "minimum": 0 },
+          "capability_ids": { "type": "array", "items": { "$ref": "#/$defs/slug" } },
+          "project_ids": { "type": "array", "items": { "type": "string" } },
+          "cv_evidence_id": { "type": ["string", "null"] },
+          "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+        }
+      }
+    },
+
+    "rate_cards": {
+      "type": "array",
+      "x-sensitivity": "internal",
+      "x-disclosure": { "external": "withheld" },
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role_or_service", "unit", "amount", "currency"],
+        "properties": {
+          "role_or_service": { "type": "string" },
+          "unit": { "enum": ["hour", "day", "month", "year", "fixed"] },
+          "amount": { "type": "number", "minimum": 0 },
+          "currency": { "$ref": "#/$defs/currency" },
+          "tax_basis": { "enum": ["inclusive", "exclusive", "unknown"] },
+          "valid_from": { "$ref": "#/$defs/date_or_null" },
+          "valid_to": { "$ref": "#/$defs/date_or_null" },
+          "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+        }
+      }
+    },
+
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-sensitivity": "internal",
+      "description": "Company bid policy. Entries with proposed=true are suggestions from document review and are ignored by the system until an admin sets proposed=false.",
+      "properties": {
+        "exclusions": {
+          "type": "array",
+          "x-key": "id",
+          "x-active-when": { "proposed": [false] },
+          "x-card": { "title": "Red flag ({severity}): {statement}", "body": ["patterns"] },
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "statement", "patterns", "severity", "proposed"],
+            "properties": {
+              "id": { "$ref": "#/$defs/slug" },
+              "statement": { "type": "string" },
+              "patterns": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              "severity": { "enum": ["red", "yellow"] },
+              "proposed": { "type": "boolean" },
+              "source_evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+            }
+          }
+        },
+        "commercial_limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "x-active-when": { "proposed": [false] },
+          "x-card": { "title": "Commercial limits", "body": ["min_contract_value", "max_payment_term_days", "max_liquidated_damages_percent", "max_performance_security_percent"] },
+          "properties": {
+            "min_contract_value": { "$ref": "#/$defs/money" },
+            "max_payment_term_days": { "type": ["integer", "null"] },
+            "max_liquidated_damages_percent": { "type": ["number", "null"] },
+            "max_performance_security_percent": { "type": ["number", "null"] },
+            "proposed": { "type": "boolean" }
+          }
+        }
+      }
+    },
+
+    "evidence": {
+      "type": "array",
+      "description": "Registry of proof documents. Metadata only; never indexed as content. file_name never leaves the engine.",
+      "x-sensitivity": "public",
+      "x-sensitivity-field": "sensitivity",
+      "x-key": "evidence_id",
+      "x-restricted-abstract": "{category} document · {issue_date|year}",
+      "x-card": { "title": "Evidence {evidence_id}: {title}", "body": ["category", "issuer", "reference_number", "issue_date", "expiry_date", "fiscal_years", "disclosure.mode"], "index": false },
+      "x-health": [ { "rule": "files_exist", "field": "file_name" } ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["evidence_id", "file_name", "category", "title", "sensitivity", "disclosure"],
+        "properties": {
+          "evidence_id": { "type": "string", "pattern": "^E-[0-9]{3}$" },
+          "file_name": { "type": "string", "description": "Exact file name as it will be placed in company_data/evidence/" },
+          "category": { "enum": ["incorporation", "tax_registration", "regulatory_registration", "certification", "chamber_membership", "audited_financials", "bank_letter", "contract", "purchase_order", "invoice", "delivery_note", "completion_certificate", "client_letter", "contract_addendum", "oem_letter", "cv", "policy_document", "other"] },
+          "title": { "type": "string" },
+          "issuer": { "type": ["string", "null"] },
+          "reference_number": { "type": ["string", "null"] },
+          "issue_date": { "$ref": "#/$defs/date_or_null" },
+          "expiry_date": { "$ref": "#/$defs/date_or_null" },
+          "fiscal_years": { "type": "array", "items": { "$ref": "#/$defs/fiscal_year" } },
+          "is_superseded": { "type": "boolean", "default": false },
+          "superseded_by": { "type": ["string", "null"] },
+          "sensitivity": { "enum": ["public", "internal", "restricted"] },
+          "disclosure": { "$ref": "#/$defs/disclosure" },
+          "ocr_quality": { "enum": ["good", "partial", "needs_ocr"] }
+        }
+      }
+    }
+  },
+
+  "$defs": {
+    "date": { "type": "string", "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?)?$", "description": "YYYY-MM-DD, or YYYY-MM / YYYY when the source states only month or year. Never pad an unknown day or month." },
+    "date_or_null": { "type": ["string", "null"], "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?)?$", "description": "Same precision rules as date." },
+    "datetime": { "type": "string", "format": "date-time" },
+    "fiscal_year": { "type": "string", "pattern": "^FY[0-9]{4}$", "description": "Year in which the fiscal year ends, e.g. FY2025 = Jul-2024..Jun-2025" },
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$" },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217, e.g. PKR, USD" },
+    "evidence_ids": { "type": "array", "items": { "type": "string", "pattern": "^E-[0-9]{3}$" }, "uniqueItems": true },
+    "money": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["amount", "currency"],
+      "properties": {
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "$ref": "#/$defs/currency" }
+      }
+    },
+    "contract_value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value_known"],
+      "description": "If the value is unknown or blank on the source, set value_known=false and leave amount null.",
+      "properties": {
+        "value_known": { "type": "boolean" },
+        "amount": { "type": ["number", "null"], "minimum": 0 },
+        "currency": { "type": ["string", "null"], "pattern": "^[A-Z]{3}$" },
+        "basis": { "enum": ["contract_total", "framework_ceiling", "per_unit", "per_hour", "per_day", "per_month", "per_year", null] },
+        "tax_basis": { "enum": ["inclusive", "exclusive", "unknown", null] },
+        "note": { "type": ["string", "null"] }
+      }
+    },
+    "disclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attachable", "mode"],
+      "properties": {
+        "attachable": { "type": "boolean", "description": "May the document/record be attached or cited in an external bid?" },
+        "mode": { "enum": ["full", "redact_pricing", "redact_technical", "anonymized_summary", "internal_only"] },
+        "client_consent_required": { "type": "boolean", "default": false },
+        "note": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

@@ -20,7 +20,6 @@ from server.api.deps import (
 )
 from server.api.routes.conversations import append_conversation_messages
 from server.core.pipeline import BidPipeline
-from engines.rag import KnowledgeSyncService
 from server.orchestrator.chat_service import (
     abort_workspace_chat,
     dispatch_workspace_chat,
@@ -51,7 +50,7 @@ class AbortRequest(BaseModel):
 
 
 def _ingest_chat_attachments(target_rfp: str, attachments: List[Dict[str, Any]]) -> List[str]:
-    """Validates and appends chat-dropped RFP documents into an active workspace + re-indexes RAG."""
+    """Validates and appends chat-dropped RFP documents into an active workspace."""
     clean_id = validate_rfp_slug(target_rfp)
     ingested_names: List[str] = []
 
@@ -91,10 +90,7 @@ def _ingest_chat_attachments(target_rfp: str, attachments: List[Dict[str, Any]])
                 except FileExistsError:
                     # Identical file already attached to this workspace; continue answering cleanly
                     pass
-            try:
-                KnowledgeSyncService(ROOT_DIR).sync_workspace_rfp(clean_id, force=True)
-            except Exception:
-                pass
+            # RFP search re-indexes on its own when the parsed RFP changes (chat_service.search_rfp)
 
     return ingested_names
 

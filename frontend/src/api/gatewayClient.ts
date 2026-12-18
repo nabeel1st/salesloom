@@ -34,6 +34,12 @@ export class GatewayError extends Error {
   }
 }
 
+/** The signed-in user's bearer header, for raw fetch() calls (file uploads). */
+export function authHeaders(): Record<string, string> {
+  const token = localStorage.getItem('ai_office_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export async function gatewayRequest<T = unknown>(
   path: string,
   options: RequestOptions = {},

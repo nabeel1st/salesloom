@@ -1,5 +1,5 @@
 # ============================================================
-# rfp-bid-engine — .gitignore (source code only; no secrets, data, DBs, scraped content)
+# rfp-bid-engine â€” .gitignore (source code only; no secrets, data, DBs, scraped content)
 # ============================================================
 
 # ---------- Secrets & credentials (NEVER push) ----------
@@ -33,7 +33,6 @@ tenders/
 workspaces/
 server/data/
 engines/discovery/data/
-engines/rag/data/
 engines/data-ext/
 *.db
 *.db-shm

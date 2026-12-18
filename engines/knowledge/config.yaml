@@ -1,0 +1,111 @@
+# Company Knowledge Engine configuration. Paths are relative to the repository root.
+# Edit, then rebuild (`python -m engines.knowledge build` or Rebuild in the UI) for privacy/search/profile changes.
+
+paths:
+  pack_file: company_data/pack/company_pack.json   # replaced versions are kept in versions/ beside it
+  evidence_dir: company_data/evidence              # files named by the pack's evidence[].file_name
+  build_dir: company_data/.build                   # versioned builds; keep inside a git-ignored folder
+  suggestions_file: company_data/suggestions.json
+  pending_dir: company_data/pending                # files attached to suggestions awaiting review
+  audit_log: company_data/audit.log                # one JSON line per change to company knowledge
+  eval_file: company_data/eval/search_eval.yaml    # labeled queries for `python -m engines.knowledge bench`
+  fact_eval_file: company_data/eval/facts_eval.yaml # labeled requirements for `python -m engines.knowledge bench --facts`
+
+# Who may see what. Each field's level comes from the schema (x-sensitivity); this section only
+# says what each consumer profile may see.
+privacy:
+  levels: [public, internal, restricted]   # least -> most sensitive; must match the schema's x-sensitivity values
+  default_level: internal                  # anything the schema does not label. Allowed: one of `levels` (internal = fail closed)
+  profiles:
+    external:                  # client-facing proposals and attachments
+      allow: [public]          # levels shown as they are. Allowed: any subset of `levels`
+      restricted: withhold     # what happens to restricted records. Allowed: withhold (dropped) | abstract (schema's x-restricted-abstract)
+      record_disclosure: true  # also apply each record's disclosure.mode. Allowed: true | false
+    internal:                  # Gate 1 qualifier, discovery fit, KB chat, MCP tools
+      allow: [public, internal]
+      restricted: abstract     # replaced by the schema's x-restricted-abstract, including titles
+      record_disclosure: false
+  disclosure_modes:            # what a record's disclosure.mode does where record_disclosure is on (unknown modes are withheld).
+    full: {}                   # Allowed actions per mode: drop: [field, ...] | abstract: true | withhold: true | {} (as is)
+    redact_pricing: {drop: [contract_value]}
+    redact_technical: {drop: [technologies]}
+    anonymized_summary: {abstract: true}
+    internal_only: {withhold: true}
+  # Values of these fields identify a restricted record; found anywhere else they become [restricted].
+  # Allowed: dotted field names from the schema.
+  identifying_fields: [title, client.name, contract_reference, file_name, issuer, reference_number, term_note]
+  # Safety net only: the pack must not contain personal data at all (checked on load).
+  # Allowed: name -> Python regular expression; matches are replaced with [redacted].
+  pii_patterns:
+    cnic: '\b\d{5}-\d{7}-\d\b'
+    pk_mobile: '(?<!\d)(?:\+92[-\s]?|0)3\d{2}[-\s]?\d{7}\b'
+    iban: '\b[A-Z]{2}\d{2}[A-Z0-9]{10,28}\b'
+    email: '[\w.+-]+@[\w-]+\.[\w.]+'
+  # Band upper bounds per unit (currency code or "count"), for {field|band} and x-disclosure: band.
+  # Allowed: ascending positive numbers; amounts at or above the last bound show as ">= last".
+  bands:
+    PKR: [10000000, 50000000, 100000000, 500000000, 1000000000]
+    USD: [50000, 100000, 500000, 1000000, 5000000]
+    AUD: [75000, 150000, 750000, 1500000, 7500000]
+    EUR: [50000, 100000, 500000, 1000000, 5000000]
+    GBP: [50000, 100000, 500000, 1000000, 5000000]
+    count: [50, 100, 250, 500, 1000]
+
+search:
+  model: BAAI/bge-small-en-v1.5   # local FastEmbed model (ONNX, CPU). Allowed: any FastEmbed text model | null (keyword only, reported as degraded)
+  top_k: 5                        # results per search. Allowed: 1-20
+  dense_floor: 0.6                # a hit qualifies on cosine >= dense_floor ... Allowed: 0.0-1.0 (higher = stricter)
+  bm25_floor: 0.3                 # ... or on BM25 >= this share of the query's best possible score. Allowed: 0.0-1.0
+  rrf_k: 60                       # rank-fusion constant. Allowed: 1-100 (60 is the standard)
+  rerank:                         # null disables; an unavailable model -> results say reranked: false
+    model: Xenova/ms-marco-MiniLM-L-6-v2   # Allowed: any FastEmbed cross-encoder
+    candidates: 10                # top qualified hits re-scored by the cross-encoder (~0.3 s on CPU). Allowed: 1-50
+    floor: -6.0                   # hits scoring below this are dropped ("nothing relevant"). Allowed: about -10 (loose) to 0 (strict)
+  # Re-run `python -m engines.knowledge bench` after changing floors or models.
+
+build:
+  keep: 3                         # builds kept on disk (the current one is never pruned). Allowed: 1-20
+  lock_stale_seconds: 600         # a build lock or staging folder older than this is treated as abandoned. Allowed: >= 60
+  history: 50                     # build attempts kept in history.json. Allowed: 1-1000
+
+# The company profile: a compact summary built from these card sections, per privacy profile.
+# Allowed: any card section from the schema (e.g. company, registrations, capabilities.domains, projects, key_personnel,
+# policy.exclusions, policy.commercial_limits). Sections a profile may not see are left out automatically.
+profile:
+  sections: [company, registrations, capabilities.domains, key_personnel, policy.exclusions, policy.commercial_limits]
+
+api:
+  max_pack_upload_mb: 10          # largest company_pack.json accepted by PUT /api/company/pack. Allowed: 1-100
+
+# Adding knowledge: records added from forms, with attached proof files (POST /api/company/suggestions).
+intake:
+  max_attachment_mb: 25           # largest attached file. Allowed: 1-200
+  allowed_extensions: [.pdf, .docx, .xlsx, .png, .jpg, .jpeg, .txt, .csv]   # Allowed: any file extensions, lower case with the dot
+  # AI pre-fill of a form from the attached file's text (the admin reviews every value; nothing is saved by it).
+  # Allowed: off | public (only files marked public) | public_and_internal. Restricted files are never sent.
+  ai_prefill: public_and_internal
+  model: null                     # Groq model for pre-fill. Allowed: any Groq model id | null (llm.default_model in config.yaml)
+  temperature: 0.0                # Allowed: 0.0-1.0 (keep 0: copy values, don't create them)
+  max_output_tokens: 2000         # Allowed: 200-8000
+  max_text_chars: 20000           # document text sent at most (after personal data is removed). Allowed: 1000-200000
+  recheck_open_bids: true         # after knowledge changes, re-check stored fact criteria of bids still at Gate 1 (no LLM). Allowed: true | false
+
+# Company knowledge chat (POST /api/company/ask). Answers come only from evidence cards.
+chat:
+  top_k: 5                        # evidence cards searched per question. Allowed: 1-20
+  use_llm: true                   # write the answer with the LLM. Allowed: true | false (extractive summary of the top cards)
+  temperature: 0.05               # Allowed: 0.0-1.0 (keep low: factual answers)
+  max_output_tokens: 800          # Allowed: 100-4000
+  reasoning_effort: low           # Allowed: low | medium | high
+  summary_cards: 2                # cards quoted in the extractive summary (no LLM, or LLM failed). Allowed: 1-top_k
+  summary_chars: 380              # characters quoted per card in that summary. Allowed: 100-2000
+  history_turns: 6                # earlier chat turns sent with a question. Allowed: 0-20
+  history_chars: 2500             # characters kept per earlier turn. Allowed: 200-10000
+  follow_up_max_chars: 30         # questions shorter than this also search with the previous question. Allowed: 0 (off)-200
+  not_found_message: "I couldn't find matching records in the company knowledge for that question. Try rephrasing it."
+
+# Limits for agent tools (MCP: query_company_kb, check_company_facts).
+agents:
+  max_top_k: 15                   # most cards one query_company_kb call may return. Allowed: 1-50
+  hit_chars: 600                  # characters of card text per hit. Allowed: 100-4000
+  max_criteria: 50                # criteria evaluated per check_company_facts call. Allowed: 1-200

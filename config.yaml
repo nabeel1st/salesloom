@@ -1,34 +1,38 @@
-# Global Configuration — rfp-bid-engine
+# Global configuration — rfp-bid-engine
+# Engine-specific settings live next to each engine:
+#   company knowledge  engines/knowledge/config.yaml
+#   discovery          engines/discovery/config/settings.yaml
+#   Gate 1 qualifier   engines/qualifier/config/settings.yaml
+#   orchestrator       server/orchestrator/config.yaml
+# Secrets (API keys) never go here: put them in .env (see .env.example).
+
 system:
   name: "rfp-bid-engine"
   version: "2.0.0"
-  environment: "local"
+  environment: "local"            # Allowed: local | staging | production (label only)
 
 llm:
-  provider: "groq"
-  mode: "groq-direct" # groq-direct | openclaw
-  default_model: "qwen/qwen3.6-27b"
-  modules:
+  provider: "groq"                # Allowed: groq (the only provider wired today)
+  mode: "groq-direct"             # Allowed: groq-direct (call Groq from this server) | openclaw (route through the OpenClaw gateway)
+  default_model: "qwen/qwen3.6-27b"   # Allowed: any Groq model id; used when a role below has no model
+  modules:                        # Model per pipeline module. Allowed: any Groq model id
     module1_qualifier: "qwen/qwen3.6-27b"
     module2_analysis: "openai/gpt-oss-120b"
-  models:
-    vision_reader: "qwen/qwen3.6-27b"
+  models:                         # Model per task role. Allowed: any Groq model id
+    vision_reader: "qwen/qwen3.6-27b"     # must support image input
     gate1_qualifier: "qwen/qwen3.6-27b"
     deep_drafting: "openai/gpt-oss-120b"
-  tier_profile: "developer" # developer (paid tier: 250K TPM, parallel) | free
-  temperature: 0.1
-  max_chunk_tokens: 48000
+  tier_profile: "developer"       # Allowed: developer (paid tier, parallel chunk calls) | free (sequential, rate-limit safe)
+  temperature: 0.1                # Allowed: 0.0–1.0 (lower = more deterministic)
+  max_chunk_tokens: 48000         # Allowed: integer >= 1000; documents larger than this are split into chunks
 
-paths:
-  authoritative_dir: "engines/rag/data/authoritative"
-  knowledge_base_dir: "engines/rag/data/historical"
+paths:                            # Relative to the repo root. Company knowledge paths: engines/knowledge/config.yaml
   templates_dir: "company_data/templates"
-  index_dir: "engines/rag/data/.index"
   workspaces_dir: "workspaces"
   tenders_dir: "engines/discovery/data"
 
 modules:
-  enabled:
+  enabled:                        # Informational list of installed modules. Allowed: core, discovery, knowledge, qualifier, orchestrator, formatter
     - core
     - discovery
     - knowledge

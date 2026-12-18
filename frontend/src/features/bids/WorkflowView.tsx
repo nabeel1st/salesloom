@@ -384,9 +384,12 @@ export function WorkflowView({
       const updated = await recheckQualification(selectedBidId, humanNotes, resolutionsList);
       setQualData(updated);
       setGapResolutions({});
-      const profNote = updated.profile_updated_count
-        ? ` Updated Company Profile with ${updated.profile_updated_count} new capability entry(ies).`
-        : '';
+      const suggested = updated.knowledge_suggestions;
+      const profNote = suggested?.created.length
+        ? ` ${suggested.created.length} answer(s) sent to an admin as company knowledge suggestions.`
+        : suggested?.skipped
+          ? ` Knowledge suggestions not sent: ${suggested.skipped}`
+          : '';
       setFeedback({
         type: 'ok',
         text: `Qualification re-assessed (${updated.recommendation || 'Updated'}).${profNote}`,

@@ -8,7 +8,7 @@
 - Approved Master Plan: `<workspace_abs>/artifacts/03_master_plan.md`
 - Business Analysis: `<workspace_abs>/artifacts/02a_business_analysis.md`
 - Technical Analysis: `<workspace_abs>/artifacts/02b_technical_analysis.md`
-- Local hybrid RAG pack / `KnowledgeRetriever` (`engines/rag`) injected into your prompt context
+- Company knowledge (`engines/knowledge`): company profile and evidence cards injected into your prompt context
 
 ---
 

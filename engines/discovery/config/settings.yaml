@@ -56,6 +56,23 @@ level1_domain_filter:
     capability_candidate_min: 0.45
     hybrid_candidate_min: 0.45
     hybrid_review_min: 0.25
+  # Company capability fit (company terms come from company knowledge: domains, taxonomy, technologies, OEMs).
+  capability_scoring:
+    embedding_model: "BAAI/bge-small-en-v1.5"   # Allowed: any FastEmbed text model (keep equal to engines/knowledge search.model)
+    field_weights:                   # weight of a company term found in each listing field. Allowed: 0.0-1.0 each
+      title: 1.0
+      category: 0.85
+      attachments: 0.8
+      summary: 0.7
+      organization: 0.3
+    other_field_weight: 0.5          # any field not listed above. Allowed: 0.0-1.0
+    long_term_weight: 0.28           # points per matched term of long_term_min_chars or more. Allowed: 0.0-1.0
+    short_term_weight: 0.18          # points per shorter term (acronyms such as SAN, NGFW). Allowed: 0.0-1.0
+    long_term_min_chars: 4           # Allowed: 2-10 (terms shorter than this are also ignored in the organization name)
+    extra_domain_bonus: 0.12         # added for each additional company domain matched. Allowed: 0.0-0.5
+    semantic_floor: 0.55             # embedding similarity that counts as a domain match. Allowed: 0.0-1.0
+    lexical_floor: 0.35              # same, when the embedding model is unavailable (word overlap). Allowed: 0.0-1.0
+    semantic_text_chars: 900         # listing text compared semantically. Allowed: 200-4000
 
 # Note: Stage 2 Company Fit, PDF OCR & Gate 1 Go/No-Go belong strictly to `engines/qualifier/`.
 

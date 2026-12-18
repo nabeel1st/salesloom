@@ -103,6 +103,15 @@ def render_overview_and_gaps_md(report: QualificationReport, warnings: List[str]
     if facts.get("historical_archive_warning"):
         lines.extend([f"> **Archive / Solicitation Notice:** {facts['historical_archive_warning']}", ""])
 
+    recheck_changes = (facts.get("knowledge_recheck") or {}).get("changed") or []
+    if recheck_changes:
+        moves = ", ".join(f"{c['req_id']} {c['before']} → {c['after']}" for c in recheck_changes)
+        lines.extend([
+            f"> **Company knowledge updated ({facts['knowledge_recheck'].get('at', '')}):** re-checked against the new data: {moves}. "
+            "The recommendation below was written before this change; re-run Gate 1 to refresh it.",
+            "",
+        ])
+
     if facts.get("verdict_rationale"):
         lines.extend([f"**Decision Rationale:** {facts['verdict_rationale']}", ""])
 

@@ -420,6 +420,7 @@ def evaluate_domain_relevance(
         field_texts=field_texts,
         profile=profile,
         enable_semantic=enable_semantic,
+        scoring=l1.get("capability_scoring"),
     )
 
     context_score = round(

@@ -1658,58 +1658,41 @@ def replay_snapshot_extraction(
 
 
 def sync_company_capabilities_registry(session: Session, root_dir: Path | str) -> List[Dict[str, Any]]:
-    """Syncs versioned company capability entries & known certification gaps from company_master_profile.json."""
-    profile_path = Path(root_dir) / "engines" / "rag" / "data" / "authoritative" / "company_master_profile.json"
+    """Syncs company capability domains, registrations and data gaps from the company knowledge engine."""
+    from engines.knowledge import KnowledgeNotBuilt, current_knowledge
+
     entries: List[Dict[str, Any]] = []
-    if profile_path.is_file():
-        try:
-            raw = json.loads(profile_path.read_text(encoding="utf-8"))
-        except Exception:
-            raw = {}
-        domains = (raw.get("capability_matrix_and_oem_ecosystem") or {}).get("core_capability_domains") or []
-        for idx, dom in enumerate(domains, start=1):
-            if not isinstance(dom, dict) or not dom.get("domain"):
-                continue
-            stack = ", ".join(str(x) for x in (dom.get("verified_oem_and_tech_stack") or [])[:6])
+    try:
+        knowledge = current_knowledge()
+    except KnowledgeNotBuilt:
+        knowledge = None
+    if knowledge is not None:
+        view = knowledge.view("internal")
+        for record in (r for r in knowledge.records if view.sees(r)):
+            data = record.data
+            if record.section == "capabilities.domains":
+                entries.append({
+                    "capability_id": f"cap-domain-{record.key}"[:120], "category": "domain",
+                    "title": str(data.get("name") or record.key)[:240], "status": "verified", "approved": 1,
+                    "source_ref": f"company_pack#{record.pointer}",
+                    "notes": ", ".join(str(t) for t in (data.get("technologies") or [])[:6])[:500],
+                })
+            elif record.section == "registrations":
+                active = data.get("status") == "active"
+                entries.append({
+                    "capability_id": f"cap-reg-{record.key}"[:120], "category": "certification",
+                    "title": f"{data.get('kind', '')}: {data.get('authority', '')} ({record.key})"[:240],
+                    "status": "verified" if active else "yellow_gap", "approved": 1 if active else 0,
+                    "source_ref": f"company_pack#{record.pointer}",
+                    "notes": f"Status: {data.get('status')} | Expiry: {data.get('expiry_date') or 'not recorded'}"[:500],
+                })
+        gaps = [i for i in knowledge.health.get("issues") or [] if i["severity"] in ("critical", "warning")]
+        for n, issue in enumerate(gaps, start=1):
             entries.append({
-                "capability_id": f"cap-domain-{idx:02d}",
-                "category": "domain",
-                "title": str(dom["domain"])[:240],
-                "status": "verified",
-                "approved": 1,
-                "source_ref": "company_master_profile.json",
-                "notes": stack[:500],
+                "capability_id": f"cap-gap-{n:03d}", "category": "supplementary_gap",
+                "title": view.scrub_text(issue["message"])[:240], "status": "yellow_gap", "approved": 0,
+                "source_ref": f"company_pack#{issue['pointer']}", "notes": f"Data health ({issue['severity']})",
             })
-        for idx, st_item in enumerate(raw.get("statutory_registrations_and_certifications") or [], start=1):
-            if not isinstance(st_item, dict) or not st_item.get("registration_type"):
-                continue
-            entries.append({
-                "capability_id": f"cap-cert-{idx:02d}",
-                "category": "certification",
-                "title": str(st_item["registration_type"])[:240],
-                "status": "yellow_gap" if st_item.get("is_older_version") else "verified",
-                "approved": 0 if st_item.get("is_older_version") else 1,
-                "source_ref": str(st_item.get("source_document_id") or "company_master_profile.json")[:160],
-                "notes": f"Authority: {st_item.get('authority') or '—'} | Status: {st_item.get('status') or 'Active'}"[:500],
-            })
-        chk = raw.get("rfp_readiness_supplementary_data_checklist") or {}
-        for grp in chk.get("items_to_enrich_when_available") or []:
-            if not isinstance(grp, dict):
-                continue
-            for fld in grp.get("fields") or []:
-                clean_fld = str(fld).strip()
-                if not clean_fld:
-                    continue
-                if any(tok in clean_fld.lower() for tok in ("iso_9001", "iso_14001", "pci_dss", "partner_certificates")):
-                    entries.append({
-                        "capability_id": f"cap-gap-{clean_fld[:50]}",
-                        "category": "supplementary_gap",
-                        "title": clean_fld.replace("_", " ").upper()[:240],
-                        "status": "yellow_gap",
-                        "approved": 0,
-                        "source_ref": "rfp_readiness_supplementary_data_checklist",
-                        "notes": f"Category: {grp.get('category', 'Compliance')} — Flag YELLOW/Risk until certificate proof supplied.",
-                    })
 
     entries.append({
         "capability_id": "cap-excl-restricted-defense",
@@ -1717,7 +1700,7 @@ def sync_company_capabilities_registry(session: Session, root_dir: Path | str) -
         "title": "Restricted Defense / Anonymized NDA Engagements",
         "status": "excluded",
         "approved": 1,
-        "source_ref": "PrivacyGuard (restricted_defense)",
+        "source_ref": "company knowledge privacy (restricted records)",
         "notes": "Keep anonymized capability summary only unless NDA/clearance applies.",
     })
 

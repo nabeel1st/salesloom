@@ -9,11 +9,11 @@ from server.api.deps import ROOT_DIR
 from server.api.routes.auth import router as auth_router
 from server.api.routes.bids import router as bids_router
 from server.api.routes.chat import router as chat_router
+from server.api.routes.company import router as company_router
 from server.api.routes.conversations import router as conversations_router
 from server.api.routes.deliverables import router as deliverables_router
 from server.api.routes.discovery import router as discovery_router
 from server.api.routes.gates import router as gates_router
-from server.api.routes.knowledge import router as knowledge_router
 from server.api.routes.logs import router as logs_router
 from server.api.routes.projects import router as projects_router
 from server.api.routes.qualification import router as qualification_router
@@ -36,7 +36,7 @@ app.include_router(discovery_router)
 app.include_router(qualification_router)
 app.include_router(gates_router)
 app.include_router(deliverables_router)
-app.include_router(knowledge_router)
+app.include_router(company_router)
 app.include_router(templates_router)
 app.include_router(projects_router)
 app.include_router(conversations_router)

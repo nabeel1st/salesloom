@@ -258,7 +258,7 @@ def promote_and_qualify(
     cancel_event: Optional[threading.Event] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
-    """End-to-end Module 1 coordinator: Discovery -> Extraction -> RAG -> Gate 1 (stops at AWAITING_GATE)."""
+    """End-to-end Module 1 coordinator: Discovery -> Extraction -> company knowledge -> Gate 1 (stops at AWAITING_GATE)."""
     base = Path(root_dir).resolve()
     cfg = load_discovery_settings(base)
     max_cap = int((cfg.get("handoff") or {}).get("max_auto_qualify_per_run", 5))
@@ -421,7 +421,7 @@ def promote_and_qualify(
                 "steps_total": 4,
                 "progress_pct": max(65, step_pct_start + round(68 / max(1, total_targets))),
                 "current_title": clean_title,
-                "current_step": "Matching Company Knowledge (RAG) & synthesizing Overview...",
+                "current_step": "Checking company knowledge & synthesizing Overview...",
             })
 
         try:

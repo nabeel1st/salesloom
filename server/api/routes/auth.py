@@ -69,6 +69,7 @@ def _public_user(user: Dict[str, Any]) -> Dict[str, Any]:
         "name": user["name"],
         "email": user["email"],
         "role": user.get("role", "Bid Lead"),
+        "systemRole": user.get("system_role"),
         "createdAt": user.get("createdAt", ""),
     }
 

@@ -1396,7 +1396,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                 const stepLabels = [
                   '1. Fetch Docs',
                   '2. Read RFP',
-                  '3. Company RAG',
+                  '3. Company knowledge',
                   '4. Compliance Matrix',
                 ];
                 return (

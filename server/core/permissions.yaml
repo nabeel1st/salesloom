@@ -1,0 +1,13 @@
+# System role -> allowed actions. Wildcards follow fnmatch ("knowledge.*").
+# A user's system role is the `system_role` field of their account (data/users.json, not their job title).
+# Grant it with: python -m server.core.permissions grant EMAIL admin
+# Unknown roles, users without a role and unknown actions are denied. Adding a role needs no code change.
+roles:
+  admin: ["*"]
+
+actions:
+  knowledge.read: View company knowledge, its health, profile and search
+  knowledge.pack.upload: Upload or replace the company data pack
+  knowledge.build: Rebuild the company knowledge
+  knowledge.suggestion.create: Propose a change to company knowledge (Gate 1 checkbox)
+  knowledge.suggestion.approve: Approve or reject proposed changes to company knowledge

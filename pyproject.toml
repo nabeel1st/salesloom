@@ -14,10 +14,9 @@ dependencies = [
   "pymupdf>=1.24.0",
   "python-docx>=1.1.0",
   "openpyxl>=3.1.2",
-  "lancedb>=0.12.0",
   "fastembed>=0.3.4",
-  "rank-bm25>=0.2.2",
-  "watchdog>=4.0.0",
+  "jsonschema>=4.18.0",
+  "numpy>=1.26.0",
   "fastapi>=0.115.0",
   "uvicorn[standard]>=0.32.0",
   "python-multipart>=0.0.12",
@@ -33,8 +32,14 @@ dev = [
   "pytest>=8.2.0",
 ]
 
-[tool.setuptools]
-packages = ["server", "server.mcp", "engines", "engines.discovery", "engines.discovery.core", "engines.discovery.agent", "engines.rag", "engines.rag.core", "engines.qualifier", "engines.qualifier.core"]
+[tool.setuptools.packages.find]
+include = ["server*", "engines*"]
+namespaces = false   # only real packages (with __init__.py); keeps data/ folders (scraped tenders, DBs) out
+
+[tool.setuptools.package-data]
+"*" = ["*.yaml", "*.json"]
+"engines.discovery" = ["config/*.yaml"]
+"engines.qualifier" = ["config/*.yaml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

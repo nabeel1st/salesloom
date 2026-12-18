@@ -23,7 +23,7 @@ const AGENT_DETAILS: Record<
     guardrail: 'Strict citation grounding: GREEN requires a verified local [source: ...] match; unverified items downgrade to YELLOW.',
   },
   'rfp-business-analyst': {
-    inputs: ['01_overview_and_gaps.md', 'company_data/knowledge_base/'],
+    inputs: ['01_overview_and_gaps.md', 'company knowledge (engines/knowledge)'],
     outputs: ['02a_business_analysis.md'],
     guardrail: 'Runs in parallel with Technical Analyst at Stage 2, batching open questions instead of stalling.',
   },

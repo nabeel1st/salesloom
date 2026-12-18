@@ -51,7 +51,7 @@ export function TrafficLightMatrix({
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | RequirementPriorityTag>('ALL');
   const [editingReqId, setEditingReqId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
-  const [saveToProfile, setSaveToProfile] = useState(true);
+  const [suggestUpdate, setSuggestUpdate] = useState(false);
   const [page, setPage] = useState(1);
 
   useEffect(() => {
@@ -76,7 +76,7 @@ export function TrafficLightMatrix({
   const openEditor = (item: TrafficLightRequirement) => {
     const existing = gapResolutions[item.req_id];
     setDraftText(existing?.response_text || '');
-    setSaveToProfile(existing ? existing.save_to_company_profile : true);
+    setSuggestUpdate(existing ? existing.suggest_knowledge_update : false);
     setEditingReqId((prev) => (prev === item.req_id ? null : item.req_id));
   };
 
@@ -87,7 +87,7 @@ export function TrafficLightMatrix({
       req_id: item.req_id,
       requirement_text: item.requirement_text,
       response_text: clean,
-      save_to_company_profile: saveToProfile,
+      suggest_knowledge_update: suggestUpdate,
     });
     setEditingReqId(null);
   };
@@ -156,7 +156,7 @@ export function TrafficLightMatrix({
               className="wf-btn primary sm"
               disabled={isBusy}
               onClick={onRecheckWithQwen}
-              title="Re-evaluate saved gap responses & proofs against Company Profile and regenerate Overview & Gaps"
+              title="Re-evaluate saved gap responses & proofs against company knowledge and regenerate Overview & Gaps"
             >
               <FiRefreshCw size={12} className={isBusy ? 'spin-icon' : ''} />
               <span>
@@ -220,7 +220,7 @@ export function TrafficLightMatrix({
                     <FiCheck size={12} />
                     <span>
                       <strong>Response saved:</strong> {savedResolution.response_text}
-                      {savedResolution.save_to_company_profile ? ' (Syncs to Company Profile)' : ''}
+                      {savedResolution.suggest_knowledge_update ? ' (suggested as a company knowledge update)' : ''}
                     </span>
                   </div>
                 )}
@@ -286,10 +286,10 @@ export function TrafficLightMatrix({
                       <label className="wf-gap-profile-check">
                         <input
                           type="checkbox"
-                          checked={saveToProfile}
-                          onChange={(e) => setSaveToProfile(e.target.checked)}
+                          checked={suggestUpdate}
+                          onChange={(e) => setSuggestUpdate(e.target.checked)}
                         />
-                        <span>Save confirmed capability to Company Profile (prevent future gaps)</span>
+                        <span>Also suggest this as a company knowledge update (an admin reviews it before it counts)</span>
                       </label>
                       <div style={{ display: 'flex', gap: '6px' }}>
                         <button

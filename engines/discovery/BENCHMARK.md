@@ -89,7 +89,7 @@ Each submodule inside `engines/discovery/` is benchmarked independently against 
 | **LLM-Per-Row Classification** | `~200–400 tokens/row` (`~1.5M` tokens for `4,850` rows) | High | High API cost & slow sweeps |
 
 * **Why We Use This Stack & Technique:** Filtering out construction, medical, stationery, and expired notices **before downloading binary attachments** keeps multi-portal storage focused (`166` candidates retained vs. `4,684` ignored across `4,850` scraped records) at zero LLM cost. Separating all keyword lists into [dictionaries.yaml](file:///c:/Users/ai.project/rfp-bid-engine/engines/discovery/config/dictionaries.yaml) enables instant domain tuning without touching code.
-* **Recommendation:** **Keep `keyword_l1` as Gate 1**. *Next Planned Upgrade:* Append `rag_l2` (Level 2 Company Strength semantic scoring against `company_data/`) into `level1_domain_filter.active_filters` once company truth documents are onboarded.
+* **Recommendation:** **Keep `keyword_l1` as Gate 1**. *Next Planned Upgrade:* Add a Level 2 company-strength score built on the company knowledge engine (`engines/knowledge`) once the company pack is spot-checked by the Business Dept.
 
 ---
 

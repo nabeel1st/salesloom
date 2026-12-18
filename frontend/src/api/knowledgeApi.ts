@@ -1,252 +1,205 @@
 import config from '../shared/config/config';
-import { gatewayRequest, GatewayError } from './gatewayClient';
+import { authHeaders, gatewayRequest, GatewayError } from './gatewayClient';
 
-export type KnowledgeBucket = 'authoritative' | 'historical';
+/** Company knowledge API (/api/company). Every route is admin only (server/core/permissions.yaml). */
 
-export interface KnowledgeFileEntry {
-  bucket: KnowledgeBucket;
-  source_file: string;
-  relative_path: string;
-  filename: string;
-  extension: string;
-  size_bytes: number;
-  modified_at: string;
-  is_canonical: boolean;
-  doc_version?: string;
-  doc_date?: string;
-  lifecycle_status?: 'active' | 'superseded' | 'archived' | string;
+export type HealthSeverity = 'critical' | 'warning' | 'info';
+
+export interface HealthIssue {
+  severity: HealthSeverity;
+  pointer: string;
+  rule: string;
+  message: string;
 }
 
-export interface KnowledgeFilesResponse {
-  authoritative: KnowledgeFileEntry[];
-  historical: KnowledgeFileEntry[];
-  total_files: number;
-  last_updated?: string | null;
+export interface HealthReport {
+  status: 'ok' | HealthSeverity;
+  checked_on: string;
+  pack_version: number;
+  counts: Record<HealthSeverity, number>;
+  sections: Record<string, number>;
+  issues: HealthIssue[];
 }
 
+export interface BuildSummary {
+  signature: string;
+  pack_version: number;
+  built_at: string;
+  degraded: boolean;
+  health: { status: string; counts: Record<HealthSeverity, number> };
+}
+
+export interface BuildStatus {
+  current: BuildSummary | null;
+  building: boolean;
+  history: Array<{ status: 'built' | 'failed' | 'unchanged' | string; built_at?: string; pack_version?: number; actor?: string; errors?: string[] }>;
+}
+
+export interface PackChange {
+  op: 'add' | 'replace' | 'remove';
+  path: string;
+  value?: unknown;
+}
+
+/** A file attached to a suggestion; changes refer to it as `ref` (NEW-1, NEW-2, ...) until approval assigns an evidence id. */
+export interface SuggestionAttachment {
+  ref: string;
+  file_name: string;
+  record: Record<string, unknown>;
+}
+
+export interface Suggestion {
+  id: string;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: string;
+  author: string;
+  rfp_id?: string | null;
+  requirement?: string | null;
+  note?: string | null;
+  changes: PackChange[];
+  current_values?: unknown[];
+  attachments: SuggestionAttachment[];
+  evidence_ids?: Record<string, string>;
+}
+
+/** Result of applying knowledge: the decided suggestion, the rebuild, and the Gate 1 bids re-checked against it. */
+export interface ApplyResult {
+  suggestion: Suggestion;
+  build: Record<string, unknown> & {
+    status: string;
+    bids_rechecked?: Array<{ rfp_id: string; changed?: Array<{ req_id: string; before: string; after: string }>; error?: string }>;
+  };
+}
+
+/** A kind of record that can be added; forms are built from its JSON Schema. */
+export interface RecordType {
+  section: string;
+  add_path: string;
+  key: string | null;
+  description?: string | null;
+  records: number;
+  schema: Record<string, unknown>;
+}
+
+export interface PrefillResult {
+  record: Record<string, unknown> | null;
+  errors: string[];
+  sent_to_llm: boolean;
+  message: string;
+}
+
+/** One evidence card behind a KB chat answer. */
 export interface KnowledgeHit {
   source_file: string;
-  section_path: string;
-  page_or_row: string;
+  section_path: string; // the card id, e.g. registrations:iso_27001
+  page_or_row: string; // its evidence ids
   snippet: string;
   score: number;
-  doc_date?: string | null;
-  doc_version?: string | null;
-  lifecycle_status?: string;
-  is_canonical: boolean;
 }
 
-export interface SyncDeltaItem {
-  source_file: string;
-  bucket: KnowledgeBucket;
-  filename: string;
-  is_canonical: boolean;
-}
-
-export interface KnowledgeSyncStatus {
-  out_of_sync: boolean;
-  files_changed: boolean;
-  context_compiled: boolean;
-  context_compiled_at?: string | null;
-  added: SyncDeltaItem[];
-  modified: SyncDeltaItem[];
-  removed: SyncDeltaItem[];
-  signature: string;
-  dismissed: boolean;
-  indexed_files: number;
-}
-
-export interface CompanyExclusion {
-  topic: string;
-  detail: string;
-  keyword_patterns: string[];
-  source_file?: string;
-}
-
-export interface CompanyContextProfile {
-  manifest_signature: string;
-  compiled_at: string;
-  compilation_mode: 'groq' | 'deterministic' | 'empty' | string;
-  model: string;
-  company_name: string;
-  canonical_files: string[];
-  source_files: string[];
-  total_chunks: number;
-  summary: string;
-  headcount_and_hubs?: string;
-  capabilities?: string[];
-  certifications?: string[];
-  explicit_exclusions?: CompanyExclusion[];
-  commercial_boundaries?: {
-    minimum_contract_value?: string;
-    payment_terms_limit?: string;
-    liability_and_ld_caps?: string;
-    rate_card_summary?: string;
-    notes?: string[];
-    red_flag_rules?: Array<{ label: string; patterns: string[]; severity?: string }>;
-  };
-  case_studies?: string[];
-  markdown?: string;
-}
-
-export interface SyncPipelineStep {
-  id: 'scan' | 'parse' | 'index' | 'compile' | string;
-  label: string;
-  detail: string;
-  status: 'pending' | 'running' | 'done' | 'error';
-}
-
-export interface KnowledgeSyncJob {
-  job_id: string | null;
-  status: 'idle' | 'running' | 'completed' | 'failed';
-  progress_pct: number;
-  current_step: string | null;
-  steps: SyncPipelineStep[];
-  current_file: string | null;
-  files_done: number;
-  files_total: number;
-  chunks_total: number;
-  message: string;
-  started_at: string | null;
-  completed_at: string | null;
-  duration_ms: number;
-  result: Record<string, any> | null;
-  error: string | null;
-}
-
-export interface SyncHistoryEntry {
-  job_id: string;
-  status: 'completed' | 'failed' | string;
-  completed_at: string;
-  duration_ms: number;
-  company_name?: string;
-  compilation_mode?: string;
-  indexed_files?: number;
-  total_chunks?: number;
-  exclusions_count?: number;
-  red_flag_rules_count?: number;
-  changed_files?: { added: string[]; modified: string[]; removed: string[] };
-  force_rebuild?: boolean;
-  summary: string;
-  steps?: SyncPipelineStep[];
-}
-
-export interface QueryKbResponse {
+export interface AskResponse {
   answer: string;
-  answer_mode: 'ai' | 'summary' | string;
+  answer_mode: 'ai' | 'summary' | 'not_found' | string;
   results: KnowledgeHit[];
 }
 
-export async function fetchKnowledgeFiles(): Promise<KnowledgeFilesResponse> {
-  const res = await gatewayRequest<KnowledgeFilesResponse>('/knowledge/files', { timeoutMs: 15000 });
-  return res.data;
-}
-
-export async function fetchKnowledgeSyncStatus(): Promise<KnowledgeSyncStatus> {
-  const res = await gatewayRequest<KnowledgeSyncStatus>('/knowledge/sync-status', { timeoutMs: 15000 });
-  return res.data;
-}
-
-export async function dismissKnowledgeSync(signature?: string): Promise<{ status: string; signature: string }> {
-  const res = await gatewayRequest<{ status: string; signature: string }>('/knowledge/dismiss', {
-    method: 'POST',
-    body: signature ? { signature } : {},
-    timeoutMs: 10000,
-  });
-  return res.data;
-}
-
-export async function fetchCompanyContext(): Promise<CompanyContextProfile> {
-  const res = await gatewayRequest<CompanyContextProfile>('/knowledge/context', { timeoutMs: 15000 });
-  return res.data;
-}
-
-export async function uploadKnowledgeFile(
-  bucket: KnowledgeBucket,
-  file: File
-): Promise<{ status: string; filename: string; sync_status?: KnowledgeSyncStatus }> {
-  const form = new FormData();
-  form.append('bucket', bucket);
-  form.append('file', file);
-  const resp = await fetch(`${config.apiBaseUrl}/knowledge/upload`, {
-    method: 'POST',
-    body: form,
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new GatewayError(resp.status, data, data?.error || 'Knowledge upload failed');
+/** Error text for the UI: admin-only and not-built get plain explanations. */
+export function knowledgeErrorText(err: unknown): string {
+  if (err instanceof GatewayError) {
+    if (err.status === 401 || err.status === 403) return 'Company knowledge is available to admins only.';
+    if (err.status === 503) return 'Company knowledge has not been built yet. Upload the company data pack to build it.';
+    const detail = (err.body as { detail?: { message?: string; errors?: string[] } } | null)?.detail;
+    if (detail && typeof detail === 'object' && detail.errors?.length) {
+      return `${detail.message || 'Invalid company data pack'}: ${detail.errors.slice(0, 3).join('; ')}`;
+    }
   }
+  return err instanceof Error ? err.message : 'Company knowledge request failed';
+}
+
+export async function fetchBuildStatus(): Promise<BuildStatus> {
+  return (await gatewayRequest<BuildStatus>('/company/status', { timeoutMs: 15000 })).data;
+}
+
+export async function fetchHealth(): Promise<HealthReport> {
+  return (await gatewayRequest<HealthReport>('/company/health', { timeoutMs: 15000 })).data;
+}
+
+export async function rebuildKnowledge(force = false): Promise<Record<string, unknown>> {
+  return (await gatewayRequest<Record<string, unknown>>(`/company/build?force=${force}`, { method: 'POST', timeoutMs: 300000 })).data;
+}
+
+export async function uploadPack(file: File): Promise<{ pack_version: number; build: Record<string, unknown> }> {
+  const form = new FormData();
+  form.append('file', file);
+  const resp = await fetch(`${config.apiBaseUrl}/company/pack`, { method: 'PUT', body: form, headers: authHeaders() });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new GatewayError(resp.status, data, typeof data?.detail === 'string' ? data.detail : 'Pack upload failed');
   return data;
 }
 
-export async function deleteKnowledgeFile(
-  bucket: KnowledgeBucket,
-  relativePath: string
-): Promise<{ status: string; sync_status?: KnowledgeSyncStatus }> {
-  const res = await gatewayRequest<{ status: string; sync_status?: KnowledgeSyncStatus }>(
-    `/knowledge/files?bucket=${encodeURIComponent(bucket)}&relative_path=${encodeURIComponent(relativePath)}`,
-    { method: 'DELETE', timeoutMs: 15000 }
-  );
-  return res.data;
+export async function fetchSuggestions(status: Suggestion['status'] = 'pending'): Promise<Suggestion[]> {
+  return (await gatewayRequest<Suggestion[]>(`/company/suggestions?status=${status}`, { timeoutMs: 15000 })).data;
 }
 
-export function getKnowledgeDownloadUrl(bucket: KnowledgeBucket, relativePath: string): string {
-  return `${config.apiBaseUrl}/knowledge/download?bucket=${encodeURIComponent(bucket)}&relative_path=${encodeURIComponent(relativePath)}`;
+export async function approveSuggestion(id: string, changes: PackChange[] = []): Promise<ApplyResult> {
+  return (await gatewayRequest<ApplyResult>(`/company/suggestions/${encodeURIComponent(id)}/approve`, {
+    method: 'POST', body: { changes }, timeoutMs: 300000,
+  })).data;
 }
 
-export async function updateKnowledgeVersion(payload: {
-  source_file: string;
-  doc_version?: string;
-  doc_date?: string;
-  lifecycle_status?: string;
-}): Promise<{ status: string; sync_status?: KnowledgeSyncStatus }> {
-  const res = await gatewayRequest<{ status: string; sync_status?: KnowledgeSyncStatus }>('/knowledge/version', {
-    method: 'PUT',
-    body: payload,
-    timeoutMs: 15000,
-  });
-  return res.data;
+async function postForm<T>(path: string, form: FormData, failure: string): Promise<T> {
+  const resp = await fetch(`${config.apiBaseUrl}${path}`, { method: 'POST', body: form, headers: authHeaders() });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new GatewayError(resp.status, data, typeof data?.detail === 'string' ? data.detail : failure);
+  return data as T;
 }
 
-export async function fetchKnowledgeSyncProgress(): Promise<KnowledgeSyncJob> {
-  const res = await gatewayRequest<KnowledgeSyncJob>('/knowledge/sync-progress', { timeoutMs: 10000 });
-  return res.data;
+export async function fetchRecordTypes(): Promise<RecordType[]> {
+  return (await gatewayRequest<RecordType[]>('/company/record-types', { timeoutMs: 15000 })).data;
 }
 
-export async function fetchKnowledgeHistory(): Promise<SyncHistoryEntry[]> {
-  const res = await gatewayRequest<{ runs: SyncHistoryEntry[] }>('/knowledge/history', { timeoutMs: 15000 });
-  return res.data.runs || [];
+/**
+ * Adds knowledge: changes plus proof files. `attachments[i]` holds the evidence fields of `files[i]`;
+ * changes refer to it as NEW-(i+1). `apply` (admins) approves at once; otherwise it waits for review.
+ */
+export async function addKnowledge(input: {
+  changes: PackChange[];
+  attachments?: Array<{ file: File; record: Record<string, unknown> }>;
+  note?: string;
+  rfpId?: string;
+  requirement?: string;
+  apply?: boolean;
+}): Promise<{ suggestion: Suggestion } | ApplyResult> {
+  const form = new FormData();
+  const attachments = input.attachments || [];
+  form.append('payload', JSON.stringify({
+    changes: input.changes, attachments: attachments.map((a) => a.record), note: input.note,
+    rfp_id: input.rfpId, requirement: input.requirement, apply: !!input.apply,
+  }));
+  attachments.forEach((a) => form.append('files', a.file));
+  return postForm('/company/suggestions', form, 'Adding knowledge failed');
 }
 
-export async function syncKnowledgeIndex(
-  force: boolean = false,
-  asyncRun: boolean = false
-): Promise<Record<string, any>> {
-  const res = await gatewayRequest<Record<string, any>>(
-    `/knowledge/sync?force=${force ? 'true' : 'false'}&async_run=${asyncRun ? 'true' : 'false'}`,
-    { method: 'POST', timeoutMs: asyncRun ? 15000 : 120000 }
-  );
-  return res.data;
+/** AI proposal of one record from a file (if enabled for its sensitivity in the config). Nothing is saved. */
+export async function prefillRecord(section: string, sensitivity: string, file: File): Promise<PrefillResult> {
+  const form = new FormData();
+  form.append('section', section);
+  form.append('sensitivity', sensitivity);
+  form.append('file', file);
+  return postForm('/company/prefill', form, 'AI pre-fill failed');
+}
+
+export async function rejectSuggestion(id: string, reason: string): Promise<Suggestion> {
+  return (await gatewayRequest<Suggestion>(`/company/suggestions/${encodeURIComponent(id)}/reject`, {
+    method: 'POST', body: { reason }, timeoutMs: 15000,
+  })).data;
 }
 
 export async function askKnowledgeBase(
   query: string,
-  topK: number = 5,
+  topK = 5,
   history: Array<{ role: 'user' | 'assistant'; content: string }> = []
-): Promise<QueryKbResponse> {
-  const res = await gatewayRequest<QueryKbResponse>('/knowledge/query', {
-    method: 'POST',
-    body: { query, top_k: topK, history },
-    timeoutMs: 35000,
-  });
-  return {
-    answer: res.data.answer || '',
-    answer_mode: res.data.answer_mode || 'summary',
-    results: res.data.results || [],
-  };
-}
-
-export async function queryKnowledgeBase(query: string, topK: number = 5): Promise<KnowledgeHit[]> {
-  const res = await askKnowledgeBase(query, topK);
-  return res.results;
+): Promise<AskResponse> {
+  const res = await gatewayRequest<AskResponse>('/company/ask', { method: 'POST', body: { query, top_k: topK, history }, timeoutMs: 35000 });
+  return { answer: res.data.answer || '', answer_mode: res.data.answer_mode || 'summary', results: res.data.results || [] };
 }

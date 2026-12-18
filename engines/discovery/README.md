@@ -1,7 +1,7 @@
 # Procurement Discovery Engine (`engines/discovery/`) — Agent 0 (`rfp-discovery-scout`)
 
 **Component Scope:** Entry-point Procurement Discovery, Adaptive Crawling, Web Search, Deduplication, Versioned Archiving, HTML Snapshots, and Level 1 Domain Filtering.  
-**Downstream Boundary:** Qualified shortlist promotion flows into [engines/qualifier/](file:///c:/Users/ai.project/rfp-bid-engine/engines/qualifier/) (`DocReader` verbatim extraction + Gate 1 `rfp-qualifier` + Company RAG evaluation).
+**Downstream Boundary:** Qualified shortlist promotion flows into [engines/qualifier/](file:///c:/Users/ai.project/rfp-bid-engine/engines/qualifier/) (`DocReader` verbatim extraction + Gate 1 `rfp-qualifier` + company knowledge fact checks).
 
 ---
 

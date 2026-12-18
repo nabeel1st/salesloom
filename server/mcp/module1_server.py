@@ -5,9 +5,9 @@ without duplicating engine logic:
   - Profile `discovery` (Module 1 Discovery): web search, compact DOM inspection,
     detail link extraction, recipe caching, Stage 1 L1 listing recording, streaming downloads,
     shortlist listing, and `promote_and_qualify`.
-  - Profile `qualifier` (Agent 1 `rfp-qualifier`): read-only `query_company_kb`
-    (hard-locked to `consumer_profile="internal_qualification"` + `PrivacyGuard`) and
-    `read_rfp_extraction` (bounded workspace read via `validate_rfp_slug`).
+  - Profile `qualifier` (Agent 1 `rfp-qualifier`): read-only company knowledge tools
+    (hard-locked to the engine's `internal` privacy view) and `read_rfp_extraction`
+    (bounded workspace read via `validate_rfp_slug`).
   - Profile `full`: exposes both sets cleanly.
 """
 
@@ -50,15 +50,15 @@ from engines.discovery.core.repository import (
 )
 from engines.discovery.core.auth import load_session_metadata
 from engines.discovery.core.schemas import AuthMode
+from engines.knowledge import Knowledge, KnowledgeNotBuilt, build_status, current_knowledge
+from engines.knowledge.pack import config as knowledge_config
 from engines.qualifier.core.doc_reader import DocReader
-from engines.rag import KnowledgeRetriever, PrivacyGuard
-from engines.rag.core.company_context import CompanyContextCompiler, load_company_context_json
-from engines.rag.core.schemas import resolve_rag_paths
 from server.core.database import session_scope
 from server.core.env import load_dotenv_file
 from server.shared.paths import validate_rfp_slug
 
 McpProfile = Literal["full", "discovery", "qualifier"]
+KNOWLEDGE_VIEW = "internal"  # agents never get another privacy view
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 _READ_ONLY_NET = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
 _MUTATE_LOCAL = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
@@ -70,7 +70,7 @@ def create_module1_mcp_server(
     *,
     profile: McpProfile = "full",
     runtime: Optional[DiscoveryToolRuntime] = None,
-    retriever: Optional[KnowledgeRetriever] = None,
+    knowledge: Optional[Knowledge] = None,
 ) -> MCPServer:
     """Builds a scoped Module 1 MCPServer instance wrapping live Python engines."""
     base_dir = Path(root_dir).resolve()
@@ -84,7 +84,7 @@ def create_module1_mcp_server(
         ),
     )
 
-    state: Dict[str, Any] = {"runtime": runtime, "retriever": retriever, "privacy": None}
+    state: Dict[str, Any] = {"runtime": runtime}
 
     def _runtime() -> DiscoveryToolRuntime:
         if state["runtime"] is None:
@@ -95,34 +95,19 @@ def create_module1_mcp_server(
             state["runtime"] = rt
         return state["runtime"]
 
-    def _retriever() -> KnowledgeRetriever:
-        if state["retriever"] is None:
-            state["retriever"] = KnowledgeRetriever(base_dir)
-        return state["retriever"]
-
-    def _privacy() -> PrivacyGuard:
-        if state["privacy"] is None:
-            state["privacy"] = PrivacyGuard(base_dir)
-        return state["privacy"]
+    def _knowledge() -> Knowledge:
+        return knowledge or current_knowledge()
 
     # ---- Always-on Read-Only System Diagnostics ----
 
     @server.tool(
-        description="Inspect Module 1 discovery DB health, portal counts, triage funnel, snapshots, pending proposals, and RAG readiness.",
+        description="Inspect Module 1 discovery DB health, portal counts, triage funnel, snapshots, pending proposals, and company knowledge readiness.",
         annotations=_READ_ONLY,
     )
     def get_system_status() -> Dict[str, Any]:
         rt = _runtime()
         sources = load_portal_sources(base_dir, include_seed_file=True, resolve_dns=False)
-        rag_paths = resolve_rag_paths(base_dir)
-        manifest_path = rag_paths["index_dir"] / "manifest.json"
-        ctx_path = rag_paths["index_dir"] / "company_context.json"
-        manifest_docs = 0
-        if manifest_path.is_file():
-            try:
-                manifest_docs = len(json.loads(manifest_path.read_text(encoding="utf-8")))
-            except Exception:
-                manifest_docs = 0
+        knowledge_build = (build_status().get("current") or {}) if knowledge is None else knowledge.manifest
 
         with session_scope(base_dir, database_url=rt.database_url) as session:
             l1_rows = session.execute(select(TenderRow.l1_status, func.count(TenderRow.id)).group_by(TenderRow.l1_status)).all()
@@ -151,8 +136,10 @@ def create_module1_mcp_server(
                 "started_at": latest_run.started_at,
             } if latest_run is not None else None,
             "knowledge_base": {
-                "indexed_documents": manifest_docs,
-                "company_context_ready": ctx_path.is_file(),
+                "built": bool(knowledge_build),
+                "pack_version": knowledge_build.get("pack_version"),
+                "built_at": knowledge_build.get("built_at"),
+                "health": (knowledge_build.get("health") or {}).get("status"),
             },
         }
 
@@ -568,33 +555,30 @@ def create_module1_mcp_server(
     if profile in ("full", "qualifier"):
 
         @server.tool(
-            description="Query local Company Hybrid RAG (`internal_qualification` profile, PII-scrubbed) returning local `[source: ...]` citations.",
+            description="Search company evidence cards (internal privacy view: no personal data, restricted records abstracted). "
+                        "Cite results by their card id. Returns found=false when nothing is relevant.",
             annotations=_READ_ONLY,
         )
         def query_company_kb(query: str, top_k: int = 5) -> Dict[str, Any]:
-            bounded_k = max(1, min(int(top_k), 15))
-            hits = _retriever().search(
-                query=query,
-                top_k=bounded_k,
-                consumer_profile="internal_qualification",
-            )
-            privacy = _privacy()
-            sanitized_hits = []
-            for h in hits:
-                safe_text = privacy.scrub_output(h.snippet, consumer_profile="internal_qualification")
-                sanitized_hits.append(
-                    {
-                        "source_file": h.source_file,
-                        "section_path": h.section_path,
-                        "page_or_row": h.page_or_row,
-                        "source_tag": h.format_tag(),
-                        "score": h.score,
-                        "is_canonical": h.is_canonical,
-                        "is_older_version": h.is_older_version,
-                        "snippet": safe_text[:600],
-                    }
-                )
-            return {"query": query, "count": len(sanitized_hits), "hits": sanitized_hits}
+            limits = knowledge_config()["agents"]
+            try:
+                result = _knowledge().search(query, KNOWLEDGE_VIEW, top_k=max(1, min(int(top_k), int(limits["max_top_k"]))))
+            except KnowledgeNotBuilt as exc:
+                return {"error": str(exc)}
+            hits = [{"id": h["id"], "title": h["title"], "text": h["text"][:int(limits["hit_chars"])], "evidence_ids": h.get("evidence_ids") or []}
+                    for h in result["results"]]
+            return {"query": query, "found": result["found"], "count": len(hits), "hits": hits}
+
+        @server.tool(
+            description="Check eligibility criteria locally against company facts (values never leave; returns MET / NOT_MET / "
+                        "UNKNOWN with reasons). Use fact names from get_company_capabilities().fact_catalog.",
+            annotations=_READ_ONLY,
+        )
+        def check_company_facts(criteria: List[Dict[str, Any]]) -> Dict[str, Any]:
+            try:
+                return {"verdicts": _knowledge().evaluate(criteria[:int(knowledge_config()["agents"]["max_criteria"])], KNOWLEDGE_VIEW)}
+            except KnowledgeNotBuilt as exc:
+                return {"error": str(exc)}
 
         @server.tool(
             description="Read verbatim extracted RFP content (`summary` or `full_excerpt`) safely inside `workspaces/<rfp_id>/`.",
@@ -645,40 +629,26 @@ def create_module1_mcp_server(
             }
 
         @server.tool(
-            description="Return versioned SQLite company capabilities, known certification gaps, exclusions, and PrivacyGuard summary.",
+            description="Return the company profile, fact catalog (names and types, no values), red flags, and the "
+                        "discovery capability registry (domains, registrations, data gaps). Internal privacy view.",
             annotations=_READ_ONLY,
         )
         def get_company_capabilities() -> Dict[str, Any]:
+            try:
+                kn = _knowledge()
+            except KnowledgeNotBuilt as exc:
+                return {"error": str(exc)}
             rt = _runtime()
             with session_scope(base_dir, database_url=rt.database_url) as session:
-                registry_items = list_company_capabilities(session)
-                if not registry_items:
-                    registry_items = sync_company_capabilities_registry(session, base_dir)
-            compiled = load_company_context_json(base_dir)
-            privacy = _privacy()
-            if compiled:
-                safe_compiled, _, _ = privacy.sanitize_json_node(compiled, inherited_tier="internal_qualification")
-                return {
-                    "source": "company_context.json",
-                    "registry_count": len(registry_items),
-                    "registry": registry_items,
-                    "capabilities": safe_compiled,
-                }
-
-            compiler = CompanyContextCompiler(base_dir)
-            profile = compiler._load_sanitized_structured_profile()
-            if not profile:
-                return {"source": "none", "registry_count": len(registry_items), "registry": registry_items, "capabilities": {}, "note": "No structured company profile found."}
-            corp = profile.get("corporate_identity") or {}
-            cap_matrix = profile.get("capability_matrix_and_oem_ecosystem") or {}
+                registry_items = list_company_capabilities(session) or sync_company_capabilities_registry(session, base_dir)
             return {
-                "source": "company_master_profile.json",
-                "legal_name": corp.get("legal_name"),
-                "entity_type": corp.get("entity_type"),
-                "years_in_operation": corp.get("years_in_operation_as_of_dec_2026"),
+                "source": "engines/knowledge",
+                "pack_version": kn.manifest["pack_version"],
+                "profile": kn.profile(KNOWLEDGE_VIEW),
+                "fact_catalog": kn.catalog(KNOWLEDGE_VIEW),
+                "red_flags": [{"statement": r["statement"], "severity": r["severity"]} for r in kn.bid_policy()["red_flags"]],
                 "registry_count": len(registry_items),
                 "registry": registry_items,
-                "capabilities": cap_matrix,
             }
 
     return server

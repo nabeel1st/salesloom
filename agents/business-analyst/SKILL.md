@@ -7,11 +7,11 @@
 ## 2. Inputs
 - Gate 1 Qualification Output: `<workspace_abs>/artifacts/01_overview_and_gaps.md`
 - Parsed RFP Markdown: `<workspace_abs>/artifacts/00_parsed_rfp.md`
-- Local hybrid RAG pack / `KnowledgeRetriever` (`engines/rag`) injected into your prompt context
+- Company knowledge (`engines/knowledge`): company profile and evidence cards injected into your prompt context
 
 ## 3. Step-by-Step Execution Procedure
 1. **Review Context:** Read `01_overview_and_gaps.md` and `00_parsed_rfp.md` completely. Note all client pain points, strategic drivers, commercial terms, SLAs, and any `YELLOW`/`RED`/`RISK_ACKNOWLEDGED` items.
-2. **Targeted KB Grounding:** Verify and cite local `[source: ...]` evidence from the Company RAG excerpts for:
+2. **Targeted KB Grounding:** Verify and cite local `[source: ...]` evidence from the company knowledge excerpts for:
    - `"company profile differentiators governance"`
    - `"case studies <client industry and scope>"`
    - `"commercial payment terms liability SLA warranty"`

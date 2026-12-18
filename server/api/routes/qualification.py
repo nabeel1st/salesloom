@@ -8,15 +8,17 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from engines.knowledge import KnowledgeNotBuilt, PackError
+from engines.knowledge.suggestions import create_suggestion
+from engines.qualifier import QualificationEngine, hook_validate_qualification
 from server.api.deps import ROOT_DIR, verify_internal_token
 from server.core.evidence import EvidenceVault
+from server.core.permissions import is_allowed
 from server.core.pipeline import BidPipeline
 from server.core.state import StateManager, compute_sha256
-from engines.qualifier import QualificationEngine, hook_validate_qualification
-from engines.rag import record_verified_capabilities_to_kb
 from server.shared.paths import is_safe_subpath, validate_rfp_slug
 
 router = APIRouter(
@@ -41,7 +43,7 @@ class GapResolutionItem(BaseModel):
     req_id: str = ""
     requirement_text: str = ""
     response_text: str = ""
-    save_to_company_profile: bool = True
+    suggest_knowledge_update: bool = False  # the Gate 1 checkbox: queue this answer for admin review
 
 
 class RecheckRequest(BaseModel):
@@ -51,6 +53,26 @@ class RecheckRequest(BaseModel):
 
 def _read_optional_md(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def _suggest_knowledge_updates(authorization: Optional[str], rfp_id: str, answers: List[dict]) -> dict:
+    """The Gate 1 checkbox: queues each answer for admin review (company knowledge itself is unchanged).
+    The answers are used for this RFP right away either way."""
+    if not answers:
+        return {"created": [], "skipped": None}
+    from server.api.routes.auth import get_optional_user
+
+    user = get_optional_user(authorization)
+    if not user or not is_allowed(user.get("system_role"), "knowledge.suggestion.create"):
+        return {"created": [], "skipped": "Your account may not propose company knowledge updates (admin only)."}
+    created = []
+    for answer in answers:
+        try:
+            created.append(create_suggestion(author=user["email"], rfp_id=rfp_id, requirement=answer.get("requirement"),
+                                             note=answer["note"])["id"])
+        except (ValueError, PackError) as exc:
+            return {"created": created, "skipped": str(exc)}
+    return {"created": created, "skipped": None}
 
 
 @router.get("/{rfp_id}")
@@ -77,20 +99,18 @@ def get_qualification(rfp_id: str) -> dict:
 
 
 @router.post("/{rfp_id}/recheck")
-def recheck_qualification(rfp_id: str, body: RecheckRequest) -> dict:
-    """Re-runs Gate 1 Qualification with human gap responses & proofs, updating Company Profile when requested."""
+def recheck_qualification(rfp_id: str, body: RecheckRequest, authorization: Optional[str] = Header(default=None)) -> dict:
+    """Re-runs Gate 1 with human gap responses & proofs; ticked answers are queued as company knowledge suggestions."""
     clean_id = validate_rfp_slug(rfp_id)
     ws_dir = ROOT_DIR / "workspaces" / clean_id
     if not ws_dir.is_dir():
         raise HTTPException(status_code=404, detail=f"Workspace '{clean_id}' not found.")
 
     resolutions_raw = [g.model_dump() for g in body.gap_resolutions]
-    to_persist = [g for g in resolutions_raw if g.get("save_to_company_profile") and str(g.get("response_text") or "").strip()]
-    profile_sync_info = (
-        record_verified_capabilities_to_kb(ROOT_DIR, to_persist, rfp_id=clean_id)
-        if to_persist
-        else {"added_count": 0, "kb_synced": False}
-    )
+    suggestions = _suggest_knowledge_updates(authorization, clean_id, [
+        {"requirement": f"{g['req_id']} {g['requirement_text']}".strip(), "note": g["response_text"].strip()}
+        for g in resolutions_raw if g.get("suggest_knowledge_update") and str(g.get("response_text") or "").strip()
+    ])
 
     try:
         res = QualificationEngine(ROOT_DIR).run(
@@ -98,6 +118,8 @@ def recheck_qualification(rfp_id: str, body: RecheckRequest) -> dict:
             human_remarks=body.human_remarks,
             gap_resolutions=resolutions_raw,
         )
+    except KnowledgeNotBuilt as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -108,8 +130,7 @@ def recheck_qualification(rfp_id: str, body: RecheckRequest) -> dict:
     payload = get_qualification(clean_id)
     payload["rechecked"] = True
     payload["recommendation"] = res.recommendation
-    payload["profile_updated_count"] = int(profile_sync_info.get("added_count", 0))
-    payload["kb_synced"] = bool(profile_sync_info.get("kb_synced", False))
+    payload["knowledge_suggestions"] = suggestions
     return payload
 
 
@@ -187,7 +208,6 @@ async def upload_evidence(
     req_id: str = Form(...),
     submitter: str = Form("Bid Team"),
     note: str = Form(""),
-    save_to_profile: bool = Form(True),
     file: UploadFile = File(...),
 ) -> dict:
     clean_id = validate_rfp_slug(rfp_id)
@@ -203,18 +223,6 @@ async def upload_evidence(
                 submitter=submitter,
                 note=note,
             )
-            if save_to_profile:
-                record_verified_capabilities_to_kb(
-                    ROOT_DIR,
-                    [
-                        {
-                            "req_id": req_id,
-                            "response_text": (note.strip() or f"Supporting proof uploaded: {file.filename}"),
-                            "proof_filename": file.filename or "proof",
-                        }
-                    ],
-                    rfp_id=clean_id,
-                )
             return {"status": "submitted", "entry": entry}
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

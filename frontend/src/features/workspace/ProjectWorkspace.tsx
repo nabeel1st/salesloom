@@ -26,9 +26,7 @@ import { SettingsView } from '../settings/SettingsView';
 import { DiscoveryView } from '../discovery/DiscoveryView';
 import { ProfileView } from '../auth/ProfileView';
 import { KnowledgeView } from '../knowledge/KnowledgeView';
-import { KnowledgeSyncBanner } from '../knowledge/KnowledgeSyncBanner';
 import { GatewayLogsDrawer } from '../settings/GatewayLogsDrawer';
-import { useKnowledgeSync } from '../knowledge/useKnowledgeSync';
 import config from '../../shared/config/config';
 
 type Page = 'discovery' | 'portals' | 'chat' | 'workflow' | 'knowledge' | 'team' | 'settings' | 'profile';
@@ -56,24 +54,6 @@ export default function ProjectWorkspace() {
 
   const { workflowState, isPolling } = useWorkflow(activeConversationId, isGenerating);
   const gatewayStatus = useGatewayStatus();
-  const {
-    syncStatus,
-    companyContext,
-    syncJob,
-    syncHistory,
-    hasUnviewedSyncReport,
-    isSyncing: isKbSyncing,
-    isDismissing: isKbDismissing,
-    syncError: kbSyncError,
-    syncNotice: kbSyncNotice,
-    setSyncNotice: setKbSyncNotice,
-    setSyncStatus: setKbSyncStatus,
-    refreshSyncStatus: refreshKbSyncStatus,
-    refreshSyncHistory: refreshKbSyncHistory,
-    clearUnviewedSyncReport: clearUnviewedKbReport,
-    agreeAndSync: agreeAndSyncKb,
-    dismissPrompt: dismissKbPrompt,
-  } = useKnowledgeSync();
 
   const [activePage, setActivePage] = useState<Page>('discovery');
   const [workflowTab, setWorkflowTab] = useState<'gate1' | 'deliverables'>('gate1');
@@ -313,26 +293,11 @@ export default function ProjectWorkspace() {
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           isLoading={!hasLoadedSessions}
-          pendingKbSync={Boolean(syncStatus?.out_of_sync && !syncStatus?.dismissed)}
           unreadRfpIds={unreadRfpIds}
         />
       }
     >
       <div className="workspace-main-wrapper">
-        {activePage !== 'knowledge' && (
-          <KnowledgeSyncBanner
-            syncStatus={syncStatus}
-            isSyncing={isKbSyncing}
-            isDismissing={isKbDismissing}
-            syncError={kbSyncError}
-            syncNotice={kbSyncNotice}
-            onAgreeSync={() => void agreeAndSyncKb(false)}
-            onDismiss={() => void dismissKbPrompt()}
-            onClearNotice={() => setKbSyncNotice(null)}
-            onOpenKnowledge={() => setActivePage('knowledge')}
-          />
-        )}
-
         {activePage === 'chat' && (
           <CommandCenterHeader
             onUploadRfp={() => setUploadModalOpen(true)}
@@ -604,24 +569,7 @@ export default function ProjectWorkspace() {
 
           {activePage === 'knowledge' && (
             <div key="page-knowledge" className="page-content full-bleed kb-page-host">
-              <KnowledgeView
-                externalSyncStatus={syncStatus}
-                externalCompanyContext={companyContext}
-                externalSyncJob={syncJob}
-                externalSyncHistory={syncHistory}
-                externalHasUnviewedReport={hasUnviewedSyncReport}
-                externalIsSyncing={isKbSyncing}
-                externalIsDismissing={isKbDismissing}
-                externalSyncError={kbSyncError}
-                onExternalSync={(force) => agreeAndSyncKb(force)}
-                onExternalDismiss={() => dismissKbPrompt()}
-                onExternalClearReport={clearUnviewedKbReport}
-                onExternalRefreshHistory={refreshKbSyncHistory}
-                onExternalSyncStatusUpdate={(next) => {
-                  if (next) setKbSyncStatus(next);
-                  else void refreshKbSyncStatus();
-                }}
-              />
+              <KnowledgeView />
             </div>
           )}
 

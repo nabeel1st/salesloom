@@ -89,7 +89,7 @@ class PageTriageResult:
 
 @dataclass
 class ParsedChunk:
-    """Single citation-preserving Markdown chunk for workspace chat or RAG."""
+    """Single citation-preserving Markdown chunk for workspace chat and search."""
 
     chunk_id: str
     source_file: str
@@ -436,7 +436,7 @@ def _read_pdf_verbatim(
                 model=vlm_model,
                 max_images_per_request=batch_sz,
                 temperature=0.0,
-                max_tokens=4096,
+                max_tokens=int(vision_cfg.get("max_output_tokens", 4096)),
             )
             vlm_tokens = int(vlm_res.get("total_tokens") or 0)
             vlm_pages: Dict[int, str] = {}
@@ -644,7 +644,7 @@ def _read_image_verbatim(
                 model=vlm_model,
                 max_images_per_request=1,
                 temperature=0.0,
-                max_tokens=4096,
+                max_tokens=int(vision_cfg.get("max_output_tokens", 4096)),
             )
             batches = vlm_res.get("batches") or []
             if batches:

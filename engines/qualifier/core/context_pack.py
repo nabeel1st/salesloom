@@ -3,8 +3,9 @@
 Combines:
   - Cached verbatim solicitation text from `DocReader` (plus Qwen 3.6 window distillation if > 32k chars)
   - `state.json` `discovery_metadata`, `human_remarks`, and uploaded `EvidenceVault` proofs
-  - 5-Lens Hybrid RAG (`engines/rag` under `consumer_profile="internal_qualification"`)
-  - Red-flag policy rules & `[OLDER VERSION]` / `[OCR PENDING]` readiness alerts
+  - Company knowledge (`engines/knowledge`, internal view): the company profile, the fact catalog
+    (fact names and types only; eligibility is checked locally), evidence cards found by search,
+    admin-confirmed red flags and data-health alerts
 """
 
 from __future__ import annotations
@@ -16,14 +17,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
+from engines.knowledge import Knowledge, current_knowledge
 from engines.qualifier.core.doc_reader import DocReader
-from engines.rag import (
-    KnowledgeRetriever,
-    PrivacyGuard,
-    load_company_context_json,
-    load_company_context_markdown,
-    resolve_rag_paths,
-)
 from server.core.evidence import EvidenceVault
 from server.core.state import StateManager
 from server.llm.groq_client import GroqClient, resolve_groq_model
@@ -44,23 +39,50 @@ class QualificationPack(BaseModel):
     extracted_figures: Dict[str, Any] = Field(default_factory=dict)
     human_remarks: str = ""
     evidence_vault_items: List[Dict[str, Any]] = Field(default_factory=list)
-    rag_lenses: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
+    company_summary: str = ""
+    fact_catalog: List[Dict[str, Any]] = Field(default_factory=list)
+    company_evidence: List[Dict[str, Any]] = Field(default_factory=list)
     readiness_alerts: List[str] = Field(default_factory=list)
-    company_profile_summary: str = ""
     red_flag_rules: List[Dict[str, Any]] = Field(default_factory=list)
+    commercial_limits: Optional[Dict[str, Any]] = None
+    knowledge_build: str = ""
     prompt_context: str = ""
     distilled_used: bool = False
     estimated_tokens: int = 0
 
 
+PROFILE = "internal"  # Gate 1 is an internal decision; the external view is for proposals
+
+
+def format_fact_catalog(catalog: List[Dict[str, Any]]) -> str:
+    """The fact catalog as the LLM sees it: names, types and units, never values; count facts also list
+    the allowed values of their `where` filters."""
+    lines = []
+    for f in catalog:
+        line = f"- {f['fact']} ({f['type']}{', ' + f['unit'] if f.get('unit') else ''}; {f['instances']} recorded)"
+        if f.get("where_values"):
+            line += "; where values: " + "; ".join(f"{k} in [{', '.join(map(str, v))}]" for k, v in f["where_values"].items())
+            line += "; capability_ids are the <id> of the capability:<id> facts"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def red_flag_rules(cfg: Dict[str, Any], knowledge: Knowledge) -> List[Dict[str, Any]]:
+    """Manual rules from settings plus admin-confirmed company red flags (never auto-derived)."""
+    manual = cfg.get("red_flag_rules") or {}
+    rules = [r for r in (manual.get("rules") or []) if isinstance(r, dict) and r.get("patterns")] if manual.get("enabled", True) else []
+    return rules + [{"label": r["statement"], "patterns": r["patterns"], "severity": r["severity"].upper()}
+                    for r in knowledge.bid_policy()["red_flags"]]
+
+
 class QualificationPackAssembler:
-    """Assembles bounded Dept 2 (cached reader) + Dept 3 (Hybrid RAG) + human remarks for Gate 1."""
+    """Assembles the bounded solicitation text, human remarks and company knowledge for Gate 1."""
 
     def __init__(
         self,
         root_dir: Path | str,
         *,
-        retriever: Optional[KnowledgeRetriever] = None,
+        knowledge: Optional[Knowledge] = None,
         groq_client: Optional[GroqClient] = None,
     ) -> None:
         from engines.qualifier.core.validator import load_qualifier_settings
@@ -69,43 +91,28 @@ class QualificationPackAssembler:
         self.cfg: Dict[str, Any] = load_qualifier_settings(self.root_dir)
         self.pack_cfg: Dict[str, Any] = self.cfg.get("context_pack") or {}
         self.distill_cfg: Dict[str, Any] = self.cfg.get("large_doc_distiller") or {}
-        self.privacy = PrivacyGuard(self.root_dir)
-        self.retriever = retriever
+        self._knowledge = knowledge
         self.groq_client = groq_client
 
-    def _get_retriever(self) -> KnowledgeRetriever:
-        return self.retriever or KnowledgeRetriever(self.root_dir)
+    @property
+    def knowledge(self) -> Knowledge:
+        return self._knowledge or current_knowledge()
 
-    def _collect_readiness_alerts(self, evidence_list: List[Any]) -> List[str]:
-        alerts: List[str] = []
-        seen_ids: set[str] = set()
+    def _company_evidence(self, knowledge: Knowledge, topic: str) -> List[Dict[str, Any]]:
+        """Evidence cards for the RFP's topic (similarity questions: comparable projects, capabilities)."""
+        top_k = int(self.pack_cfg.get("top_k_per_query", 5))
+        found: Dict[str, Dict[str, Any]] = {}
+        for template in (self.pack_cfg.get("search_queries") or {}).values():
+            for hit in knowledge.search(str(template).format(topic=topic), PROFILE, top_k=top_k)["results"]:
+                found.setdefault(hit["id"], {"id": hit["id"], "title": hit["title"], "text": hit["text"][:int(self.pack_cfg.get("evidence_card_chars", 420))],
+                                             "evidence_ids": hit.get("evidence_ids") or []})
+        return list(found.values())
 
-        for ev in evidence_list:
-            doc_id = getattr(ev, "document_id", None) or getattr(ev, "source_file", "")
-            if getattr(ev, "is_older_version", False) and doc_id not in seen_ids:
-                seen_ids.add(doc_id)
-                alerts.append(f"[OLDER PRINT] {doc_id} ({ev.doc_date or 'verify date'}): Attach current live ATL/registration copy if required.")
-            if getattr(ev, "redacted", False) and doc_id not in seen_ids:
-                seen_ids.add(doc_id)
-                alerts.append(f"[RESTRICTED ANONYMIZED] {doc_id}: Use anonymized capability summary unless client NDA applies.")
-
-        auth_dir = resolve_rag_paths(self.root_dir)["authoritative_dir"]
-        if auth_dir.is_dir():
-            for reg_file in sorted(auth_dir.rglob("documents_metadata_registry*.json")):
-                raw = read_json_safe(reg_file, default={})
-                for doc in raw.get("documents") or []:
-                    if not isinstance(doc, dict):
-                        continue
-                    did = str(doc.get("document_id") or doc.get("file_name") or "")
-                    if doc.get("ocr_required") and did not in seen_ids:
-                        seen_ids.add(did)
-                        pages = doc.get("ocr_target_pages") or "all"
-                        alerts.append(f"[OCR PENDING] {did} ({doc.get('title', did)}): Scanned pages ({pages}) queued for OCR.")
-                    elif doc.get("is_older_version") and did not in seen_ids:
-                        seen_ids.add(did)
-                        note = str(doc.get("record_currency_note") or "Older version on file; attach fresh copy.").strip()
-                        alerts.append(f"[OLDER VERSION] {did}: {note}")
-        return alerts[:16]
+    def _readiness_alerts(self, knowledge: Knowledge) -> List[str]:
+        view = knowledge.view(PROFILE)
+        severities = set(self.pack_cfg.get("data_alert_severities") or ["critical", "warning"])
+        return [f"[DATA {i['severity'].upper()}] {view.scrub_text(i['message'])} ({i['pointer']})"
+                for i in knowledge.health.get("issues") or [] if i["severity"] in severities][:int(self.pack_cfg.get("max_data_alerts", 16))]
 
     def _distill_large_solicitation(self, clean_source_body: str, max_chars: int = 32000) -> tuple[str, bool]:
         """Distills oversized (>32k chars) RFPs across page windows via Qwen 3.6 so late pages aren't clipped."""
@@ -165,7 +172,7 @@ class QualificationPackAssembler:
                     {"role": "user", "content": f"Window {idx}/{len(windows)}:\n\n{win}"},
                 ],
                 temperature=0.0,
-                max_tokens=2400,
+                max_tokens=int(self.distill_cfg.get("max_output_tokens", 2400)),
                 model_override=active_model,
             )
             if comp.content.strip():
@@ -211,7 +218,7 @@ class QualificationPackAssembler:
             if md:
                 cite = str((tbl or {}).get("citation") or "")
                 sec = str((tbl or {}).get("parent_section") or "Table")
-                tables_md.append(f"**{sec}** ({cite})\n{md[:1800]}")
+                tables_md.append(f"**{sec}** ({cite})\n{md[:int(self.pack_cfg.get('table_chars', 1800))]}")
 
         effective_remarks = "\n\n".join(
             p for p in (str(state.human_remarks or "").strip(), (extra_human_remarks or "").strip()) if p
@@ -221,64 +228,15 @@ class QualificationPackAssembler:
         rfp_topic_terms = " ".join(
             [str(state.discovery_metadata.get("source_title") or ""), str(struct_data.get("source_filename") or ""), clean_source_body[:1800]]
         )
-        rfp_topic_clean = " ".join(re.findall(r"[A-Za-z0-9.+-]{3,}", rfp_topic_terms)[:35])
+        rfp_topic_clean = " ".join(re.findall(r"[A-Za-z0-9.+-]{3,}", rfp_topic_terms)[:int(self.pack_cfg.get("topic_max_terms", 35))])
 
-        default_lenses = {
-            "statutory_legal": "SECP incorporation NTN STRN ATL PST PRA SRB KPRA PEC PSEB non-blacklisting",
-            "financial_capacity": "audited financial statements net turnover FY2024 FY2025 working capital equity",
-            "capabilities_and_certs": f"capabilities ISO certifications OEM partnerships {rfp_topic_clean}",
-            "past_performance": f"past performance comparable contracts completion certificates {rfp_topic_clean}",
-            "exclusions_and_readiness": "readiness checklist OCR pending exclusions commercial rate card",
-        }
-        cfg_lenses = dict(self.pack_cfg.get("rag_lenses") or {})
-        raw_lenses = cfg_lenses or default_lenses
-        lenses = {
-            str(k): (f"{v} {rfp_topic_clean}".strip() if k in ("capabilities_and_certs", "past_performance") else str(v))
-            for k, v in raw_lenses.items()
-            if str(v).strip()
-        }
-
-        top_k = int(self.pack_cfg.get("top_k_per_lens", 4))
-        ret = self._get_retriever()
-        use_reranker = bool(self.pack_cfg.get("use_reranker", False))
-        batched = ret.retrieve_batch(
-            lenses,
-            top_k=top_k,
-            max_tokens=1200,
-            use_reranker=use_reranker,
-            consumer_profile="internal_qualification",
-        )
-        rag_lenses: Dict[str, List[Dict[str, Any]]] = {}
-        all_evidence: List[Any] = []
-        seen_ev: set[str] = set()
-        for lens_name in lenses:
-            bundle = batched.get(lens_name) or {}
-            lens_items: List[Dict[str, Any]] = []
-            for ev in bundle.get("evidence") or []:
-                sig = f"{ev.source_file}|{ev.section_path}|{ev.snippet[:70]}"
-                if sig in seen_ev:
-                    continue
-                seen_ev.add(sig)
-                all_evidence.append(ev)
-                lens_items.append({
-                    "source_tag": ev.format_tag(),
-                    "doc_date": ev.doc_date,
-                    "is_older_version": ev.is_older_version,
-                    "redacted": ev.redacted,
-                    "snippet": ev.snippet[:420],
-                })
-            rag_lenses[lens_name] = lens_items
-
-        readiness_alerts = self._collect_readiness_alerts(all_evidence)
-        company_md = load_company_context_markdown(self.root_dir, max_chars=2800)
-        company_json = load_company_context_json(self.root_dir)
-        red_flags = [
-            r for r in ((self.cfg.get("red_flag_rules") or {}).get("rules") or []) if isinstance(r, dict)
-        ] + [
-            {"label": ex.get("topic", "Exclusion"), "patterns": ex.get("keyword_patterns", []), "severity": "RED"}
-            for ex in (company_json.get("explicit_exclusions") or [])
-            if isinstance(ex, dict) and ex.get("keyword_patterns")
-        ]
+        knowledge = self.knowledge
+        company_summary = knowledge.summary(PROFILE)
+        catalog = knowledge.catalog(PROFILE)
+        company_evidence = self._company_evidence(knowledge, rfp_topic_clean)
+        readiness_alerts = self._readiness_alerts(knowledge)
+        red_flags = red_flag_rules(self.cfg, knowledge)
+        commercial_limits = knowledge.bid_policy()["commercial_limits"]
 
         sections: List[str] = []
         if state.discovery_metadata:
@@ -305,32 +263,29 @@ class QualificationPackAssembler:
             sections.append(f"{heading_tag}\n{bounded_rfp_body}")
         if tables_md:
             sections.append("### Key Extracted RFP Tables\n" + "\n\n".join(tables_md))
-        if company_md:
-            sections.append("### Canonical Company Context (`engines/rag`)\n" + company_md)
+
+        company: List[str] = ["### Company Profile (`engines/knowledge`)\n" + company_summary]
+        if commercial_limits:
+            company.append("### Company Commercial Limits\n" + json.dumps(commercial_limits, ensure_ascii=False))
         if readiness_alerts:
-            sections.append("### Document Readiness Alerts\n" + "\n".join(f"- {a}" for a in readiness_alerts))
+            company.append("### Company Data Gaps\n" + "\n".join(f"- {a}" for a in readiness_alerts))
+        company.append(
+            "### Company Fact Catalog (names and types only; write `criteria` against these, the values are checked locally)\n"
+            + format_fact_catalog(catalog)
+        )
+        if company_evidence:
+            company.append("### Company Evidence Cards (cite by id)\n" + "\n".join(
+                f"- [{c['id']}] {c['text']}".replace("\n", " · ") for c in company_evidence))
 
-        rag_blocks: List[str] = []
-        for lens_name, hits in rag_lenses.items():
-            if not hits:
-                continue
-            hit_lines = [
-                f"- {h['source_tag']}"
-                + (" [OLDER]" if h["is_older_version"] else "")
-                + (" [RESTRICTED]" if h["redacted"] else "")
-                + f": {h['snippet']}"
-                for h in hits
-            ]
-            rag_blocks.append(f"#### Lens: {lens_name}\n" + "\n".join(hit_lines))
-        if rag_blocks:
-            sections.append("### 5-Lens Company Knowledge Evidence\n" + "\n\n".join(rag_blocks))
-
-        full_context = self.privacy.scrub_output("\n\n".join(sections), consumer_profile="internal_qualification")
-        max_tokens = int(self.pack_cfg.get("max_pack_tokens", 14000))
-        if _approx_tokens(full_context) > max_tokens:
+        # The company block is always kept whole; only the solicitation part is bounded.
+        scrub = knowledge.view(PROFILE).scrub_text
+        company_block = scrub("\n\n".join(company))
+        rfp_block = scrub("\n\n".join(sections))
+        budget = max(0, int(self.pack_cfg.get("max_pack_tokens", 14000)) * 4 - len(company_block) - 2)
+        if len(rfp_block) > budget:
             marker = "\n\n[...bounded cleanly to max_pack_tokens...]"
-            keep_chars = max(0, max_tokens * 4 - len(marker))
-            full_context = (full_context[:keep_chars].rstrip() + marker)[: max_tokens * 4]
+            rfp_block = rfp_block[: max(0, budget - len(marker))].rstrip() + marker
+        full_context = f"{rfp_block}\n\n{company_block}"
 
         return QualificationPack(
             rfp_id=rfp_id,
@@ -340,10 +295,13 @@ class QualificationPackAssembler:
             extracted_figures=struct_data.get("extracted_figures") or {},
             human_remarks=effective_remarks,
             evidence_vault_items=vault_items,
-            rag_lenses=rag_lenses,
+            company_summary=company_summary,
+            fact_catalog=catalog,
+            company_evidence=company_evidence,
             readiness_alerts=readiness_alerts,
-            company_profile_summary=company_md,
             red_flag_rules=red_flags,
+            commercial_limits=commercial_limits,
+            knowledge_build=knowledge.manifest["signature"],
             prompt_context=full_context,
             distilled_used=distilled_used,
             estimated_tokens=_approx_tokens(full_context),

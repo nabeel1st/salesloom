@@ -23,7 +23,7 @@ from server.core.schemas import (
     normalize_pipeline_stage,
 )
 from server.core.state import StateManager
-from engines.rag import KnowledgeRetriever, load_company_context_markdown
+from engines.knowledge import KnowledgeNotBuilt, current_knowledge
 from server.llm.drivers import invoke_openclaw_agent_cli
 from server.llm.groq_client import (
     DEFAULT_GROQ_MODEL,
@@ -140,97 +140,22 @@ class OrchestratorRunner:
         parts.append(
             "EXECUTION MODE: Direct API completion. Return the complete final deliverable in clean Markdown. "
             "Do NOT output shell commands or claim you wrote files. Ground every company capability claim with "
-            "[source: filename] from the supplied Company Knowledge Base excerpts, or mark [PLACEHOLDER: missing evidence]."
+            "its evidence card id (e.g. [projects:P-012]) from the supplied company evidence cards, or mark [PLACEHOLDER: missing evidence]."
         )
         return "\n\n---\n\n".join(parts)
 
-    def _gather_kb_context(
-        self,
-        query_text: str,
-        top_k: int = 6,
-        *,
-        consumer_profile: str = "internal_qualification",
-    ) -> str:
-        company_profile_md = load_company_context_markdown(self.root_dir, max_chars=4500)
-        parts: List[str] = []
-        if company_profile_md and consumer_profile != "public_proposal":
-            parts.append(f"### [PERSISTENT COMPANY CONTEXT — ALWAYS ENFORCED]\n{company_profile_md}")
-
+    def _gather_kb_context(self, query_text: str, top_k: int = 6, *, profile: str = "internal") -> str:
+        """Company profile plus evidence cards for one privacy view: `internal` (analysis) or `external` (proposal text)."""
         try:
-            retriever = KnowledgeRetriever(self.root_dir)
-            bundle = retriever.retrieve_context(
-                query_text[:600] or "company capabilities compliance experience",
-                top_k=top_k,
-                consumer_profile=consumer_profile,
-            )
-            context_text = str(bundle.get("context") or "").strip()
-            if context_text:
-                parts.append(
-                    "### [QUERY-MATCHED KNOWLEDGE BASE EXCERPTS]\n"
-                    "Rule: [CURRENT AUTHORITATIVE] and newer effective versions ALWAYS override conflicting [HISTORICAL REF] claims.\n\n"
-                    + context_text
-                )
-        except Exception:
-            if not parts:
-                return "(Company Knowledge Base index not yet populated — mark unverified company claims as YELLOW or [PLACEHOLDER: ...].)"
-
-        if not parts:
-            return "(No matching records found in local Knowledge Base — mark unverified company claims as YELLOW or [PLACEHOLDER: ...].)"
-        return "\n\n".join(parts)
-
-    def _gather_multi_query_kb_context(
-        self,
-        rfp_text: str,
-        top_k_per_query: int = 4,
-        *,
-        consumer_profile: str = "internal_qualification",
-    ) -> str:
-        """Gathers persistent company context + deduplicated Hybrid RAG snippets across domain lenses."""
-        company_profile_md = load_company_context_markdown(self.root_dir, max_chars=4500)
-        parts: List[str] = []
-        if company_profile_md and consumer_profile != "public_proposal":
-            parts.append(f"### [PERSISTENT COMPANY CONTEXT — ALWAYS ENFORCED]\n{company_profile_md}")
-
-        queries = [
-            rfp_text[:700] or "company capabilities compliance experience",
-            "certifications security registrations statutory tax compliance exclusions",
-            "capabilities architecture technical stack software engineering delivery",
-            "financial turnover SLA support staffing past performance contracts",
-        ]
-        try:
-            retriever = KnowledgeRetriever(self.root_dir)
-            seen_keys: set[str] = set()
-            merged_blocks: List[str] = []
-            for q in queries:
-                bundle = retriever.retrieve_context(
-                    q,
-                    top_k=top_k_per_query,
-                    max_tokens=1600,
-                    consumer_profile=consumer_profile,
-                )
-                for ev in bundle.get("evidence") or []:
-                    key = f"{ev.source_file}|{ev.section_path}|{ev.snippet[:60]}"
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    tag = "[CURRENT AUTHORITATIVE]" if ev.is_canonical else "[HISTORICAL REF]"
-                    merged_blocks.append(
-                        f"- {tag} `[source: {ev.source_file}]` "
-                        f"({ev.section_path}, {ev.page_or_row}): {ev.snippet}"
-                    )
-            if merged_blocks:
-                parts.append(
-                    "### [MULTI-QUERY KNOWLEDGE BASE EXCERPTS]\n"
-                    "Rule: [CURRENT AUTHORITATIVE] and newer effective versions ALWAYS override conflicting [HISTORICAL REF] claims.\n\n"
-                    + "\n".join(merged_blocks[:16])
-                )
-        except Exception:
-            if not parts:
-                return "(Company Knowledge Base index not yet populated — mark unverified company claims as YELLOW or [PLACEHOLDER: ...].)"
-
-        if not parts:
-            return "(No matching records found in local Knowledge Base — mark unverified company claims as YELLOW or [PLACEHOLDER: ...].)"
-        return "\n\n".join(parts)
+            knowledge = current_knowledge()
+        except KnowledgeNotBuilt:
+            return "(Company knowledge has not been built — mark unverified company claims as YELLOW or [PLACEHOLDER: ...].)"
+        cards = knowledge.search(query_text[:600] or "company capabilities compliance experience", profile, top_k=top_k)["results"]
+        parts = [f"### [COMPANY PROFILE — {profile.upper()} VIEW]\n{knowledge.summary(profile)}"]
+        if cards:
+            parts.append("### [QUERY-MATCHED COMPANY EVIDENCE CARDS] (cite by card id)\n"
+                         + "\n".join(f"- [{c['id']}] {c['text']}".replace("\n", " · ") for c in cards))
+        return knowledge.view(profile).scrub_text("\n\n".join(parts))
 
     def _call_groq_turn(
         self,
@@ -366,7 +291,7 @@ class OrchestratorRunner:
         )
 
     def _kb_command_hint(self) -> str:
-        return 'Query local Company Knowledge via `module1-qualifier` MCP tool `query_company_kb("<query>")` or `engines.rag.KnowledgeRetriever`.'
+        return 'Query company knowledge via the `module1-qualifier` MCP tool `query_company_kb("<query>")`; check eligibility with `check_company_facts`.'
 
     def _require_artifacts(self, artifacts_abs: Path, filenames: List[str], stage: PipelineStage) -> None:
         missing = [name for name in filenames if self._is_missing_or_stub(artifacts_abs / name)]

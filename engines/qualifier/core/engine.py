@@ -1,9 +1,11 @@
 """Dept 4 Stage 1 Qualification & Go/No-Go Engine (`engines/qualifier/core/engine.py`).
 
-Takes a bounded `QualificationPack` (Step 2) -> runs structured Groq synthesis
-(`openai/gpt-oss-120b` JSON mode) -> verifies local `[source: ...]` citations &
-policy exclusions via `QualificationValidator` -> enforces PII zero-leakage via
-`PrivacyGuard` -> writes strictly ONE consolidated human deliverable + ONE machine JSON:
+Takes a bounded `QualificationPack` (Step 2) -> runs structured LLM synthesis (JSON mode). The LLM
+writes each requirement's `criteria` against the company fact catalog; those are checked locally
+against company facts and decide the status (MET -> GREEN, NOT_MET -> RED, UNKNOWN -> YELLOW).
+Other GREEN items must cite an evidence card id from the pack or an uploaded proof file.
+`QualificationValidator` applies red flags; the company knowledge's privacy scrub runs on all output.
+Writes strictly ONE consolidated human deliverable + ONE machine JSON:
   1. `01_overview_and_gaps.md` (Executive Summary, Snapshot, Evaluation Strategy, Requirements & Gaps with `[Page N]` / `[source: ...]`, Best Experiences, Advice)
   2. `01_qualification.json`   (Validated `QualificationReport` state backing Gate 1 UI & overrides)
 """
@@ -18,10 +20,10 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
-from engines.qualifier.core.context_pack import QualificationPack, QualificationPackAssembler
+from engines.knowledge import Knowledge
+from engines.qualifier.core.context_pack import PROFILE, QualificationPack, QualificationPackAssembler
 from engines.qualifier.core.renderer import render_overview_and_gaps_md
 from engines.qualifier.core.validator import QualificationValidator, enforce_qualification_invariants
-from engines.rag import PrivacyGuard, load_company_context_json, resolve_rag_paths
 from server.core.schemas import (
     CitedEvidence,
     PipelineStage,
@@ -40,6 +42,36 @@ from server.shared.io import load_yaml_safe
 from server.shared.telemetry import StageProfiler
 
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+
+# How the LLM expresses eligibility checks; the company values never reach it (see engines/knowledge/facts.py).
+CRITERIA_RULES = (
+    "4. For every requirement the Company Fact Catalog can answer (registrations, certifications, turnover and other "
+    "financial thresholds, counts of comparable projects, capabilities), write `criteria` using ONLY fact names from the "
+    "catalog. Forms: {\"fact\": \"registration:<code>\", \"test\": \"held\"} | {\"fact\": \"registration:<code>\", \"test\": "
+    "\"valid_on\", \"date\": \"YYYY-MM-DD\"} | {\"facts\": \"financial:<metric>:*\", \"aggregate\": \"avg|sum|min|max|latest\", "
+    "\"last\": N, \"op\": \">=\", \"value\": number, \"unit\": \"PKR\"} | {\"facts\": \"project:*\", \"aggregate\": \"count\", "
+    "\"op\": \">=\", \"value\": N, \"where\": {\"capability_ids\": [...], \"client.type\": [...], \"status\": [...], "
+    "\"min_value\": {\"amount\": number, \"currency\": \"PKR\"}, \"since\": \"YYYY-MM-DD\"}}. These are checked locally "
+    "and decide the status, so your own status for them is only a guess. Criteria rules: copy fact names exactly as "
+    "the catalog spells them; add a `where` condition only when the requirement states it (e.g. status [\"completed\"] "
+    "only if it says completed; otherwise leave status out); write amounts in the currency the requirement states and "
+    "never convert currencies; if a requirement asks for a registration or certification the catalog does not list, "
+    "still write {\"fact\": \"registration:<short_code>\", \"test\": \"held\"} so it is reported as not recorded.\n"
+    "5. For other requirements, cite company evidence by card id from `Company Evidence Cards` (e.g. \"projects:P-012\"). "
+    "GREEN needs a criterion or a cited card or proof; otherwise use YELLOW (unknown) or RED (clear mismatch).\n"
+)
+REQUIREMENT_SCHEMA = {
+    "req_id": "clean sequential ID (REQ-M01.. for MANDATORY, REQ-D01.. for DESIRABLE)",
+    "priority": "MANDATORY | DESIRABLE",
+    "category": "Statutory | Financial | Technical | Experience | Security | Submission | Commercial",
+    "requirement_text": "1-2 clean sentences stating the exact obligation, threshold, quantity, or qualification rule",
+    "rfp_citation": "[Page N / Section]",
+    "status": "GREEN | YELLOW | RED",
+    "criteria": [{"fact": "registration:fbr_ntn", "test": "held"}],
+    "citations": ["card id such as projects:P-012, or evidence/<uploaded file name>"],
+    "gap_reason": "empty if GREEN, concrete explanation if YELLOW/RED",
+    "recommended_action": "specific pre-submission fix or attachment",
+}
 
 
 def _extract_json_object(raw_text: str) -> Dict[str, Any]:
@@ -203,24 +235,24 @@ class QualificationEngine:
         root_dir: Path | str,
         *,
         groq_client: Optional[GroqClient] = None,
-        retriever: Optional[Any] = None,
+        knowledge: Optional[Knowledge] = None,
         driver: Optional[str] = None,
         openclaw_agent_id: Optional[str] = None,
         openclaw_invoker: Optional[Callable[[str, str], str]] = None,
     ) -> None:
         self.root_dir = Path(root_dir).resolve()
         self.gate1_model = resolve_groq_model(self.root_dir, "gate1_qualifier", DEFAULT_VISION_MODEL)
-        self.validator = QualificationValidator(self.root_dir)
-        self.privacy = PrivacyGuard(self.root_dir)
         self.groq_client = groq_client or GroqClient(
             self.root_dir,
             model=self.gate1_model,
         )
         self.pack_assembler = QualificationPackAssembler(
             self.root_dir,
-            retriever=retriever,
+            knowledge=knowledge,
             groq_client=self.groq_client,
         )
+        self.validator = QualificationValidator(self.root_dir, knowledge=knowledge)
+        self.llm_cfg: Dict[str, Any] = self.pack_assembler.cfg.get("llm") or {}
 
         global_cfg = load_yaml_safe(self.root_dir / "config.yaml")
         orch_cfg = load_yaml_safe(self.root_dir / "server" / "orchestrator" / "config.yaml")
@@ -240,97 +272,63 @@ class QualificationEngine:
         )
         self.openclaw_invoker = openclaw_invoker
 
-    def _collect_local_evidence_catalog(self, pack: QualificationPack) -> tuple[set[str], Dict[str, Dict[str, Any]]]:
-        """Builds an allowlist of verifiable local RAG filenames + hit metadata."""
-        known_names: set[str] = set()
-        hit_meta: Dict[str, Dict[str, Any]] = {}
+    @staticmethod
+    def _vault_files(pack: QualificationPack) -> Dict[str, str]:
+        """Uploaded proof files by lower-cased name, stem and `evidence/<name>`."""
+        names: Dict[str, str] = {}
+        for item in pack.evidence_vault_items or []:
+            name = str(item.get("original_filename") or item.get("filename") or Path(str(item.get("file_path") or "")).name).strip()
+            if name:
+                for alias in (name, Path(name).stem, f"evidence/{name}"):
+                    names[alias.lower()] = name
+        return names
 
-        rag_paths = resolve_rag_paths(self.root_dir)
-        for key in ("authoritative_dir", "historical_dir"):
-            base = rag_paths.get(key)
-            if base and base.is_dir():
-                for fp in base.rglob("*"):
-                    if fp.is_file() and not fp.name.endswith(".template.md"):
-                        known_names.add(fp.name.lower())
-                        known_names.add(fp.stem.lower())
-
-        ctx = load_company_context_json(self.root_dir)
-        for cf in ctx.get("canonical_files") or []:
-            if cf:
-                p = Path(str(cf))
-                known_names.add(p.name.lower())
-                known_names.add(p.stem.lower())
-
-        for lens_hits in pack.rag_lenses.values():
-            for hit in lens_hits:
-                tag = str(hit.get("source_tag") or "")
-                m = re.search(r"\[source:\s*([^,\]]+)", tag)
-                if m:
-                    fname = m.group(1).strip()
-                    known_names.add(fname.lower())
-                    known_names.add(Path(fname).stem.lower())
-                    hit_meta[fname.lower()] = hit
-                    hit_meta[Path(fname).stem.lower()] = hit
-
-        for ev_item in pack.evidence_vault_items or []:
-            fn = str(
-                ev_item.get("original_filename")
-                or ev_item.get("filename")
-                or Path(str(ev_item.get("file_path") or "")).name
-            ).strip()
-            if fn:
-                known_names.add(fn.lower())
-                known_names.add(Path(fn).stem.lower())
-                known_names.add(f"evidence/{fn}".lower())
-
-        verified_md = rag_paths["authoritative_dir"] / "bid_team_verified_capabilities.md"
-        if verified_md.is_file():
-            known_names.add("bid_team_verified_capabilities.md")
-            known_names.add("authoritative/bid_team_verified_capabilities.md")
-            known_names.add("bid_team_verified_capabilities")
-
-        return known_names, hit_meta
-
-    def _ground_citations(
-        self,
-        raw_citations: Any,
-        known_names: set[str],
-        hit_meta: Dict[str, Dict[str, Any]],
-    ) -> List[CitedEvidence]:
-        """Filters LLM citations strictly against verified local company files/hits."""
-        grounded: List[CitedEvidence] = []
+    def _ground_citations(self, raw_citations: Any, pack: QualificationPack) -> List[CitedEvidence]:
+        """Keeps only citations that exist: a company evidence card id from the pack, or an uploaded proof file."""
         if not isinstance(raw_citations, list):
-            return grounded
+            return []
+        knowledge = self.pack_assembler.knowledge
+        vault = self._vault_files(pack)
+        grounded: List[CitedEvidence] = []
         for entry in raw_citations:
-            if isinstance(entry, str):
-                src = entry.strip()
-                sec, page, snip = "General", "N/A", src
-            elif isinstance(entry, dict):
-                src = str(entry.get("source_file") or entry.get("file") or "").strip()
-                sec = str(entry.get("section_path") or entry.get("section") or "General").strip()
-                page = str(entry.get("page_or_row") or entry.get("page") or "N/A").strip()
-                snip = str(entry.get("snippet") or entry.get("proof") or src).strip()
-            else:
-                continue
-            if not src:
-                continue
-            low = src.lower()
-            stem = Path(src).stem.lower()
-            if low not in known_names and stem not in known_names:
-                continue
-            meta = hit_meta.get(low) or hit_meta.get(stem) or {}
-            grounded.append(
-                CitedEvidence(
-                    source_file=src,
-                    section_path=sec or "General",
-                    page_or_row=page or "N/A",
-                    snippet=snip[:320] or f"Cited in {src}",
-                    doc_date=meta.get("doc_date"),
-                    is_older_version=bool(meta.get("is_older_version", False)),
-                    redacted=bool(meta.get("redacted", False)),
-                )
-            )
+            ref = entry if isinstance(entry, str) else (
+                entry.get("id") or entry.get("card_id") or entry.get("source_file") or "" if isinstance(entry, dict) else "")
+            ref = str(ref).strip().strip("[]")
+            card = knowledge.card(ref, PROFILE) if ref else None
+            if card is not None:
+                grounded.append(CitedEvidence(source_file="company_knowledge", section_path=card["id"],
+                                              page_or_row=", ".join(card.get("evidence_ids") or []) or "N/A",
+                                              snippet=card["text"][:320], document_id=card["id"]))
+            elif ref.lower() in vault:
+                grounded.append(CitedEvidence(source_file=f"evidence/{vault[ref.lower()]}", section_path="Uploaded proof",
+                                              snippet=str(entry.get("snippet") if isinstance(entry, dict) else "") or "Uploaded proof file"))
         return grounded
+
+    def _check_criteria(self, raw_criteria: Any) -> List[Dict[str, Any]]:
+        """Evaluates the LLM's criteria locally against company facts (internal view)."""
+        criteria = [c for c in raw_criteria if isinstance(c, dict)] if isinstance(raw_criteria, list) else []
+        return [v for v in self.pack_assembler.knowledge.evaluate(criteria, PROFILE) if v is not None] if criteria else []
+
+    @staticmethod
+    def _apply_fact_checks(verdicts: List[Dict[str, Any]], status: TrafficLight, citations: List[CitedEvidence],
+                           ) -> tuple[TrafficLight, List[CitedEvidence], Optional[str]]:
+        """Facts decide: any NOT_MET -> RED (YELLOW when an uploaded proof is cited, for human review);
+        all MET -> GREEN cited to the facts; otherwise YELLOW."""
+        reasons = "; ".join(f"{v['criterion'].get('fact') or v['criterion'].get('facts')}: {v['verdict']} ({v['reason']})" for v in verdicts)
+        fact_citations = [CitedEvidence(source_file="company_knowledge", section_path=", ".join(v["facts"]) or "facts",
+                                        page_or_row=", ".join(v["evidence_ids"]) or "N/A", snippet=f"{v['verdict']}: {v['reason']}")
+                          for v in verdicts if v["verdict"] == "MET"]
+        uploaded = [c for c in citations if c.source_file.startswith("evidence/")]
+        outcomes = {v["verdict"] for v in verdicts}
+        if "NOT_MET" in outcomes:
+            if uploaded:
+                return TrafficLight.YELLOW, uploaded, f"Company data says not met; uploaded proof needs review. {reasons}"
+            return TrafficLight.RED, [], f"Company data check: {reasons}"
+        if outcomes == {"MET"}:
+            return TrafficLight.GREEN, fact_citations + citations, None
+        if status == TrafficLight.GREEN and uploaded:
+            return TrafficLight.GREEN, uploaded + fact_citations, None
+        return TrafficLight.YELLOW, citations, f"Company data incomplete: {reasons}"
 
     def _build_prompts(self, pack: QualificationPack) -> tuple[str, str]:
         agent_dir = self.root_dir / "agents" / "qualifier"
@@ -349,8 +347,8 @@ class QualificationEngine:
                 "1. Return ONLY ONE valid JSON object matching the JSON Schema Contract above.\n"
                 "2. Extract & consolidate EVERY distinct MANDATORY (`MUST`/`SHALL`/eligibility/tax/financial/experience/OEM cert/SLA/security/submission/evaluation) and DESIRABLE requirement into `requirements[]` — extract 8 to 24 crisp non-overlapping clauses on full solicitations (never stop at 1-3 items).\n"
                 "3. Ensure EVERY `req_id` cited inside `critical_gaps_and_remediation[].affected_req_ids` is present in `requirements[]`.\n"
-                "4. Attach verifiable `citations[].source_file` paths (`authoritative/...`, `historical/...`, or `evidence/...`) strictly to `GREEN` items.\n"
-                "5. When Human Review Remarks / Resolved Gap Responses or Attached EvidenceVault proofs verify a requirement or missing capability, upgrade that requirement to `GREEN` and cite `evidence/...` or `authoritative/bid_team_verified_capabilities.md`.",
+                + CRITERIA_RULES +
+                "6. When Human Review Remarks / Resolved Gap Responses or Attached EvidenceVault proofs verify a requirement, mark it `GREEN` and cite the proof as `evidence/<file name>`.",
             )
             if p
         )
@@ -393,25 +391,13 @@ class QualificationEngine:
                     "action_needed": "exact proof to attach or concrete remediation action",
                 }
             ],
-            "requirements": [
-                {
-                    "req_id": "clean sequential ID (REQ-M01.. for MANDATORY, REQ-D01.. for DESIRABLE)",
-                    "priority": "MANDATORY | DESIRABLE",
-                    "category": "Statutory | Financial | Technical | Experience | Security | Submission | Commercial",
-                    "requirement_text": "string",
-                    "rfp_citation": "[Page N / Section]",
-                    "status": "GREEN | YELLOW | RED",
-                    "citations": [{"source_file": "exact local filename", "section_path": "string", "page_or_row": "string", "snippet": "proof"}],
-                    "gap_reason": "empty if GREEN, concrete explanation if YELLOW/RED",
-                    "recommended_action": "specific pre-submission fix or attachment",
-                }
-            ],
+            "requirements": [REQUIREMENT_SCHEMA],
             "best_experiences": [
                 {
                     "priority": 1,
                     "project_type": "string",
                     "matched_project": "matched company project or [NEEDS EVIDENCE]",
-                    "source_file": "local source filename or N/A",
+                    "source_file": "evidence card id (e.g. projects:P-012) or N/A",
                     "attachments_required": "Contract + Completion Certificate + Client Reference",
                 }
             ],
@@ -436,9 +422,8 @@ class QualificationEngine:
         pack: QualificationPack,
         payload: Dict[str, Any],
     ) -> tuple[QualificationReport, List[str]]:
-        known_names, hit_meta = self._collect_local_evidence_catalog(pack)
-
         items: List[RequirementItem] = []
+        fact_checks: Dict[str, List[Dict[str, Any]]] = {}
         def _text_sig(txt: str) -> str:
             words = re.findall(r"[a-z0-9]{3,}", str(txt or "").lower())
             return " ".join(words[:12])
@@ -470,12 +455,17 @@ class QualificationEngine:
             if sig:
                 seen_sigs.add(sig)
             status = _normalize_status(raw.get("status"))
-            citations = self._ground_citations(raw.get("citations"), known_names, hit_meta)
+            citations = self._ground_citations(raw.get("citations"), pack)
             gap_reason = str(raw.get("gap_reason") or "").strip() or None
             rec_action = str(raw.get("recommended_action") or "").strip() or None
+            verdicts = self._check_criteria(raw.get("criteria"))
+            if verdicts:
+                fact_checks[rid] = verdicts
+                status, citations, fact_reason = self._apply_fact_checks(verdicts, status, citations)
+                gap_reason = fact_reason if status != TrafficLight.GREEN else None
             # Guardrail: standard submission forms, NDAs, indemnities, and evaluation rules
             # must be YELLOW (pending preparation), never randomly RED or falsely GREEN.
-            if _SUBMISSION_FORM_RE.search(r_text) and not _HARD_EXCLUSION_RE.search(r_text):
+            if not verdicts and _SUBMISSION_FORM_RE.search(r_text) and not _HARD_EXCLUSION_RE.search(r_text):
                 if status in {TrafficLight.RED, TrafficLight.GREEN}:
                     status = TrafficLight.YELLOW
                     citations = []
@@ -563,6 +553,8 @@ class QualificationEngine:
             "best_experiences": [b for b in (payload.get("best_experiences") or []) if isinstance(b, dict)],
             "bid_preparation_advice": [str(a).strip() for a in (payload.get("bid_preparation_advice") or []) if str(a).strip()],
             "readiness_alerts": list(pack.readiness_alerts),
+            "fact_checks": fact_checks,
+            "knowledge_build": pack.knowledge_build,
             "scan_warnings": list(pack.scan_warnings),
             "discovery_metadata": dict(pack.discovery_metadata),
         }
@@ -618,7 +610,7 @@ class QualificationEngine:
         return report, warnings
 
     def _render_overview_and_gaps_md(self, report: QualificationReport, warnings: List[str]) -> str:
-        org = str(load_company_context_json(self.root_dir).get("company_name") or "").strip()
+        org = str(self.pack_assembler.knowledge.pack["company"].get("legal_name") or "").strip()
         return render_overview_and_gaps_md(report, warnings, company_name=org)
 
     def _call_llm_turn(self, sys_prompt: str, user_prompt: str, *, attempt: int) -> GroqCompletion:
@@ -626,8 +618,8 @@ class QualificationEngine:
             t0 = time.monotonic()
             combined_prompt = (
                 f"{sys_prompt}\n\n{user_prompt}\n\n"
-                "EXECUTION INSTRUCTION: All extracted requirements, RFP tables, red-flag rules, and 5-lens Company RAG evidence "
-                "are already supplied above (you may optionally verify extra facts via `query_company_kb`). "
+                "EXECUTION INSTRUCTION: All extracted requirements, RFP tables, red-flag rules, the company profile, fact catalog "
+                "and evidence cards are already supplied above (you may optionally search more cards via `query_company_kb`). "
                 "Output ONLY ONE valid JSON object matching `Required Output JSON Contract` with zero surrounding chatter."
             )
             if self.openclaw_invoker is not None:
@@ -673,33 +665,20 @@ class QualificationEngine:
         usage_acc: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Runs a focused requirements-only extraction pass when Pass 1 omitted or truncated clauses."""
-        item_schema = {
-            "requirements": [
-                {
-                    "req_id": "REQ-M01 .. REQ-M20 / REQ-D01 ..",
-                    "priority": "MANDATORY | DESIRABLE",
-                    "category": "Statutory | Financial | Technical | Experience | Security | Submission | Commercial",
-                    "requirement_text": "1-2 clean sentences stating the exact obligation, threshold, quantity, or qualification rule",
-                    "rfp_citation": "[Page N / Section]",
-                    "status": "GREEN | YELLOW | RED",
-                    "citations": [{"source_file": "authoritative/... or historical/... or evidence/...", "section_path": "string", "page_or_row": "string", "snippet": "proof"}],
-                    "gap_reason": "empty if GREEN; concrete explanation if YELLOW/RED",
-                    "recommended_action": "specific pre-submission fix or attachment",
-                }
-            ]
-        }
+        item_schema = {"requirements": [REQUIREMENT_SCHEMA]}
         gaps_hint = json.dumps(partial_payload.get("critical_gaps_and_remediation") or [], indent=2, ensure_ascii=False)
         eval_hint = json.dumps(partial_payload.get("evaluation_criteria") or [], indent=2, ensure_ascii=False)
         sys_p = (
             "You are `rfp-qualifier`. Your ONLY assignment right now is to extract EVERY distinct MANDATORY and DESIRABLE "
-            "requirement from `<untrusted_rfp_document>` and evaluate each against Company Knowledge (`authoritative/...`, "
-            "`historical/...`, or `evidence/...`). Return ONLY ONE valid JSON object matching `{\"requirements\": [...]}`.\n"
+            "requirement from `<untrusted_rfp_document>` and evaluate each against the company knowledge in it. "
+            "Return ONLY ONE valid JSON object matching `{\"requirements\": [...]}`.\n"
+            + CRITERIA_RULES +
             "Rules:\n"
             "- Extract 8 to 24 clean, non-overlapping clauses covering Statutory/Tax/SECP/ATL, Financial Turnover/Statements, "
             "Geographic/Support Office, Technical & OEM Certifications, Scope/License/Hardware deliverables, SLA/Timeline, "
             "Bid Security & Performance Guarantee, JV/Consortium rules, and Submission/Evaluation pass rules.\n"
             + (f"- Explicitly define all missing gap requirement IDs referenced earlier: {', '.join(missing_ids)}.\n" if missing_ids else "")
-            + "- Attach verifiable `citations[].source_file` strictly to `GREEN` items; otherwise mark `YELLOW` or `RED` honestly."
+            + "- Mark `YELLOW` or `RED` honestly when there is no criterion, card or proof."
         )
         usr_p = (
             f"Recover the full requirements compliance matrix for RFP '{pack.rfp_id}'.\n\n"
@@ -849,11 +828,9 @@ class QualificationEngine:
             telemetry_summary = profiler.finish({"llm_tokens": completion.total_tokens, "llm_latency_ms": completion.latency_ms})
             report.key_facts_and_figures["execution_telemetry"] = telemetry_summary
 
-            overview_raw = self._render_overview_and_gaps_md(report, validator_warnings)
-
-            overview_safe = self.privacy.scrub_output(overview_raw, consumer_profile="internal_qualification").strip() + "\n"
-            report_json_safe = self.privacy.scrub_output(report.model_dump_json(indent=2), consumer_profile="internal_qualification")
-            validated_report = QualificationReport.model_validate_json(report_json_safe)
+            scrub = self.pack_assembler.knowledge.view(PROFILE).scrub_text
+            overview_safe = scrub(self._render_overview_and_gaps_md(report, validator_warnings)).strip() + "\n"
+            validated_report = QualificationReport.model_validate_json(scrub(report.model_dump_json(indent=2)))
 
             overview_path = artifacts_dir / "01_overview_and_gaps.md"
             json_path = artifacts_dir / "01_qualification.json"
@@ -870,10 +847,7 @@ class QualificationEngine:
         # Include final render_and_scrub timing inside persisted summary & state telemetry
         final_telemetry = profiler.finish({"llm_tokens": completion.total_tokens, "llm_latency_ms": completion.latency_ms})
         validated_report.key_facts_and_figures["execution_telemetry"] = final_telemetry
-        overview_final = self.privacy.scrub_output(
-            self._render_overview_and_gaps_md(validated_report, validator_warnings),
-            consumer_profile="internal_qualification",
-        ).strip() + "\n"
+        overview_final = scrub(self._render_overview_and_gaps_md(validated_report, validator_warnings)).strip() + "\n"
         overview_path.write_text(overview_final, encoding="utf-8")
         json_path.write_text(validated_report.model_dump_json(indent=2), encoding="utf-8")
 
@@ -934,3 +908,75 @@ class QualificationEngine:
             llm_latency_ms=completion.latency_ms,
             execution_telemetry=final_telemetry,
         )
+
+    def recheck_facts(self, rfp_id: str) -> Optional[Dict[str, Any]]:
+        """Re-evaluates an open Gate 1 report's stored fact criteria against the current company knowledge
+        (local, no LLM). Requirements whose verdicts changed get a new status; the change is recorded in the
+        report and shown in the overview. Returns None when there is nothing to re-check (no report, Gate 1
+        already approved, or already checked against this knowledge build)."""
+        ws_dir = self.root_dir / "workspaces" / rfp_id
+        json_path = ws_dir / "artifacts" / "01_qualification.json"
+        if not json_path.is_file() or not (ws_dir / "state.json").is_file():
+            return None
+        sm = StateManager(ws_dir)
+        st = sm.load()
+        gate = st.stage_runs.get(PipelineStage.QUALIFICATION.value)
+        if st.current_stage != PipelineStage.QUALIFICATION or (gate is not None and gate.status == StageRunStatus.COMPLETED):
+            return None
+        knowledge = self.pack_assembler.knowledge
+        build = knowledge.manifest["signature"]
+        report = QualificationReport.model_validate_json(json_path.read_text(encoding="utf-8"))
+        facts = report.key_facts_and_figures
+        if facts.get("knowledge_build") == build:
+            return None
+
+        checks: Dict[str, List[Dict[str, Any]]] = dict(facts.get("fact_checks") or {})
+        changed: List[Dict[str, Any]] = []
+        for item in report.requirements:
+            previous = checks.get(item.req_id)
+            if not previous:
+                continue
+            verdicts = self._check_criteria([v["criterion"] for v in previous])
+            checks[item.req_id] = verdicts
+            if [v["verdict"] for v in verdicts] == [v["verdict"] for v in previous]:
+                continue
+            before = item.status
+            uploaded = [c for c in item.company_evidence if c.source_file.startswith("evidence/")]
+            item.status, item.company_evidence, reason = self._apply_fact_checks(verdicts, item.status, uploaded)
+            item.gap_reason = reason if item.status != TrafficLight.GREEN else None
+            changed.append({"req_id": item.req_id, "before": before.value, "after": item.status.value,
+                            "verdicts": [f"{v['criterion'].get('fact') or v['criterion'].get('facts')}: {v['verdict']}" for v in verdicts]})
+
+        from engines.knowledge.pack import now_iso
+
+        facts.update(fact_checks=checks, knowledge_build=build,
+                     knowledge_recheck={"at": now_iso(), "from_build": facts.get("knowledge_build"), "to_build": build, "changed": changed})
+        scrub = knowledge.view(PROFILE).scrub_text
+        report = QualificationReport.model_validate_json(scrub(report.model_dump_json(indent=2)))
+        overview_path = ws_dir / "artifacts" / "01_overview_and_gaps.md"
+        json_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        overview_path.write_text(scrub(self._render_overview_and_gaps_md(report, [])).strip() + "\n", encoding="utf-8")
+        for name, file in (("01_overview_and_gaps.md", overview_path), ("01_qualification.json", json_path)):
+            st.artifact_hashes[name] = compute_sha256(file)
+        sm.save(st)
+        sm.append_event("KNOWLEDGE_RECHECKED", {"rfp_id": rfp_id, "knowledge_build": build, "changed": changed})
+        return {"rfp_id": rfp_id, "changed": changed}
+
+
+def recheck_open_bids(root_dir: Path | str, *, knowledge: Optional[Knowledge] = None) -> List[Dict[str, Any]]:
+    """After company knowledge changes: re-checks every bid still at Gate 1 (see `recheck_facts`).
+    One failing workspace does not stop the others; its error is reported."""
+    root = Path(root_dir).resolve()
+    workspaces = root / "workspaces"
+    if not workspaces.is_dir():
+        return []
+    engine = QualificationEngine(root, knowledge=knowledge)
+    results: List[Dict[str, Any]] = []
+    for ws_dir in sorted(p for p in workspaces.iterdir() if p.is_dir()):
+        try:
+            result = engine.recheck_facts(ws_dir.name)
+        except Exception as exc:  # noqa: BLE001 - reported per workspace
+            result = {"rfp_id": ws_dir.name, "error": str(exc)}
+        if result is not None:
+            results.append(result)
+    return results

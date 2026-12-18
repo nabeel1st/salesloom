@@ -270,10 +270,8 @@ class LLMConfig(BaseModel):
 
 
 class PathsConfig(BaseModel):
-    authoritative_dir: str = "engines/rag/data/authoritative"
-    knowledge_base_dir: str = "engines/rag/data/historical"
+    # Company knowledge paths live in engines/knowledge/config.yaml.
     templates_dir: str = "company_data/templates"
-    index_dir: str = "engines/rag/data/.index"
     workspaces_dir: str = "workspaces"
     tenders_dir: str = "engines/discovery/data"
 

@@ -13,9 +13,9 @@ export interface KbChatMessage {
 }
 
 const CHAT_STARTER_PROMPTS = [
-  'What is our verified engineering headcount and delivery hubs?',
-  'List our active certifications and any compliance exclusions.',
-  'Summarize our commercial guardrails and minimum contract terms.',
+  'Which registrations and certifications do we hold, and when do they expire?',
+  'Which past projects are similar to a data center refresh for a bank?',
+  'What are our main capability domains?',
 ];
 
 interface KnowledgeChatPanelProps {
@@ -56,7 +56,7 @@ export function KnowledgeChatPanel({
             <span>Ask Company Knowledge</span>
           </div>
           <p className="kb-card-sub">
-            Chat directly with your company&rsquo;s indexed knowledge base to verify capabilities, staffing, policies, and past experience.
+            Answers come only from the company data pack (internal view), with the evidence cards they are based on.
           </p>
         </div>
         {messages.length > 0 && (
@@ -77,7 +77,7 @@ export function KnowledgeChatPanel({
       <div className="kb-chat-thread" aria-live="polite">
         {messages.length === 0 ? (
           <div className="kb-chat-empty">
-            <span>Ask any question about the company and get answers grounded in your verified documents.</span>
+            <span>Ask about the company; when the data pack has nothing relevant, the answer says so.</span>
             <div className="kb-chat-starters">
               {CHAT_STARTER_PROMPTS.map((starter) => (
                 <button
@@ -127,24 +127,15 @@ export function KnowledgeChatPanel({
 
                       {isCitationsOpen && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-                          {citations.map((h, i) => {
-                            const shortFile = h.source_file.split('/').pop() || h.source_file;
-                            return (
-                              <div key={`${msg.id}-cit-${i}`} className="kb-hit-card">
-                                <div className="kb-hit-top">
-                                  <span className="kb-hit-source">
-                                    {shortFile} • {h.section_path} ({h.page_or_row})
-                                  </span>
-                                  <span className="surface-row-meta">
-                                    {h.doc_version ? `${h.doc_version} • ` : ''}
-                                    {h.doc_date ? `${h.doc_date} • ` : ''}
-                                    {h.is_canonical ? 'Authoritative Standard' : 'Historical Reference'}
-                                  </span>
-                                </div>
-                                <p className="kb-hit-snippet">{h.snippet}</p>
+                          {citations.map((h, i) => (
+                            <div key={`${msg.id}-cit-${i}`} className="kb-hit-card">
+                              <div className="kb-hit-top">
+                                <span className="kb-hit-source">{h.section_path}</span>
+                                <span className="surface-row-meta">evidence: {h.page_or_row || 'none'}</span>
                               </div>
-                            );
-                          })}
+                              <p className="kb-hit-snippet">{h.snippet}</p>
+                            </div>
+                          ))}
                         </div>
                       )}
                     </div>
@@ -172,7 +163,7 @@ export function KnowledgeChatPanel({
         <input
           type="text"
           className="kb-query-input"
-          placeholder="Ask a question about company capabilities, policies, staffing, certifications, or past projects…"
+          placeholder="Ask about registrations, financial standing, capabilities, or past projects…"
           value={chatInput}
           onChange={(e) => onInputChange(e.target.value)}
           disabled={isSending}

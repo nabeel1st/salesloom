@@ -2,7 +2,8 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
-  role: string;
+  role: string; // job title
+  systemRole?: string | null; // access rights (server/core/permissions.yaml), e.g. "admin"
   createdAt: string;
 }
 
