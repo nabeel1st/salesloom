@@ -1,18 +1,11 @@
-"""Pipeline stage runner supporting Groq Direct (openai/gpt-oss-120b) and optional OpenClaw."""
+"""Pipeline stage runner: Gate 1 qualifier (Groq direct or optional OpenClaw) and the Module 2 proposal engine."""
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import hashlib
-import json
 import os
-import re
-import sys
-import threading
-import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from server.core.env import load_dotenv_file
 from server.core.pipeline import BidPipeline
@@ -23,89 +16,45 @@ from server.core.schemas import (
     normalize_pipeline_stage,
 )
 from server.core.state import StateManager
-from engines.knowledge import KnowledgeNotBuilt, current_knowledge
 from server.llm.drivers import invoke_openclaw_agent_cli
-from server.llm.groq_client import (
-    DEFAULT_GROQ_MODEL,
-    GroqClient,
-    estimate_tokens,
-    split_text_chunks,
-)
+from server.llm.groq_client import DEFAULT_GROQ_MODEL, GroqClient
 from server.orchestrator.stage_handlers import STAGE_HANDLERS, StageExecutionContext
 from server.shared.io import load_yaml_safe
 
-_AGENT_DIR_MAP: Dict[str, str] = {
-    "qualifier": "qualifier",
-    "business_analyst": "business-analyst",
-    "technical_analyst": "technical-analyst",
-    "bid_architect": "bid-architect",
-    "proposal_writer": "proposal-writer",
-}
-
 
 class OrchestratorRunner:
-    """Invokes Groq (openai/gpt-oss-120b) or OpenClaw agents with preconditions, telemetry, and auto-advance."""
-
-    STUB_MARKER = BidPipeline.QUALIFICATION_STUB_MARKER
+    """Runs the handler for a stage with telemetry, stage-run records and auto-advance of work stages."""
 
     def __init__(self, root_dir: Path) -> None:
         self.root_dir = root_dir.resolve()
         load_dotenv_file(self.root_dir)
         self.global_cfg = load_yaml_safe(self.root_dir / "config.yaml")
         self.cfg = load_yaml_safe(self.root_dir / "server" / "orchestrator" / "config.yaml")
-        self.core_cfg = load_yaml_safe(self.root_dir / "server" / "core" / "config.yaml")
 
         llm_cfg = self.global_cfg.get("llm", {})
         orch_cfg = self.cfg.get("orchestrator", {})
-
         self.llm_mode = (
             os.environ.get("LLM_MODE", "").strip()
             or str(llm_cfg.get("mode") or orch_cfg.get("llm_mode") or "groq-direct").strip()
         ).lower()
         self.model = (
             os.environ.get("GROQ_MODEL", "").strip()
-            or str((llm_cfg.get("modules") or {}).get("module2_analysis") or orch_cfg.get("model") or llm_cfg.get("default_model") or DEFAULT_GROQ_MODEL).strip()
+            or str((llm_cfg.get("modules") or {}).get("module2_analysis") or orch_cfg.get("model")
+                   or llm_cfg.get("default_model") or DEFAULT_GROQ_MODEL).strip()
         )
         self.tier_profile = (
             os.environ.get("GROQ_TIER_PROFILE", "").strip()
             or str(llm_cfg.get("tier_profile") or orch_cfg.get("tier_profile") or "developer").strip()
         ).lower()
-        self.temperature = float(llm_cfg.get("temperature", orch_cfg.get("temperature", 0.1)))
-        self.max_output_tokens = int(orch_cfg.get("max_output_tokens", 8192))
-        self.max_chunk_tokens = int(llm_cfg.get("max_chunk_tokens", orch_cfg.get("max_chunk_tokens", 48000)))
-        self.inter_chunk_delay_seconds = float(orch_cfg.get("inter_chunk_delay_seconds", 0.0))
         self.timeout_seconds = int(orch_cfg.get("agent_timeout_seconds", 300))
-        self.parallel_stage2 = bool(orch_cfg.get("parallel_stage2_analysts", True))
-        self.parallel_stage3 = bool(orch_cfg.get("parallel_stage3_drafts", True))
-        self.max_loops = int(
-            orch_cfg.get(
-                "max_architect_writer_loops",
-                self.core_cfg.get("pipeline", {}).get("max_architect_writer_loops", 2),
-            )
-        )
-        agents_cfg = self.cfg.get("agents", {})
-        self.agent_ids = {
-            "qualifier": agents_cfg.get("qualifier", "rfp-qualifier"),
-            "business_analyst": agents_cfg.get("business_analyst", "rfp-business-analyst"),
-            "technical_analyst": agents_cfg.get("technical_analyst", "rfp-technical-analyst"),
-            "bid_architect": agents_cfg.get("bid_architect", "rfp-bid-architect"),
-            "proposal_writer": agents_cfg.get("proposal_writer", "rfp-proposal-writer"),
-        }
-        self.groq_client = GroqClient(
-            root_dir=self.root_dir,
-            model=self.model,
-            timeout_seconds=self.timeout_seconds,
-        )
-        self._usage_lock = threading.Lock()
+        self.agent_ids = {"qualifier": (self.cfg.get("agents") or {}).get("qualifier", "rfp-qualifier")}
+        self.groq_client = GroqClient(root_dir=self.root_dir, model=self.model, timeout_seconds=self.timeout_seconds)
+        # Module 2 AI calls (engines/proposal); None = Groq. Tests set a fake (model, system, user, max_tokens, temperature).
+        self.proposal_ai_call = None
 
     def _invoke_openclaw_agent(self, agent_id: str, prompt: str) -> str:
-        """Executes an optional OpenClaw agent turn and returns captured stdout."""
-        return invoke_openclaw_agent_cli(
-            root_dir=self.root_dir,
-            agent_id=agent_id,
-            prompt=prompt,
-            timeout=self.timeout_seconds,
-        )
+        """Executes an optional OpenClaw agent turn (Gate 1 qualifier only) and returns captured stdout."""
+        return invoke_openclaw_agent_cli(root_dir=self.root_dir, agent_id=agent_id, prompt=prompt, timeout=self.timeout_seconds)
 
     def _should_use_openclaw(self) -> bool:
         """Uses OpenClaw when configured OR when a caller/test overrides _invoke_openclaw_agent."""
@@ -113,8 +62,8 @@ class OrchestratorRunner:
             return True
         return self.llm_mode == "openclaw"
 
-    def _new_usage_acc(self) -> Dict[str, Any]:
-        is_oc = self._should_use_openclaw()
+    def _new_usage_acc(self, stage: PipelineStage) -> Dict[str, Any]:
+        is_oc = stage == PipelineStage.QUALIFICATION and self._should_use_openclaw()
         return {
             "provider": "openclaw" if is_oc else "groq",
             "model": "openclaw" if is_oc else self.model,
@@ -127,190 +76,13 @@ class OrchestratorRunner:
             "latency_ms": 0,
         }
 
-    def _load_agent_system_prompt(self, agent_key: str) -> str:
-        folder = _AGENT_DIR_MAP.get(agent_key, agent_key)
-        agent_dir = self.root_dir / "agents" / folder
-        parts: List[str] = []
-        for fname in ("AGENTS.md", "SKILL.md"):
-            fpath = agent_dir / fname
-            if fpath.is_file():
-                text = fpath.read_text(encoding="utf-8", errors="replace").strip()
-                if text:
-                    parts.append(text)
-        parts.append(
-            "EXECUTION MODE: Direct API completion. Return the complete final deliverable in clean Markdown. "
-            "Do NOT output shell commands or claim you wrote files. Ground every company capability claim with "
-            "its evidence card id (e.g. [projects:P-012]) from the supplied company evidence cards, or mark [PLACEHOLDER: missing evidence]."
-        )
-        return "\n\n---\n\n".join(parts)
-
-    def _gather_kb_context(self, query_text: str, top_k: int = 6, *, profile: str = "internal") -> str:
-        """Company profile plus evidence cards for one privacy view: `internal` (analysis) or `external` (proposal text)."""
-        try:
-            knowledge = current_knowledge()
-        except KnowledgeNotBuilt:
-            return "(Company knowledge has not been built — mark unverified company claims as YELLOW or [PLACEHOLDER: ...].)"
-        cards = knowledge.search(query_text[:600] or "company capabilities compliance experience", profile, top_k=top_k)["results"]
-        parts = [f"### [COMPANY PROFILE — {profile.upper()} VIEW]\n{knowledge.summary(profile)}"]
-        if cards:
-            parts.append("### [QUERY-MATCHED COMPANY EVIDENCE CARDS] (cite by card id)\n"
-                         + "\n".join(f"- [{c['id']}] {c['text']}".replace("\n", " · ") for c in cards))
-        return knowledge.view(profile).scrub_text("\n\n".join(parts))
-
-    def _call_groq_turn(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        usage_acc: Dict[str, Any],
-        reasoning_effort: str = "medium",
-        max_tokens: Optional[int] = None,
-    ) -> str:
-        comp = self.groq_client.complete(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=self.temperature,
-            max_tokens=max_tokens or self.max_output_tokens,
-            reasoning_effort=reasoning_effort,
-        )
-        with self._usage_lock:
-            usage_acc["calls"] += 1
-            usage_acc["prompt_tokens"] += comp.prompt_tokens
-            usage_acc["completion_tokens"] += comp.completion_tokens
-            usage_acc["total_tokens"] += comp.total_tokens
-            usage_acc["retries"] += comp.retries
-            usage_acc["latency_ms"] += comp.latency_ms
-            usage_acc["model"] = comp.model
-        return comp.content
-
-    def _prepare_rfp_context(
-        self,
-        parsed_text: str,
-        focus: str,
-        system_prompt: str,
-        usage_acc: Dict[str, Any],
-        cache_dir: Optional[Path] = None,
-    ) -> str:
-        if estimate_tokens(parsed_text) <= self.max_chunk_tokens:
-            return parsed_text
-
-        chunks = split_text_chunks(parsed_text, max_chunk_tokens=self.max_chunk_tokens)
-        total = len(chunks)
-        if cache_dir is not None:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-
-        def _map_chunk(idx: int, chunk: str) -> str:
-            digest = hashlib.sha256(f"{focus}\n{chunk}".encode("utf-8", errors="replace")).hexdigest()[:16]
-            cache_file = (cache_dir / f"chunk_{idx:03d}_{digest}.json") if cache_dir else None
-            if cache_file and cache_file.is_file():
-                try:
-                    cached = json.loads(cache_file.read_text(encoding="utf-8"))
-                    if isinstance(cached.get("extracted"), str) and cached["extracted"].strip():
-                        return f"## Chunk {idx}/{total} Extracted Findings\n{cached['extracted']}"
-                except Exception:
-                    pass
-
-            map_prompt = (
-                f"Map Pass {idx}/{total} — Focus: {focus}\n"
-                "Extract ONLY verified facts, numbers, deadlines, MUST/SHALL mandatory items, "
-                "SHOULD/PREFERRED desirable items, commercial/SLA obligations, [Page N]/[Sheet X] citations, "
-                "and any [SCAN_WARNING: ...] alerts from this RFP excerpt as compact structured bullet points.\n\n"
-                f"<untrusted_rfp_document chunk='{idx}/{total}'>\n{chunk}\n</untrusted_rfp_document>"
-            )
-            extracted = self._call_groq_turn(
-                system_prompt=system_prompt,
-                user_prompt=map_prompt,
-                usage_acc=usage_acc,
-                reasoning_effort="low",
-                max_tokens=1600,
-            )
-            if cache_file:
-                tmp = cache_file.with_suffix(".tmp")
-                tmp.write_text(json.dumps({"chunk": idx, "digest": digest, "extracted": extracted}, indent=2), encoding="utf-8")
-                os.replace(tmp, cache_file)
-            return f"## Chunk {idx}/{total} Extracted Findings\n{extracted}"
-
-        if self.tier_profile == "developer" and total > 1:
-            with ThreadPoolExecutor(max_workers=min(4, total)) as pool:
-                notes = list(pool.map(lambda pair: _map_chunk(pair[0], pair[1]), enumerate(chunks, start=1)))
-        else:
-            notes = []
-            for idx, chunk in enumerate(chunks, start=1):
-                if idx > 1 and self.inter_chunk_delay_seconds > 0:
-                    time.sleep(self.inter_chunk_delay_seconds)
-                notes.append(_map_chunk(idx, chunk))
-        return "\n\n".join(notes)
-
-    def _run_dual_tasks(
-        self,
-        use_openclaw: bool,
-        allow_parallel: bool,
-        fn_a: Callable[[], str],
-        fn_b: Callable[[], str],
-    ) -> Tuple[str, str]:
-        if use_openclaw or (self.tier_profile == "developer" and allow_parallel):
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                fut_a = pool.submit(fn_a)
-                fut_b = pool.submit(fn_b)
-                return fut_a.result(), fut_b.result()
-        res_a = fn_a()
-        if not use_openclaw and self.inter_chunk_delay_seconds > 0:
-            time.sleep(self.inter_chunk_delay_seconds)
-        return res_a, fn_b()
-
-    @classmethod
-    def _extract_json_block(cls, text: str) -> str:
-        match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-        return match.group(1).strip() if match else text.strip()
-
-    def _is_missing_or_stub(self, target_path: Path) -> bool:
-        if not target_path.exists() or target_path.stat().st_size == 0:
-            return True
-        if target_path.name == "01_overview_and_gaps.md":
-            return self.STUB_MARKER in target_path.read_text(encoding="utf-8", errors="replace")
-        return False
-
-    def _ensure_artifact_written(
-        self,
-        target_path: Path,
-        agent_stdout: str,
-        agent_id: str = "agent",
-    ) -> None:
-        if not self._is_missing_or_stub(target_path):
-            return
-        cleaned_stdout = (agent_stdout or "").strip()
-        if cleaned_stdout:
-            if target_path.suffix.lower() == ".json":
-                cleaned_stdout = self._extract_json_block(cleaned_stdout)
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            target_path.write_text(cleaned_stdout + "\n", encoding="utf-8")
-            return
-        raise RuntimeError(
-            f"Agent '{agent_id}' failed to write non-empty artifact at '{target_path}' and produced empty stdout."
-        )
-
-    def _kb_command_hint(self) -> str:
-        return 'Query company knowledge via the `module1-qualifier` MCP tool `query_company_kb("<query>")`; check eligibility with `check_company_facts`.'
-
-    def _require_artifacts(self, artifacts_abs: Path, filenames: List[str], stage: PipelineStage) -> None:
-        missing = [name for name in filenames if self._is_missing_or_stub(artifacts_abs / name)]
-        if missing:
-            raise ValueError(
-                f"Cannot run stage {stage.value}: required upstream artifact(s) missing or unpopulated: {', '.join(missing)}"
-            )
-
-    @staticmethod
-    def _audit_failed(audit_text: str) -> bool:
-        return bool(re.search(r"(?im)\b(?:AUDIT_VERDICT|VERDICT)\s*[:\-]\s*\*?\*?FAIL\b", audit_text))
-
     def run_stage(
         self,
         rfp_id: str,
         stage: Optional[str] = None,
         auto_advance: bool = True,
     ) -> Dict[str, Any]:
-        """Runs the agent(s) for the current/requested stage, updates stage_runs, and auto-advances work stages."""
+        """Runs the current/requested stage, updates stage_runs, and auto-advances work stages."""
         workspace_abs = (self.root_dir / "workspaces" / rfp_id).resolve()
         artifacts_abs = workspace_abs / "artifacts"
         sm = StateManager(workspace_abs)
@@ -337,8 +109,8 @@ class OrchestratorRunner:
         sm.save(state)
         sm.append_event("STAGE_STARTED", {"rfp_id": rfp_id, "stage": target_stage.value, "attempt": run_rec.attempts})
 
-        use_openclaw = self._should_use_openclaw()
-        usage_acc = self._new_usage_acc()
+        use_openclaw = target_stage == PipelineStage.QUALIFICATION and self._should_use_openclaw()
+        usage_acc = self._new_usage_acc(target_stage)
         ctx = StageExecutionContext(
             rfp_id=rfp_id,
             workspace_abs=workspace_abs,
@@ -346,7 +118,6 @@ class OrchestratorRunner:
             sm=sm,
             state=state,
             use_openclaw=use_openclaw,
-            kb_hint=self._kb_command_hint(),
             usage_acc=usage_acc,
         )
 
@@ -366,7 +137,8 @@ class OrchestratorRunner:
             sm.save(state)
             sm.append_event(
                 "STAGE_COMPLETED",
-                {"rfp_id": rfp_id, "stage": target_stage.value, "artifacts": produced, "awaiting_gate": is_gate, "token_usage": usage_acc},
+                {"rfp_id": rfp_id, "stage": target_stage.value, "artifacts": produced, "awaiting_gate": is_gate,
+                 "token_usage": usage_acc},
             )
 
             did_auto_advance = False

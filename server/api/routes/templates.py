@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,7 +11,6 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
-import yaml
 
 from server.api.deps import (
     ALLOWED_TEMPLATE_EXTENSIONS,
@@ -26,7 +27,7 @@ router = APIRouter(
     dependencies=[Depends(verify_internal_token)],
 )
 
-FORMATTER_CFG_PATH = ROOT_DIR / "server" / "formatter" / "config.yaml"
+BRANDING_PATH = ROOT_DIR / "engines" / "proposal" / "branding.yaml"
 
 
 class BrandingUpdateRequest(BaseModel):
@@ -39,8 +40,8 @@ class BrandingUpdateRequest(BaseModel):
     template_path: Optional[str] = None
 
 
-def _load_formatter_cfg() -> dict:
-    return load_yaml_safe(FORMATTER_CFG_PATH)
+def _branding() -> dict:
+    return load_yaml_safe(BRANDING_PATH).get("branding", {})
 
 
 @router.get("")
@@ -59,12 +60,7 @@ def list_templates_and_branding() -> dict:
                         "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
                     }
                 )
-    cfg = _load_formatter_cfg()
-    return {
-        "templates": templates,
-        "branding": cfg.get("branding", {}),
-        "export": cfg.get("export", {}),
-    }
+    return {"templates": templates, "branding": _branding()}
 
 
 @router.post("/upload", status_code=201)
@@ -87,11 +83,17 @@ async def upload_template(file: UploadFile = File(...)) -> dict:
 
 @router.put("/branding")
 def update_branding(body: BrandingUpdateRequest) -> dict:
-    cfg = _load_formatter_cfg()
-    branding = cfg.setdefault("branding", {})
     updates = body.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(status_code=400, detail="No branding fields provided.")
-    branding.update(updates)
-    FORMATTER_CFG_PATH.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    return {"status": "updated", "branding": branding}
+    text = BRANDING_PATH.read_text(encoding="utf-8")
+    for key, value in updates.items():  # values are replaced in place so the "Allowed:" comments stay
+        literal = json.dumps(value)  # a valid YAML scalar: quoted string, number or true/false
+        text, found = re.subn(rf'(?m)^(  {key}:[ \t]*)(?:"[^"\n]*"|[^#\n]*?)([ \t]*(?:#.*)?)$',
+                              lambda m: m.group(1) + literal + m.group(2), text)
+        if not found:
+            text = text.rstrip("\n") + f"\n  {key}: {literal}\n"
+    tmp = BRANDING_PATH.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(BRANDING_PATH)
+    return {"status": "updated", "branding": _branding()}

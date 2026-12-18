@@ -32,7 +32,6 @@ import type { InitiativeInfo } from '../../shared/utils/initiativeDetector';
 import {
   advanceGate,
   deleteBidWorkspace,
-  exportDeliverables,
   fetchBids,
   fetchBidStatus,
   fetchParsedStructure,
@@ -45,6 +44,8 @@ import {
   type ParsedStructureSummary,
   type QualificationData,
 } from '../../api/bidsApi';
+import { runProposalStage } from '../../api/proposalApi';
+import { ProposalPanel } from './ProposalPanel';
 import { TrafficLightMatrix, type TrafficLightRequirement } from './TrafficLightMatrix';
 import { ArtifactsView } from './ArtifactsView';
 import { ImportProjectModal } from '../workspace/ImportProjectModal';
@@ -109,6 +110,7 @@ export function WorkflowView({
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isOverviewFullscreen, setIsOverviewFullscreen] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [proposalRefresh, setProposalRefresh] = useState(0);
 
   useEffect(() => {
     if (!isOverviewFullscreen) return;
@@ -306,8 +308,15 @@ export function WorkflowView({
     setIsBusy(true);
     setFeedback(null);
     try {
-      await runPipelineStage(selectedBidId);
+      if (currentStage === 'QUALIFICATION') {
+        await runPipelineStage(selectedBidId);
+      } else {
+        // proposal stages can take minutes: run as a background job and poll
+        await runProposalStage(selectedBidId, (job) =>
+          setFeedback({ type: 'ok', text: `Running ${job.stage || currentStageMeta.shortLabel}… this can take a few minutes.` }));
+      }
       setFeedback({ type: 'ok', text: `Stage execution completed for ${selectedBidId}.` });
+      setProposalRefresh((n) => n + 1);
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Stage run failed' });
@@ -329,24 +338,10 @@ export function WorkflowView({
           : `Gate approved and advanced for ${selectedBidId}.`,
       });
       setHumanNotes('');
+      setProposalRefresh((n) => n + 1);
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Gate advance failed' });
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleExportDocx = async () => {
-    if (!selectedBidId) return;
-    setIsBusy(true);
-    setFeedback(null);
-    try {
-      await exportDeliverables(selectedBidId);
-      setFeedback({ type: 'ok', text: `Exported Business_Proposal.docx and Technical_Proposal.docx.` });
-      await loadBidsAndSelection(selectedBidId);
-    } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Export failed' });
     } finally {
       setIsBusy(false);
     }
@@ -1109,22 +1104,20 @@ export function WorkflowView({
                     </>
                   )}
 
-                  {currentStage !== 'QUALIFICATION' && (
-                    <button
-                      type="button"
-                      className="wf-btn secondary"
-                      onClick={() => void handleExportDocx()}
-                      disabled={isBusy}
-                    >
-                      <FiDownload size={13} />
-                      <span>Export .docx</span>
-                    </button>
-                  )}
                 </div>
               </section>
                   </>
                 );
               })()}
+
+              {currentStage !== 'QUALIFICATION' && selectedBidId && (
+                <ProposalPanel
+                  rfpId={selectedBidId}
+                  stage={currentStage}
+                  refreshKey={proposalRefresh}
+                  onChanged={() => void loadBidsAndSelection(selectedBidId)}
+                />
+              )}
 
               {/* Balanced Two-Column Workbench */}
               <div className="wf-split">

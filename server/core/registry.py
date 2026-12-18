@@ -42,15 +42,15 @@ def classify_workspace_file(rel_path: str) -> Dict[str, str]:
     lower = rel_path.lower()
     name = Path(rel_path).name
     if lower.endswith(".docx"):
-        return {"kind": "doc", "agent": "rfp-proposal-writer", "title": f"Export: {name}"}
+        return {"kind": "doc", "agent": "proposal-engine", "title": f"Export: {name}"}
     if "00_parsed" in lower or lower.startswith("input/"):
         return {"kind": "doc", "agent": "ingestion", "title": name}
     if "01_overview" in lower or "01_qualification" in lower or "01_go_no_go" in lower or "01_requirements" in lower or "01_management" in lower:
         return {"kind": "requirements", "agent": "rfp-qualifier", "title": name}
-    if "02a_business" in lower or "02b_technical" in lower or "03_master_plan" in lower:
-        return {"kind": "architecture", "agent": "rfp-bid-architect", "title": name}
-    if "04_" in lower or "05_" in lower:
-        return {"kind": "review", "agent": "rfp-proposal-writer", "title": name}
+    if "02_compliance_matrix" in lower or "03_proposal_plan" in lower:
+        return {"kind": "architecture", "agent": "proposal-engine", "title": name}
+    if "04_checks" in lower:
+        return {"kind": "review", "agent": "proposal-engine", "title": name}
     return {"kind": "other", "agent": "system", "title": name}
 
 

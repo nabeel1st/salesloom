@@ -64,7 +64,7 @@ class BidPipeline:
         self,
         root_dir: Path,
         parser_fn: Optional[Callable[[Path], ParsedDocument]] = None,
-        exporter_fn: Optional[Callable[[Path, str, bool], Dict[str, Any]]] = None,
+        exporter_fn: Optional[Callable[[Path, str, str], Dict[str, Any]]] = None,
     ) -> None:
         self.root_dir = root_dir
         self.global_cfg = GlobalConfig.model_validate(_load_yaml(root_dir / "config.yaml"))
@@ -108,16 +108,12 @@ class BidPipeline:
             cancel_event=cancel_event,
         )
 
-    def _export_workspace(self, workspace_dir: Path, rfp_id: str, risk_acknowledged: bool) -> Dict[str, Any]:
+    def _export_workspace(self, workspace_dir: Path, override_reason: str, actor: str) -> Dict[str, Any]:
         if self._exporter_fn is not None:
-            return self._exporter_fn(workspace_dir, rfp_id, risk_acknowledged)
-        from server.formatter.exporter import ProposalExporter
+            return self._exporter_fn(workspace_dir, override_reason, actor)
+        import engines.proposal as proposal
 
-        return ProposalExporter(root_dir=self.root_dir).export_workspace(
-            workspace_dir=workspace_dir,
-            rfp_id=rfp_id,
-            risk_acknowledged=risk_acknowledged,
-        )
+        return proposal.export_proposal(workspace_dir, proposal.load_knowledge(), override_reason=override_reason, actor=actor)
 
     @staticmethod
     def _initial_stage_runs() -> Dict[str, StageRunRecord]:
@@ -293,19 +289,14 @@ class BidPipeline:
                     "Cannot approve Gate 1 (QUALIFICATION): 01_overview_and_gaps.md is still awaiting rfp-qualifier execution. "
                     "Run stage first or pass force_override=True."
                 )
-        elif stage == PipelineStage.MASTER_PLAN:
-            plan = sm.artifacts_dir / "03_master_plan.md"
-            if not plan.is_file() or plan.stat().st_size == 0:
-                raise ValueError(
-                    "Cannot approve Gate 2 (MASTER_PLAN): 03_master_plan.md is missing. Run stage first or pass force_override=True."
-                )
-        elif stage == PipelineStage.FINAL_REVIEW:
-            for name in ("04_business_draft.md", "04_technical_draft.md"):
-                path = sm.artifacts_dir / name
-                if not path.is_file() or path.stat().st_size == 0:
-                    raise ValueError(
-                        f"Cannot approve Gate 3 (FINAL_REVIEW): {name} is missing. Complete DRAFTING first."
-                    )
+        elif stage in (PipelineStage.MASTER_PLAN, PipelineStage.FINAL_REVIEW):
+            from engines.proposal import gate_problems
+
+            problems = gate_problems(sm.workspace_dir, stage.value)
+            if problems:
+                gate = "Gate 2 (plan)" if stage == PipelineStage.MASTER_PLAN else "Gate 3 (final review)"
+                raise ValueError(f"Cannot approve {gate}: " + " ".join(problems[:5])
+                                 + (f" (+{len(problems) - 5} more)" if len(problems) > 5 else ""))
 
     def auto_advance_work_stage(
         self,
@@ -359,6 +350,7 @@ class BidPipeline:
         rfp_id: str,
         force_override: bool = False,
         human_notes: str = "",
+        actor: str = "",
     ) -> WorkspaceState:
         sm = self._get_state_manager(rfp_id)
         state = sm.load()
@@ -397,6 +389,12 @@ class BidPipeline:
                 human_remarks=state.human_remarks,
                 evidence_entries=EvidenceVault(sm.workspace_dir).list_evidence(),
             )
+        elif state.current_stage == PipelineStage.MASTER_PLAN:
+            from engines.proposal import Store, approve_plan
+
+            if Store(sm.workspace_dir).read("plan.json") is not None:
+                approve_plan(sm.workspace_dir, actor=actor, force=True)
+            self._run_hooks("on_plan", {"rfp_id": rfp_id, "workspace": str(sm.workspace_dir)})
 
         now = datetime.now(timezone.utc).isoformat()
         existing_run = state.stage_runs.get(state.current_stage.value, StageRunRecord())
@@ -509,24 +507,14 @@ class BidPipeline:
         )
         return entry
 
-    def export_deliverables(self, rfp_id: str) -> Dict[str, Any]:
+    def export_deliverables(self, rfp_id: str, override_reason: str = "", actor: str = "") -> Dict[str, Any]:
+        """Exports the proposal documents (engines/proposal). Blocking check issues stop it unless an override reason is given."""
         sm = self._get_state_manager(rfp_id)
         state = sm.load()
+        if state.current_stage in (PipelineStage.QUALIFICATION, PipelineStage.ANALYSIS, PipelineStage.MASTER_PLAN):
+            raise ValueError("Cannot export before the proposal sections are written (stage 4).")
 
-        for draft_name in ("04_business_draft.md", "04_technical_draft.md"):
-            draft_path = sm.artifacts_dir / draft_name
-            if not draft_path.is_file() or draft_path.stat().st_size == 0:
-                raise ValueError(
-                    f"Cannot export .docx deliverables before drafting is complete: missing {draft_name}."
-                )
-
-        edited_files = sm.detect_human_edits(state)
-
-        outputs = self._export_workspace(
-            workspace_dir=sm.workspace_dir,
-            rfp_id=rfp_id,
-            risk_acknowledged=state.risk_acknowledged,
-        )
+        outputs = self._export_workspace(sm.workspace_dir, override_reason, actor)
 
         sm.snapshot_artifacts(state)
         sm.save(state)
@@ -535,7 +523,8 @@ class BidPipeline:
             {
                 "rfp_id": rfp_id,
                 "stage_at_export": state.current_stage.value,
-                "edited_files": edited_files,
+                "actor": actor or None,
+                "override_reason": override_reason or None,
                 "outputs": outputs,
             },
         )
@@ -555,9 +544,9 @@ class BidPipeline:
                 "is_gate": False,
                 "gate_name": None,
                 "auto_advance": False,
-                "owner_agent": "rfp-bid-architect",
+                "owner_agent": "proposal-engine",
                 "outputs": [],
-                "description": "All 5 pipeline stages complete and signed off. Use Export .docx anytime to generate Word deliverables.",
+                "description": "All 5 pipeline stages complete and signed off. Export the proposal documents any time.",
             }
             if state.current_stage == PipelineStage.COMPLETED
             else next(

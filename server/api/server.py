@@ -16,6 +16,7 @@ from server.api.routes.discovery import router as discovery_router
 from server.api.routes.gates import router as gates_router
 from server.api.routes.logs import router as logs_router
 from server.api.routes.projects import router as projects_router
+from server.api.routes.proposal import router as proposal_router
 from server.api.routes.qualification import router as qualification_router
 from server.api.routes.settings import router as settings_router
 from server.api.routes.status import router as status_router
@@ -36,6 +37,7 @@ app.include_router(discovery_router)
 app.include_router(qualification_router)
 app.include_router(gates_router)
 app.include_router(deliverables_router)
+app.include_router(proposal_router)
 app.include_router(company_router)
 app.include_router(templates_router)
 app.include_router(projects_router)

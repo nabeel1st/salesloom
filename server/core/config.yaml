@@ -13,9 +13,6 @@ pipeline:
     - ANALYSIS
     - DRAFTING
 
-  # Bounded review cap between bid-architect and proposal-writer
-  max_architect_writer_loops: 2
-
   # Require explicit human sign-off before advancing past these 3 gates
   human_gates:
     - QUALIFICATION

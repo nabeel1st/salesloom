@@ -190,7 +190,7 @@ export function TemplatesView() {
             <div>
               <strong className="surface-card-title">Proposal Styling &amp; Cover Page</strong>
               <p className="surface-muted-copy" style={{ marginTop: '4px' }}>
-                Applied to both Business_Proposal.docx and Technical_Proposal.docx on export.
+                Applied to every exported proposal document (technical, financial or single proposal).
               </p>
             </div>
 

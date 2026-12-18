@@ -174,8 +174,7 @@ export function ChatWindow({
           '';
         if (!spawnedAgent || spawnedAgent === 'ai-manager' || spawnedAgent === msg.agent) continue;
 
-        const normalizedAgent =
-          spawnedAgent === 'product-discovery' ? 'rfp-business-analyst' : spawnedAgent;
+        const normalizedAgent = spawnedAgent;
         const resultStr = typeof tool.result === 'string' ? tool.result : '';
         const childKeyMatch = resultStr.match(/agent:[a-z-]+:(?:subagent|acp):[0-9a-f-]+/i);
         const dedupeKey = childKeyMatch ? childKeyMatch[0] : `spawn-${tool.id || msg.id}-${normalizedAgent}`;

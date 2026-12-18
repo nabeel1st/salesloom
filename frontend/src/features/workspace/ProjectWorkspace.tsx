@@ -10,8 +10,8 @@ import { CommandCenterHeader } from './CommandCenterHeader';
 import { useChat } from '../chat/useChat';
 import { useProjects } from './useProjects';
 import { useWorkflow, useGatewayStatus } from '../bids/useWorkflow';
+import { blockedIssues, downloadExport, exportProposal } from '../../api/proposalApi';
 import {
-  exportDeliverables,
   fetchBidNotifications,
   markRfpNotificationsRead,
   type BidNotification,
@@ -27,7 +27,6 @@ import { DiscoveryView } from '../discovery/DiscoveryView';
 import { ProfileView } from '../auth/ProfileView';
 import { KnowledgeView } from '../knowledge/KnowledgeView';
 import { GatewayLogsDrawer } from '../settings/GatewayLogsDrawer';
-import config from '../../shared/config/config';
 
 type Page = 'discovery' | 'portals' | 'chat' | 'workflow' | 'knowledge' | 'team' | 'settings' | 'profile';
 
@@ -69,6 +68,7 @@ export default function ProjectWorkspace() {
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [modalInitialFiles, setModalInitialFiles] = useState<File[] | undefined>(undefined);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [exportedFiles, setExportedFiles] = useState<string[]>([]);
   const [exportStatusMsg, setExportStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [notifications, setNotifications] = useState<BidNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -232,15 +232,17 @@ export default function ProjectWorkspace() {
     setIsExportingDocx(true);
     setExportStatusMsg(null);
     try {
-      await exportDeliverables(chatProjectId);
-      setExportStatusMsg({
-        type: 'ok',
-        text: 'Exported Business_Proposal.docx and Technical_Proposal.docx.',
-      });
+      const manifest = await exportProposal(chatProjectId);
+      const files = manifest.files.map((f) => f.file);
+      setExportedFiles(files);
+      setExportStatusMsg({ type: 'ok', text: `Exported ${files.join(', ')}.` });
     } catch (err) {
+      const blocked = blockedIssues(err);
       setExportStatusMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Export failed',
+        text: blocked.length
+          ? `Export blocked by ${blocked.length} check issue(s). Review them in Qualification & Review → Proposal → Checks & export.`
+          : err instanceof Error ? err.message : 'Export failed',
       });
     } finally {
       setIsExportingDocx(false);
@@ -313,10 +315,7 @@ export default function ProjectWorkspace() {
                 messages={activeConversation?.messages || []}
                 compact
                 onSelectStage={(stageId) => {
-                  if (stageId === 'QUALIFICATION') setSelectedPodId('rfp-qualifier');
-                  else if (stageId === 'ANALYSIS') setSelectedPodId('rfp-business-analyst');
-                  else if (stageId === 'MASTER_PLAN' || stageId === 'FINAL_REVIEW') setSelectedPodId('rfp-bid-architect');
-                  else if (stageId === 'DRAFTING') setSelectedPodId('rfp-proposal-writer');
+                  setSelectedPodId(stageId === 'QUALIFICATION' ? 'rfp-qualifier' : 'proposal-engine');
                   setRightSidebarTab('inspector');
                   setRightPanelOpen(true);
                 }}
@@ -471,36 +470,19 @@ export default function ProjectWorkspace() {
                             <span>{isExportingDocx ? 'Generating .docx…' : 'Generate .docx Proposals'}</span>
                           </button>
 
-                          <a
-                            className="artifacts-back-btn"
-                            href={
-                              chatProjectId
-                                ? `${config.apiBaseUrl}/deliverables/${encodeURIComponent(chatProjectId)}/download/Business_Proposal.docx`
-                                : '#'
-                            }
-                            onClick={(e) => {
-                              if (!chatProjectId) e.preventDefault();
-                            }}
-                            style={{ textDecoration: 'none', justifyContent: 'center' }}
-                          >
-                            <FiDownload size={13} />
-                            <span>Download Business_Proposal.docx</span>
-                          </a>
-                          <a
-                            className="artifacts-back-btn"
-                            href={
-                              chatProjectId
-                                ? `${config.apiBaseUrl}/deliverables/${encodeURIComponent(chatProjectId)}/download/Technical_Proposal.docx`
-                                : '#'
-                            }
-                            onClick={(e) => {
-                              if (!chatProjectId) e.preventDefault();
-                            }}
-                            style={{ textDecoration: 'none', justifyContent: 'center' }}
-                          >
-                            <FiDownload size={13} />
-                            <span>Download Technical_Proposal.docx</span>
-                          </a>
+                          {chatProjectId && exportedFiles.map((file) => (
+                            <button
+                              key={file}
+                              type="button"
+                              className="artifacts-back-btn"
+                              style={{ justifyContent: 'center' }}
+                              onClick={() => void downloadExport(chatProjectId, file).catch((err) =>
+                                setExportStatusMsg({ type: 'err', text: err instanceof Error ? err.message : 'Download failed' }))}
+                            >
+                              <FiDownload size={13} />
+                              <span>Download {file}</span>
+                            </button>
+                          ))}
                           <button
                             type="button"
                             className="artifacts-back-btn"

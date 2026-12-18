@@ -8,13 +8,6 @@ orchestrator:
   max_chunk_tokens: 48000        # largest prompt chunk per call. Allowed: 8000-120000 (keep under the model's context)
   inter_chunk_delay_seconds: 0.0 # pause between chunked calls (rate limits on the free tier). Allowed: 0-30
   agent_timeout_seconds: 300     # Allowed: 30-1800
-  parallel_stage2_analysts: true # business and technical analysts run together. Allowed: true | false
-  parallel_stage3_drafts: true   # business and technical drafts run together. Allowed: true | false
-  max_architect_writer_loops: 2  # review rounds between bid architect and proposal writer. Allowed: 0-5
 
-agents:                          # OpenClaw agent ids per stage (folder names under agents/)
+agents:                          # OpenClaw agent ids (folder names under agents/). Stages 2-5 use engines/proposal (no agent)
   qualifier: "rfp-qualifier"
-  business_analyst: "rfp-business-analyst"
-  technical_analyst: "rfp-technical-analyst"
-  bid_architect: "rfp-bid-architect"
-  proposal_writer: "rfp-proposal-writer"

@@ -26,29 +26,11 @@ const DELIVERABLE_RULES: Record<string, DeliverableRule> = {
     activeStatus: 'qualifying',
     doneStatus: 'completed',
   },
-  'rfp-business-analyst': {
-    defaultFile: '02a_business_analysis.md',
-    keywords: ['02a_', 'business'],
-    activeStatus: 'analyzing',
-    doneStatus: 'completed',
-  },
-  'rfp-technical-analyst': {
-    defaultFile: '02b_technical_analysis.md',
-    keywords: ['02b_', 'technical'],
-    activeStatus: 'designing',
-    doneStatus: 'completed',
-  },
-  'rfp-bid-architect': {
-    defaultFile: '03_master_plan.md',
-    keywords: ['03_', 'plan', '05_', 'delta'],
-    activeStatus: 'auditing',
-    doneStatus: 'approved',
-  },
-  'rfp-proposal-writer': {
-    defaultFile: '04_business_draft.md',
-    keywords: ['04_', 'draft'],
+  'proposal-engine': {
+    defaultFile: '03_proposal_plan.md',
+    keywords: ['02_', '03_', '04_', 'proposal'],
     activeStatus: 'writing',
-    doneStatus: 'drafted',
+    doneStatus: 'completed',
   },
 };
 

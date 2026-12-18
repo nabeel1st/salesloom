@@ -11,3 +11,8 @@ actions:
   knowledge.build: Rebuild the company knowledge
   knowledge.suggestion.create: Propose a change to company knowledge (Gate 1 checkbox)
   knowledge.suggestion.approve: Approve or reject proposed changes to company knowledge
+  proposal.read: View a bid's proposal (requirements, plan, sections, checks)
+  proposal.edit: Edit requirements, the plan, bid inputs (prices) and section text
+  proposal.generate: Run proposal stages and regenerate sections (uses the AI)
+  proposal.approve: Approve sections and the Gate 2 / Gate 3 sign-offs
+  proposal.export: Export the proposal documents

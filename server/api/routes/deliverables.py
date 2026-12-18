@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Dict, Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -9,6 +11,7 @@ from pydantic import BaseModel
 from server.api.deps import (
     ALLOWED_EDIT_EXTENSIONS,
     ROOT_DIR,
+    require_permission,
     resolve_safe_path,
     validate_extension,
     verify_internal_token,
@@ -74,11 +77,21 @@ def save_human_edit(rfp_id: str, filename: str, body: UpdateArtifactRequest) -> 
     return {"status": "saved", "filename": filename, "diff": diffs.get(filename, "")}
 
 
+class ExportRequest(BaseModel):
+    override_reason: str = ""
+
+
 @router.post("/{rfp_id}/export")
-def export_deliverables(rfp_id: str) -> dict:
+def export_deliverables(rfp_id: str, body: Optional[ExportRequest] = None,
+                        user: Dict[str, Any] = Depends(require_permission("proposal.export"))) -> dict:
+    from engines.proposal import ExportBlocked
+
     try:
-        outputs = BidPipeline(root_dir=ROOT_DIR).export_deliverables(rfp_id)
+        outputs = BidPipeline(root_dir=ROOT_DIR).export_deliverables(
+            rfp_id, override_reason=(body.override_reason if body else ""), actor=str(user.get("email") or "user"))
         return {"status": "exported", "outputs": outputs}
+    except ExportBlocked as exc:
+        raise HTTPException(status_code=409, detail={"message": str(exc), "issues": exc.issues}) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

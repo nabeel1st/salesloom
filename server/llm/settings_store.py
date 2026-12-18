@@ -64,11 +64,7 @@ PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
 
 RFP_AGENT_DEFS: List[Dict[str, str]] = [
     {"id": "rfp-qualifier", "name": "RFP Qualifier", "role": "Gate 1 Qualification & Compliance", "department": "Qualification"},
-    {"id": "rfp-business-analyst", "name": "Business Analyst", "role": "Commercial & SLA Specialist", "department": "Commercial"},
-    {"id": "rfp-technical-analyst", "name": "Technical Analyst", "role": "Solutions Architect & Estimator", "department": "Architecture"},
-    {"id": "rfp-bid-architect", "name": "Bid Architect", "role": "Master Planner & Compliance Auditor", "department": "Governance"},
-    {"id": "rfp-proposal-writer", "name": "Proposal Writer", "role": "Dual-Track Proposal Writer", "department": "Drafting"},
-]
+]  # proposal generation (stages 2-5) is engines/proposal: its models are set in engines/proposal/config.yaml
 
 _ENV_KEY_BY_PROVIDER = {
     "groq": "GROQ_API_KEY",

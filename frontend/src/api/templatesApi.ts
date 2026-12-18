@@ -21,7 +21,6 @@ export interface BrandingConfig {
 export interface TemplatesResponse {
   templates: TemplateFileEntry[];
   branding: BrandingConfig;
-  export: Record<string, any>;
 }
 
 export async function fetchTemplatesAndBranding(): Promise<TemplatesResponse> {

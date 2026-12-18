@@ -52,13 +52,9 @@ function getArtifactDisplayTitle(art: ProjectArtifact): string {
   const lower = art.filename.toLowerCase();
   if (lower.includes('00_parsed_rfp')) return 'Extracted Source RFP';
   if (lower.includes('01_overview_and_gaps')) return 'Gate 1 Overview, Traffic-Light & Gaps';
-  if (lower.includes('02a_business_analysis')) return 'Business & Commercial Analysis';
-  if (lower.includes('02b_technical_analysis')) return 'Technical Architecture & Effort Analysis';
-  if (lower.includes('03_master_plan')) return 'Gate 2 Master Proposal Plan';
-  if (lower.includes('04_business_draft')) return 'Business Proposal Draft';
-  if (lower.includes('04_technical_draft')) return 'Technical Proposal Draft';
-  if (lower.includes('04_audit_notes')) return 'Stage 3 Architect Audit Notes';
-  if (lower.includes('05_human_delta_audit')) return 'Gate 3 Human Delta Audit';
+  if (lower.includes('02_compliance_matrix')) return 'Requirements & Compliance Matrix';
+  if (lower.includes('03_proposal_plan')) return 'Gate 2 Proposal Plan';
+  if (lower.includes('04_checks')) return 'Proposal Checks';
   if (lower.endsWith('.docx')) return `Final Export: ${art.filename}`;
   return art.filename;
 }

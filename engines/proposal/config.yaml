@@ -1,0 +1,101 @@
+# Proposal generation (Module 2). Every setting lists its allowed values.
+# Company facts come only from the company knowledge EXTERNAL view (engines/knowledge); prices only from bid inputs.
+
+models:                        # Groq model per step. Allowed: any Groq model id, or null = llm.models.deep_drafting in config.yaml
+  extract: null                # reads RFP chunks into requirements
+  plan: null                   # proposes section goals, win themes and the brief
+  write: null                  # writes one section
+  check: null                  # finds the sentence answering each requirement (after human edits)
+
+llm:
+  temperature: 0.2             # Allowed: 0.0-1.0
+  concurrency: 4               # Allowed: 1-8 parallel AI calls (use 1 on the Groq free tier)
+  max_output_tokens:           # Allowed: 512-16000 per call
+    extract: 8000
+    plan: 6000
+    write: 5000
+    check: 2000
+  json_retries: 1              # Allowed: 0-3 extra attempts when the AI returns invalid JSON
+
+extract:
+  chunk_tokens: 9000           # Allowed: 2000-40000. RFP text per extraction call (about 4 characters per token)
+  min_quote_chars: 12          # Allowed: 5-100. Shorter quotes are too weak to verify and are dropped
+  duplicate_similarity: 0.8    # Allowed: 0.5-1.0. Word overlap above which two requirements are the same
+  gate1_overlap: 0.6           # Allowed: 0.3-1.0. Overlap with a Gate 1 requirement above which the extracted copy is dropped
+
+retrieval:
+  cards_per_requirement: 3     # Allowed: 1-10 company cards searched per requirement
+  cards_per_section: 4         # Allowed: 0-10 extra cards searched for the section goal
+  evidence_tokens: 3000        # Allowed: 500-12000. Budget for company evidence in one section prompt
+  rfp_excerpts: 3              # Allowed: 0-8 RFP passages added to a section prompt
+  rfp_chunk_chars: 1600        # Allowed: 400-6000 characters per RFP index passage
+
+# Requirement types that need the bid team (prices, forms, submission logistics), not company evidence.
+bid_action_types: [financial, submission, format, form]   # Allowed: any of the requirement types below
+
+requirement_types: [eligibility, technical, functional, sla, deliverable, staffing, financial, submission, format, form, legal, evaluation]
+
+# Outline used when the RFP prescribes none. kind: written (AI) | compliance_table | price_table (built by code, never by AI)
+templates:
+  technical:
+    title: Technical Proposal
+    sections:
+      - {title: Covering Letter, kind: written, goal: "Formal letter submitting the bid, confirming validity and compliance"}
+      - {title: Executive Summary, kind: written, goal: "Why we are the right partner: understanding, approach, strengths, win themes"}
+      - {title: Company Profile, kind: written, goal: "Who we are, registrations, capabilities and capacity"}
+      - {title: Understanding of Requirements, kind: written, goal: "Restate the client's objectives and scope in our words"}
+      - {title: Technical Approach and Methodology, kind: written, goal: "How we will deliver the scope, step by step"}
+      - {title: Work Plan and Timeline, kind: written, goal: "Phases, milestones and deliverables"}
+      - {title: Team and Organisation, kind: written, goal: "Roles, responsibilities and governance"}
+      - {title: Relevant Experience, kind: written, goal: "Similar projects we delivered"}
+      - {title: Quality, Security and Risk Management, kind: written, goal: "QA, information security and risk controls"}
+      - {title: Support, Warranty and Maintenance, kind: written, goal: "After-sales support, SLAs and warranty"}
+      - {title: Compliance Matrix, kind: compliance_table, goal: "Every RFP requirement with our response"}
+  financial:
+    title: Financial Proposal
+    sections:
+      - {title: Financial Covering Letter, kind: written, goal: "Formal letter submitting the price, validity and terms"}
+      - {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}
+      - {title: Commercial Terms, kind: written, goal: "Payment terms, taxes, validity and assumptions"}
+  single:
+    title: Proposal
+    sections:
+      - {title: Executive Summary, kind: written, goal: "Why we are the right partner"}
+      - {title: Company Profile, kind: written, goal: "Who we are, registrations, capabilities"}
+      - {title: Technical Approach and Methodology, kind: written, goal: "How we will deliver the scope"}
+      - {title: Work Plan and Team, kind: written, goal: "Milestones, roles and governance"}
+      - {title: Relevant Experience, kind: written, goal: "Similar projects we delivered"}
+      - {title: Support and Warranty, kind: written, goal: "After-sales support and SLAs"}
+      - {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}
+      - {title: Compliance Matrix, kind: compliance_table, goal: "Every RFP requirement with our response"}
+
+checks:
+  severity:                    # Allowed per rule: blocking | warning | info. Blocking issues stop Gate 3 and export (unless overridden with a reason)
+    unknown_card: blocking            # a cited company card that is not in the company's external knowledge
+    unheld_certification: blocking    # a certification/registration/authorisation the company knowledge does not hold
+    uncited_claim: warning            # a sentence stating a company fact ("we are certified...", "we completed...") with no cited card
+    price_in_text: blocking           # a money amount in written text that is not in the bid inputs or the RFP
+    input_needed: blocking            # an unresolved [INPUT NEEDED: ...]
+    uncovered_mandatory: warning      # a mandatory requirement no section answers
+    unsupported_number: warning       # a number that is in none of the sources
+    recommended_text: info            # text the AI wrote without company data, for review
+    word_limit: warning
+    banned_phrase: warning
+  certification_patterns:      # Allowed: regular expressions. Mentions must be held per company knowledge
+    - 'ISO\s*/?\s*(?:IEC\s*)?\d{4,5}(?::\d{4})?'
+    - 'CMMI(?:\s*(?:Level|ML)\s*\d)?'
+    - 'PCI[\s-]?DSS'
+    - 'SOC\s?[12]'
+    - 'Tier[\s-]?(?:III|IV|3|4)'
+    - 'authori[sz]ed\s+(?:\w+\s+)?(?:distributor|partner|reseller|dealer|service\s+provider)'
+  claim_patterns:              # Allowed: regular expressions, matched at the start of a sentence (case-insensitive).
+    # A matching sentence states a company fact and must be cited in "claims" (recommended text is future tense, so it never matches).
+    - '(?:we|our\s+(?:company|firm|team))\s+(?:are|is)\s+(?:an?\s+|the\s+)?(?:\w+\s+)?(?:registered|certified|accredited|authori[sz]ed|listed|licensed|partner|distributor|member)'
+    - '(?:we|our\s+(?:company|firm|team))\s+(?:hold|held|possess)\b'
+    - '(?:we|our\s+(?:company|firm|team))\s+(?:have|has)\s+(?:successfully\s+)?(?:completed|delivered|implemented|executed|supplied|deployed|served|been\s+(?:awarded|certified|registered))'
+    - '(?:we|our\s+(?:company|firm|team))\s+(?:successfully\s+)?(?:completed|delivered|implemented|executed|supplied|deployed|served)\b'
+  banned_phrases: [world-class, best-in-class, unparalleled, guaranteed 100%, second to none, industry-leading]
+
+export:
+  formats: [docx]              # Allowed: docx, pdf (pdf needs LibreOffice `soffice` on PATH)
+  include_annexure_list: true  # list of attachable company evidence cited by the proposal

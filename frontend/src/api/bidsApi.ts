@@ -227,15 +227,6 @@ export async function rollbackGate(
   return res.data;
 }
 
-export async function exportDeliverables(rfpId: string): Promise<Record<string, any>> {
-  const res = await gatewayRequest<Record<string, any>>(`/deliverables/${encodeURIComponent(rfpId)}/export`, {
-    method: 'POST',
-    body: {},
-    timeoutMs: 120000,
-  });
-  return res.data;
-}
-
 export async function fetchBidNotifications(): Promise<{
   notifications: BidNotification[];
   unread_count: number;

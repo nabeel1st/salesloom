@@ -1,0 +1,9 @@
+# Proposal branding, used by engines/proposal/export.py. Edited from the app (Settings > Templates) via /api/templates/branding.
+branding:
+  template_path: "company_data/templates/master_template.docx"  # Allowed: a .docx path under the repo; a clean default is used if missing
+  company_name: "Your Company Name"   # Allowed: text. Shown on the cover page when the company knowledge has no name
+  primary_color_hex: "1B365D"         # Allowed: 6-digit hex without '#'
+  accent_color_hex: "2B6CB0"          # Allowed: 6-digit hex without '#'
+  font_family: "Calibri"              # Allowed: an installed font name
+  body_font_size_pt: 11               # Allowed: 8-18
+  include_cover_page: true            # Allowed: true | false

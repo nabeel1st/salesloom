@@ -106,12 +106,7 @@ export function AgentLiveInspectorCard({
     if (isAgentActive) return formatDuration(liveStopwatch);
     if (lastDuration !== null && lastDuration > 0) return formatDuration(lastDuration);
 
-    const agentSession =
-      pod.id === 'rfp-business-analyst'
-        ? workflowState?.agents?.businessAnalyst
-        : pod.id === 'rfp-technical-analyst'
-        ? workflowState?.agents?.technicalPlanner
-        : workflowState?.manager;
+    const agentSession = workflowState?.manager;
 
     if (agentSession?.startedAt && agentSession?.lastInteractionAt) {
       const start = new Date(agentSession.startedAt).getTime();

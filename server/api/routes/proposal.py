@@ -1,0 +1,251 @@
+"""Proposal generation API (/api/proposal/{rfp_id}). Every route needs a signed-in user whose role allows the
+`proposal.*` action (server/core/permissions.yaml). Long stage runs are background jobs: start with POST /run, poll GET /job."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+import engines.proposal as proposal
+from engines.proposal.plan import EMPTY_INPUTS
+from server.api.deps import ROOT_DIR, require_permission, verify_internal_token
+from server.core.state import StateManager
+from server.shared.paths import validate_rfp_slug
+
+router = APIRouter(prefix="/api/proposal", tags=["proposal"], dependencies=[Depends(verify_internal_token)])
+
+_JOBS: Dict[str, Dict[str, Any]] = {}
+_JOBS_LOCK = threading.Lock()
+
+
+def _workspace(rfp_id: str):
+    try:
+        ws = ROOT_DIR / "workspaces" / validate_rfp_slug(rfp_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not (ws / "state.json").is_file():
+        raise HTTPException(status_code=404, detail=f"Bid workspace '{rfp_id}' not found.")
+    return ws
+
+
+def _actor(user: Dict[str, Any]) -> str:
+    return str(user.get("email") or user.get("name") or "user")
+
+
+def _call(fn, *args, **kwargs):
+    """Engine errors as HTTP errors."""
+    try:
+        return fn(*args, **kwargs)
+    except proposal.ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except proposal.ExportBlocked as exc:
+        raise HTTPException(status_code=409, detail={"message": str(exc), "issues": exc.issues}) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Not found: {exc}") from exc
+    except ValueError as exc:  # includes ProposalNotReady
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+def _stage(ws) -> str:
+    return StateManager(ws).load().current_stage.value
+
+
+# ------------------------------------------------------------------ overview, requirements, plan, inputs
+
+@router.get("/{rfp_id}")
+def get_overview(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
+    ws = _workspace(rfp_id)
+    return {**proposal.overview(ws), "stage": _stage(ws), "job": _JOBS.get(rfp_id)}
+
+
+@router.get("/{rfp_id}/requirements")
+def get_requirements(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
+    store = proposal.Store(_workspace(rfp_id))
+    package = store.read("rfp_package.json")
+    if package is None:
+        raise HTTPException(status_code=404, detail="Requirements are extracted in stage 2; run it first.")
+    rows = {r["requirement_id"]: r for r in (store.read("matrix.json") or {}).get("rows", [])}
+    plan = store.read("plan.json") or {"sections": []}
+    where = {}
+    for section in plan["sections"]:
+        for rid in section.get("requirement_ids") or []:
+            where.setdefault(rid, []).append(section["id"])
+    return {"stats": package["stats"], "tender": package["tender"], "evaluation": package["evaluation"],
+            "submission": package["submission"],
+            "requirements": [{**r, "support": rows.get(r["id"], {}).get("support"),
+                              "cards": rows.get(r["id"], {}).get("cards", []), "sections": where.get(r["id"], [])}
+                             for r in package["requirements"]]}
+
+
+class RequirementBody(BaseModel):
+    text: Optional[str] = None
+    type: Optional[str] = None
+    priority: Optional[str] = None
+    page: Optional[str] = None
+    not_applicable: Optional[bool] = None
+    reason: Optional[str] = None
+
+
+@router.post("/{rfp_id}/requirements")
+def add_requirement(rfp_id: str, body: RequirementBody, user=Depends(require_permission("proposal.edit"))) -> dict:
+    return _call(proposal.add_requirement, _workspace(rfp_id), body.model_dump(exclude_none=True))
+
+
+@router.patch("/{rfp_id}/requirements/{req_id}")
+def edit_requirement(rfp_id: str, req_id: str, body: RequirementBody, user=Depends(require_permission("proposal.edit"))) -> dict:
+    return _call(proposal.update_requirement, _workspace(rfp_id), req_id, body.model_dump(exclude_none=True))
+
+
+@router.get("/{rfp_id}/plan")
+def get_plan(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
+    plan = proposal.Store(_workspace(rfp_id)).read("plan.json")
+    if plan is None:
+        raise HTTPException(status_code=404, detail="The plan is made in stage 2; run it first.")
+    return plan
+
+
+class PlanBody(BaseModel):
+    sections: Optional[List[Dict[str, Any]]] = None
+    win_themes: Optional[List[str]] = None
+    brief: Optional[Dict[str, Any]] = None
+
+
+@router.put("/{rfp_id}/plan")
+def put_plan(rfp_id: str, body: PlanBody, user=Depends(require_permission("proposal.edit"))) -> dict:
+    ws = _workspace(rfp_id)
+    if _stage(ws) != "MASTER_PLAN":
+        raise HTTPException(status_code=400, detail="The plan can be changed at Gate 2 only (roll back to change it later).")
+    return _call(proposal.update_plan, ws, body.model_dump(exclude_none=True))
+
+
+@router.get("/{rfp_id}/inputs")
+def get_inputs(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
+    store = proposal.Store(_workspace(rfp_id))
+    return {"inputs": store.read("bid_inputs.json") or EMPTY_INPUTS,
+            "needed": (store.read("plan.json") or {}).get("inputs_needed", [])}
+
+
+@router.put("/{rfp_id}/inputs")
+def put_inputs(rfp_id: str, body: Dict[str, Any], user=Depends(require_permission("proposal.edit"))) -> dict:
+    ws = _workspace(rfp_id)
+    inputs = _call(proposal.save_inputs, ws, body)
+    store = proposal.Store(ws)
+    if store.read("plan.json") is not None and store.read("checks.json") is not None:
+        _call(proposal.run_checks, ws, proposal.load_knowledge())  # rebuilds the price schedule from the new prices
+    return {"inputs": inputs, "missing": proposal.gate_problems(ws, "MASTER_PLAN") if _stage(ws) == "MASTER_PLAN" else []}
+
+
+# ------------------------------------------------------------------ stage runs (background jobs)
+
+class RunBody(BaseModel):
+    stage: Optional[str] = None
+
+
+@router.post("/{rfp_id}/run")
+def run_stage(rfp_id: str, body: RunBody, user=Depends(require_permission("proposal.generate"))) -> dict:
+    ws = _workspace(rfp_id)
+    stage = body.stage or _stage(ws)
+    if stage in ("QUALIFICATION", "COMPLETED"):
+        raise HTTPException(status_code=400, detail=f"Stage {stage} is not a proposal stage.")
+    with _JOBS_LOCK:
+        if (_JOBS.get(rfp_id) or {}).get("status") == "running":
+            raise HTTPException(status_code=409, detail="A proposal job is already running for this bid.")
+        job = {"status": "running", "stage": stage, "started_by": _actor(user), "error": None, "result": None}
+        _JOBS[rfp_id] = job
+
+    def work() -> None:
+        from server.orchestrator.runner import OrchestratorRunner
+
+        try:
+            job["result"] = OrchestratorRunner(root_dir=ROOT_DIR).run_stage(rfp_id=rfp_id, stage=stage)
+            job["status"] = "done"
+        except Exception as exc:  # reported to the UI; the stage record holds it too
+            job["status"], job["error"] = "failed", str(exc)
+
+    threading.Thread(target=work, name=f"proposal-{rfp_id}", daemon=True).start()
+    return job
+
+
+@router.get("/{rfp_id}/job")
+def get_job(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
+    _workspace(rfp_id)
+    return _JOBS.get(rfp_id) or {"status": "idle"}
+
+
+# ------------------------------------------------------------------ sections and checks
+
+@router.get("/{rfp_id}/sections/{section_id}")
+def get_section(rfp_id: str, section_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
+    store = proposal.Store(_workspace(rfp_id))
+    section = store.section(section_id)
+    if section is None:
+        raise HTTPException(status_code=404, detail=f"Section {section_id} has not been written yet.")
+    issues = [i for i in (store.read("checks.json") or {}).get("issues", []) if i.get("section_id") == section_id]
+    history = [{k: v for k, v in h.items() if k != "markdown"} for h in store.history(section_id)]
+    return {**section, "issues": issues, "history": history}
+
+
+class SectionEdit(BaseModel):
+    markdown: str
+    base_version: Optional[int] = None
+
+
+def _ai_or_none():
+    """The AI re-finds answered requirements in edited text; without a Groq key the edit is still saved and checked."""
+    from server.llm.groq_client import GroqClient
+
+    return proposal.Ai() if GroqClient(ROOT_DIR).is_configured() else None
+
+
+@router.put("/{rfp_id}/sections/{section_id}")
+def edit_section(rfp_id: str, section_id: str, body: SectionEdit, user=Depends(require_permission("proposal.edit"))) -> dict:
+    ws = _workspace(rfp_id)
+    if _stage(ws) not in ("DRAFTING", "FINAL_REVIEW", "COMPLETED"):
+        raise HTTPException(status_code=400, detail="Sections can be edited after they are written (stage 4 onwards).")
+    return _call(proposal.edit_section, ws, section_id, body.markdown, actor=_actor(user), base_version=body.base_version,
+                 knowledge=proposal.load_knowledge(), ai=_ai_or_none())
+
+
+class Regenerate(BaseModel):
+    instruction: str = ""
+
+
+@router.post("/{rfp_id}/sections/{section_id}/regenerate")
+def regenerate_section(rfp_id: str, section_id: str, body: Regenerate,
+                       user=Depends(require_permission("proposal.generate"))) -> dict:
+    ws = _workspace(rfp_id)
+    if _stage(ws) not in ("DRAFTING", "FINAL_REVIEW"):
+        raise HTTPException(status_code=400, detail="Sections can be regenerated during writing and review only.")
+    return _call(proposal.regenerate_section, ws, section_id, instruction=body.instruction, actor=_actor(user),
+                 knowledge=proposal.load_knowledge())
+
+
+@router.post("/{rfp_id}/sections/{section_id}/approve")
+def approve_section(rfp_id: str, section_id: str, user=Depends(require_permission("proposal.approve"))) -> dict:
+    return _call(proposal.approve_section, _workspace(rfp_id), section_id, actor=_actor(user))
+
+
+@router.get("/{rfp_id}/checks")
+def get_checks(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
+    checks = proposal.Store(_workspace(rfp_id)).read("checks.json")
+    if checks is None:
+        raise HTTPException(status_code=404, detail="Checks run after sections are written.")
+    return checks
+
+
+class ExportBody(BaseModel):
+    override_reason: str = ""
+
+
+@router.post("/{rfp_id}/export")
+def export(rfp_id: str, body: ExportBody, user=Depends(require_permission("proposal.export"))) -> dict:
+    from server.core.pipeline import BidPipeline
+
+    _workspace(rfp_id)
+    return _call(BidPipeline(root_dir=ROOT_DIR).export_deliverables, rfp_id, override_reason=body.override_reason,
+                 actor=_actor(user))

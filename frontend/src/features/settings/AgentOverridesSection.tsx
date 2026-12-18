@@ -1,13 +1,10 @@
 import {
   FiAlertTriangle,
   FiCheck,
-  FiCheckSquare,
   FiCpu,
   FiEye,
   FiEyeOff,
-  FiFileText,
   FiGlobe,
-  FiLayers,
   FiRefreshCw,
   FiRotateCcw,
   FiSave,
@@ -18,18 +15,10 @@ import type { AgentModelSetting, ProviderConfig } from './settings.types';
 
 const AGENT_ICON_MAP: Record<string, any> = {
   'rfp-qualifier': FiShield,
-  'rfp-business-analyst': FiFileText,
-  'rfp-technical-analyst': FiCpu,
-  'rfp-bid-architect': FiLayers,
-  'rfp-proposal-writer': FiCheckSquare,
 };
 
 const AGENT_STYLE_MAP: Record<string, { bg: string; color: string }> = {
   'rfp-qualifier': { bg: '#ecfdf5', color: '#059669' },
-  'rfp-business-analyst': { bg: '#eef2ff', color: '#4f46e5' },
-  'rfp-technical-analyst': { bg: '#faf5ff', color: '#7c3aed' },
-  'rfp-bid-architect': { bg: '#fffbeb', color: '#d97706' },
-  'rfp-proposal-writer': { bg: '#f0fdfa', color: '#0d9488' },
 };
 
 export interface AgentLocalState {

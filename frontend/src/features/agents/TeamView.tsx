@@ -22,32 +22,17 @@ const AGENT_DETAILS: Record<
     outputs: ['01_overview_and_gaps.md', '01_qualification.json'],
     guardrail: 'Strict citation grounding: GREEN requires a verified local [source: ...] match; unverified items downgrade to YELLOW.',
   },
-  'rfp-business-analyst': {
-    inputs: ['01_overview_and_gaps.md', 'company knowledge (engines/knowledge)'],
-    outputs: ['02a_business_analysis.md'],
-    guardrail: 'Runs in parallel with Technical Analyst at Stage 2, batching open questions instead of stalling.',
-  },
-  'rfp-technical-analyst': {
-    inputs: ['01_overview_and_gaps.md', '00_parsed_rfp.md', 'company_data/'],
-    outputs: ['02b_technical_analysis.md'],
-    guardrail: 'Validates stack/NFR feasibility against company capabilities with role effort estimates.',
-  },
-  'rfp-bid-architect': {
-    inputs: ['02a_business_analysis.md', '02b_technical_analysis.md', '04_*_draft.md', '05_human_delta_audit.md'],
-    outputs: ['03_master_plan.md', 'Audit & Delta Sign-Off'],
-    guardrail: 'Operates in 3 modes: Mode A synthesis (Gate 2), Mode B draft audit (max 2 loops), and Mode C read-only human-delta audit (Gate 3).',
-  },
-  'rfp-proposal-writer': {
-    inputs: ['03_master_plan.md', '01_overview_and_gaps.md', 'company_data/'],
-    outputs: ['04_business_draft.md', '04_technical_draft.md'],
-    guardrail: 'Uses verified [source: ...] citations or explicit [PLACEHOLDER: ...] tags — never fabricates capabilities.',
+  'proposal-engine': {
+    inputs: ['00_parsed_rfp.md (locked at Gate 1)', '01_qualification.json', 'company knowledge (external view)', 'bid inputs (Gate 2)'],
+    outputs: ['02_compliance_matrix.md', '03_proposal_plan.md', '04_checks.md', 'output/*.docx'],
+    guardrail: 'Requirements must quote the RFP; company facts must cite external company cards; prices come only from bid inputs. Blocking checks stop Gate 3 and export.',
   },
 };
 
 export function TeamView({ onStartChat }: TeamViewProps) {
   const [selectedDept, setSelectedDept] = useState<string>('all');
 
-  const departments = ['all', 'Qualification', 'Commercial', 'Architecture', 'Governance', 'Drafting'];
+  const departments = ['all', 'Qualification', 'Proposal'];
   const filteredPods =
     selectedDept === 'all'
       ? SPECIALIST_PODS
@@ -60,9 +45,9 @@ export function TeamView({ onStartChat }: TeamViewProps) {
           <div className="artifacts-title-group">
             <IconTile size="lg"><FiUsers size={19} /></IconTile>
             <div className="artifacts-title-text">
-              <h2>Bid Specialist Agents ({SPECIALIST_PODS.length})</h2>
+              <h2>Bid Pipeline ({SPECIALIST_PODS.length})</h2>
               <p className="artifacts-subtitle">
-                Five specialized OpenClaw agents operating across Gate 1 qualification, parallel analysis, and dual-proposal drafting.
+                The RFP Qualifier runs Gate 1; the Proposal Engine runs requirements, plan, writing, checks and export.
               </p>
             </div>
           </div>
@@ -98,7 +83,7 @@ export function TeamView({ onStartChat }: TeamViewProps) {
         >
           <FiInfo size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
           <span>
-            Each specialist runs in an isolated workspace with exact file paths supplied by the orchestrator; human gates enforce Go/No-Go, Master Plan, and Final Draft sign-offs.
+            Each bid has its own workspace; human gates enforce Go/No-Go (Gate 1), Plan &amp; Inputs (Gate 2) and Proposal Review (Gate 3) sign-offs.
           </span>
         </div>
 

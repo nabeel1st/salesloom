@@ -25,8 +25,8 @@ interface DefinitionGateCardProps {
 
 const GATE_TITLES: Record<BidGateStage, string> = {
   QUALIFICATION: 'Gate 1: Qualification & Go/No-Go',
-  MASTER_PLAN: 'Gate 2: Master Proposal Plan',
-  FINAL_REVIEW: 'Gate 3: Final Review & Delta Audit',
+  MASTER_PLAN: 'Gate 2: Proposal Plan & Inputs',
+  FINAL_REVIEW: 'Gate 3: Proposal Review',
 };
 
 export function DefinitionGateCard({
@@ -81,8 +81,8 @@ export function DefinitionGateCard({
               {gateStage === 'QUALIFICATION'
                 ? 'Verified by rfp-qualifier'
                 : gateStage === 'MASTER_PLAN'
-                  ? 'Synthesized by rfp-bid-architect (Mode A)'
-                  : 'Delta-checked by rfp-bid-architect (Mode C)'}
+                  ? 'Planned by the proposal engine'
+                  : 'Checked by the proposal engine'}
             </span>
           </div>
         </div>
