@@ -155,7 +155,9 @@ It also stores the top `cards_per_requirement` (3) external cards found by searc
 1. **Document set** (`_document_set`). If the RFP lists both a technical and a financial document, or the tender says
    "two envelope", there are two documents: `technical` and `financial`. Otherwise there is one `single` document.
 2. **Outline** (`_outline`). If the RFP prescribes ≥ 3 sections for a document, those titles are used (plus the
-   template's code-built sections). Otherwise the template in `config.yaml → templates` is used. Section ids are
+   template's code-built sections). Otherwise the template in `config.yaml → templates` is used: the company's
+   standard 21-section technical proposal (Executive Summary … Compliance Matrix, Annexures, Diagram Pack), taken
+   from a real submitted proposal; the single-document template adds the price schedule. Section ids are
    `T01…`, `F01…`, `S01…`. Kinds:
    - `written`: written by the AI;
    - `compliance_table` and `price_table`: built by code, never by the AI.
@@ -164,14 +166,21 @@ It also stores the top `cards_per_requirement` (3) external cards found by searc
    returns:
    - a goal and requirement ids per section;
    - win themes;
-   - a brief (summary, timeline, team, service levels, warranty, assumptions).
+   - a brief (summary, timeline, team, service levels, warranty, assumptions, deviations from the RFP, annexures).
 
    Code keeps only valid requirement ids. The AI cannot add or rename sections.
+
+   Generation is **automatic**: the plan decides everything with a recommended approach and asks the bid team
+   nothing up front; they review the draft and ask for changes afterwards. Missing company details become
+   `[Bracketed]` placeholders in the text (`[Name]`, `[Location]`, …), listed in the section's `inputs_needed`.
+   Proofs are never pasted into the text: they are referenced as annexures attached separately. `prompts/write.md`
+   also describes what each of the 21 standard sections contains (conventions table, requirement → commitment
+   tables, Commitment vs Benchmark, risk register, assumptions and dependencies, commercial structure without prices).
 4. **Leftover assignment** (`_assign_leftovers`). Every mandatory requirement that a written section can answer and
    the AI did not place goes to the section whose title and goal share the most words with it. If none share any
-   words, it goes to the "Approach" section.
-5. **Inputs needed** (`_inputs_needed`):
-   - **Pricing:** required when there is a price table.
+   words, it goes to the first "Solution" section.
+5. **Inputs needed** (`_inputs_needed`), none of them required, so nothing blocks the automatic draft:
+   - **Pricing:** when there is a price table. An empty price schedule still blocks export.
    - **Optional inputs:** timeline; team (if staffing requirements exist); solution (if technical requirements
      exist); commitments (if SLA requirements exist).
    - **One `answer:<req>` per mandatory gap:** "No company evidence found. How will we meet …".
@@ -205,11 +214,17 @@ The bid is at `MASTER_PLAN`. In **Proposal → Plan & inputs**, people can:
 }
 ```
 
+**Automatic by default.** With `auto_write: true` in `engines/proposal/config.yaml`, the `ANALYSIS` run approves the
+recommended plan itself (`advance_gate`, actor `system`, audit note "Recommended plan approved automatically") and
+continues straight into `DRAFTING`, so one run goes from the RFP to a written proposal at `FINAL_REVIEW`. People
+change the draft afterwards (edit, rewrite with an instruction, or roll back to `MASTER_PLAN` to change the plan).
+Set `auto_write: false` to stop here for a human approval instead.
+
 **Approving Gate 2** (`Approve & Advance` → `POST /api/gates/{id}/advance`):
 
 1. A signed-in user with `proposal.approve` permission is required.
 2. `BidPipeline` asks `gate_problems(MASTER_PLAN)`. Every **required** input must be filled or deferred with a
-   reason. Today the only required input is pricing, when there is a price table.
+   reason. Today no input is required (prices are checked at export instead).
 3. It calls `approve_plan(force=True)`, which records who approved and when.
 4. It moves the bid to `DRAFTING`.
 
@@ -413,6 +428,8 @@ Every route needs a signed-in user whose role allows the action (`server/core/pe
 | `GET /plan`, `PUT /plan` | read / edit | Read; change sections, win themes or brief (Gate 2 only) |
 | `GET /inputs`, `PUT /inputs` | read / edit | Bid inputs; saving returns what is still missing |
 | `POST /run`, `GET /job` | generate / read | Start the current stage as a background job (409 if one is running); poll it |
+| `POST /update` | generate | **Update**: background job that rewrites every written section (approved and edited ones too; old versions stay in history), following an optional `instruction`, then re-runs the checks. From `COMPLETED` it first rolls back to review; before anything is written it generates the proposal instead |
+| `DELETE /` | delete | **Delete**: removes `proposal/`, the 02–04 artifacts and the exported files; the bid returns to Gate 1 (`QUALIFICATION`) with its RFP, qualification and evidence kept, so a new proposal can be started. Audited as `DELETE_PROPOSAL`; refused while a job runs |
 | `GET /sections/{id}` | read | Section with its issues and history |
 | `PUT /sections/{id}` | edit | Save an edit (`base_version` required for conflict detection) |
 | `POST /sections/{id}/regenerate` | generate | Rewrite with an instruction |
@@ -471,7 +488,7 @@ tests.
 | Test | Proves |
 |---|---|
 | `test_package_keeps_only_verified_quotes_and_merges_gate1` | Invented quotes are dropped; Gate 1 duplicates are merged; pages are labelled correctly |
-| `test_full_flow_from_requirements_to_export` | Stage 2 → Gate 2 blocked until prices exist → writing → price total computed by code → compliance matrix → Gate 3 blocked until sections are approved → export: two `.docx` files, no card ids, annexure list |
+| `test_full_flow_from_requirements_to_export` | Stage 2 → Gate 2 not blocked by missing inputs → writing → price total computed by code → compliance matrix → Gate 3 blocked until sections are approved → export: two `.docx` files, no card ids, annexure list |
 | `test_checks_block_invented_company_facts_and_prices` | Unknown and internal cards, ISO 9001 not held, invented OEM authorisation, an AI-typed price, an unsupported number and an uncited claim are all caught; approval and export are blocked; export with override is recorded |
 | `test_prompts_never_carry_internal_or_restricted_company_data` | No restricted, internal, financial, staff or price data in any AI prompt |
 | `test_edits_are_kept_versioned_and_conflicts_refused` | 409 on a stale edit; a re-run keeps human text; regenerate uses the instruction; history is recorded |

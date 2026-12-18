@@ -1,0 +1,532 @@
+import { useEffect, useMemo, useState } from 'react';
+import { FiCheckCircle, FiDownload, FiEdit2, FiPlus, FiRefreshCw, FiSave, FiTrash2 } from 'react-icons/fi';
+import {
+  addRequirement,
+  approveSection,
+  blockedIssues,
+  downloadExport,
+  exportProposal,
+  fetchChecks,
+  fetchRequirements,
+  fetchSection,
+  regenerateSection,
+  saveInputs,
+  savePlan,
+  saveSection,
+  updateRequirement,
+  type BidInputs,
+  type CheckIssue,
+  type Checks,
+  type Overview,
+  type PlanSection,
+  type PriceLine,
+  type Requirement,
+  type Section,
+} from '../../api/proposalApi';
+import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
+
+/** The four working tabs of a proposal: requirements, plan & inputs (Gate 2), sections, checks & export (Gate 3). */
+
+export type Act = (work: () => Promise<unknown>, done: string) => Promise<boolean>;
+
+const SUPPORT_LABEL: Record<string, string> = {
+  supported: 'Evidence', partial: 'Partial', gap: 'Gap', bid_action: 'Bid document', 'n/a': 'N/A',
+};
+export const STATE_LABEL: Record<string, string> = {
+  not_written: 'Not written', draft: 'Draft', edited: 'Edited', approved: 'Approved', stale: 'Out of date',
+};
+
+const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Request failed');
+const money = (value: number, currency: string) =>
+  `${currency} ${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// ------------------------------------------------------------------ requirements
+
+type SupportFilter = 'all' | 'gap' | 'partial' | 'supported' | 'bid_action';
+
+export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; refreshKey: number; act: Act }) {
+  const [reqs, setReqs] = useState<Requirement[]>([]);
+  const [search, setSearch] = useState('');
+  const [support, setSupport] = useState<SupportFilter>('all');
+  const [newText, setNewText] = useState('');
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    fetchRequirements(rfpId).then((r) => setReqs(r.requirements)).catch(() => setReqs([]));
+  }, [rfpId, refreshKey, version]);
+
+  const count = (s: SupportFilter) => (s === 'all' ? reqs.length : reqs.filter((r) => r.support === s).length);
+  const shown = reqs.filter((r) =>
+    (support === 'all' || r.support === support)
+    && (!search || `${r.id} ${r.type} ${r.text}`.toLowerCase().includes(search.toLowerCase())));
+  const run = (work: () => Promise<unknown>, done: string) => act(work, done).then(() => setVersion((v) => v + 1));
+
+  return (
+    <div className="pp-body">
+      <p className="pp-help">
+        Every requirement the RFP states, with its exact quote and page. <strong>Gap</strong> means the company
+        knowledge has no evidence for it: the proposal will ask you for it or use recommended text.
+      </p>
+      <div className="pp-row">
+        {(['all', 'gap', 'partial', 'supported', 'bid_action'] as SupportFilter[]).map((s) => (
+          <button key={s} type="button" className={`pp-filter ${support === s ? 'active' : ''}`} onClick={() => setSupport(s)}>
+            {s === 'all' ? 'All' : SUPPORT_LABEL[s]} <span className="pp-muted">{count(s)}</span>
+          </button>
+        ))}
+        <input className="pp-input pp-search" placeholder="Search requirements…" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <table className="pp-table">
+        <thead>
+          <tr><th>ID</th><th>Requirement</th><th>Type</th><th>Company support</th><th>Answered in</th><th /></tr>
+        </thead>
+        <tbody>
+          {shown.map((r) => (
+            <tr key={r.id} className={r.not_applicable ? 'pp-dim' : ''}>
+              <td>{r.id}<div className="pp-muted">{r.source === 'gate1' ? 'Gate 1' : r.source}</div></td>
+              <td>
+                <div>{r.text}</div>
+                {r.quote && <div className="pp-quote">“{r.quote}” {r.pages?.length ? `(${r.pages.join(', ')})` : ''}</div>}
+                {r.not_applicable && <div className="pp-muted">Not applicable: {r.reason}</div>}
+              </td>
+              <td>{r.type}<div className="pp-muted">{r.priority}</div></td>
+              <td><span className={`pp-chip ${r.support || 'none'}`}>{SUPPORT_LABEL[r.support || ''] || '—'}</span></td>
+              <td>{r.sections.join(', ') || '—'}</td>
+              <td>
+                <button type="button" className="pp-link" title={r.not_applicable ? 'Count it again' : 'Mark as not applicable'} onClick={() => {
+                  const reason = r.not_applicable ? '' : window.prompt(`Why is ${r.id} not applicable?`) || '';
+                  if (!r.not_applicable && !reason) return;
+                  void run(() => updateRequirement(rfpId, r.id, { not_applicable: !r.not_applicable, reason }), `${r.id} updated.`);
+                }}>{r.not_applicable ? 'Restore' : 'Not applicable'}</button>
+              </td>
+            </tr>
+          ))}
+          {shown.length === 0 && <tr><td colSpan={6} className="pp-muted">No requirements match.</td></tr>}
+        </tbody>
+      </table>
+      <div className="pp-row">
+        <input className="pp-input pp-grow" placeholder="Add a requirement the analysis missed…" value={newText}
+          onChange={(e) => setNewText(e.target.value)} />
+        <button type="button" className="wf-btn secondary" disabled={!newText.trim()}
+          onClick={() => void run(() => addRequirement(rfpId, { text: newText.trim() }), 'Requirement added.').then(() => setNewText(''))}>
+          <FiPlus size={13} /><span>Add</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ plan & inputs (Gate 2)
+
+const briefOf = (overview: Overview) =>
+  Object.fromEntries(Object.entries(overview.plan?.brief || {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+
+export function PlanTab({ rfpId, overview, editable, act }: { rfpId: string; overview: Overview; editable: boolean; act: Act }) {
+  const plan = overview.plan;
+  const [sections, setSections] = useState<PlanSection[]>(plan?.sections || []);
+  const [themes, setThemes] = useState((plan?.win_themes || []).join('\n'));
+  const [brief, setBrief] = useState<Record<string, string>>(briefOf(overview));
+  const [inputs, setInputs] = useState<BidInputs | null>(overview.inputs);
+
+  useEffect(() => {
+    setSections(overview.plan?.sections || []);
+    setThemes((overview.plan?.win_themes || []).join('\n'));
+    setBrief(briefOf(overview));
+    setInputs(overview.inputs);
+  }, [overview]);
+
+  if (!plan || !inputs) return <div className="pp-empty">The plan is made when the proposal is generated (step 1).</div>;
+  const needs = plan.inputs_needed;
+  const missing = overview.missing_inputs;
+  const pricing = inputs.pricing;
+  const lineTotal = (l: PriceLine) => (l.qty || 0) * (l.unit_price || 0) * (1 + (l.tax_rate || 0) / 100);
+  const grandTotal = pricing.lines.reduce((sum, l) => sum + lineTotal(l), 0);
+  const setSection = (i: number, patch: Partial<PlanSection>) =>
+    setSections((all) => all.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
+  const setPricing = (patch: Partial<BidInputs['pricing']>) => setInputs({ ...inputs, pricing: { ...pricing, ...patch } });
+  const setLine = (i: number, patch: Partial<PriceLine>) =>
+    setPricing({ lines: pricing.lines.map((l, idx) => (idx === i ? { ...l, ...patch } : l)) });
+
+  return (
+    <div className="pp-body">
+      {missing.length > 0 && (
+        <div className="pp-note">
+          <strong>{missing.length} required input(s) missing.</strong> Fill them below (or defer each with a reason), then save.
+          <ul className="pp-plain">{missing.map((m) => <li key={m.id}>{m.question}</li>)}</ul>
+        </div>
+      )}
+
+      <div className="pp-card">
+        <h4 className="pp-h">Prices</h4>
+        <p className="pp-help">Only you enter prices. The system calculates totals and tax and builds the price schedule; the AI never writes prices.</p>
+        <div className="pp-row">
+          <label className="pp-muted" htmlFor="pp-currency">Currency</label>
+          <input id="pp-currency" className="pp-input pp-narrow" value={pricing.currency} onChange={(e) => setPricing({ currency: e.target.value })} />
+        </div>
+        <table className="pp-table">
+          <thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Unit price</th><th>Tax %</th><th className="pp-num">Line total</th><th /></tr></thead>
+          <tbody>
+            {pricing.lines.map((l, i) => (
+              <tr key={i}>
+                <td><input className="pp-input" value={l.item} onChange={(e) => setLine(i, { item: e.target.value })} /></td>
+                <td><input className="pp-input pp-narrow" value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })} /></td>
+                <td><input className="pp-input pp-narrow" type="number" min={0} value={l.qty} onChange={(e) => setLine(i, { qty: Number(e.target.value) })} /></td>
+                <td><input className="pp-input" type="number" min={0} value={l.unit_price} onChange={(e) => setLine(i, { unit_price: Number(e.target.value) })} /></td>
+                <td><input className="pp-input pp-narrow" type="number" min={0} value={l.tax_rate} onChange={(e) => setLine(i, { tax_rate: Number(e.target.value) })} /></td>
+                <td className="pp-num">{money(lineTotal(l), pricing.currency)}</td>
+                <td><button type="button" className="pp-link" aria-label="Remove line"
+                  onClick={() => setPricing({ lines: pricing.lines.filter((_, idx) => idx !== i) })}><FiTrash2 size={13} /></button></td>
+              </tr>
+            ))}
+            {pricing.lines.length === 0 && <tr><td colSpan={7} className="pp-muted">No price lines yet.</td></tr>}
+          </tbody>
+          {pricing.lines.length > 0 && (
+            <tfoot><tr><td colSpan={5}><strong>Total (incl. tax)</strong></td><td className="pp-num"><strong>{money(grandTotal, pricing.currency)}</strong></td><td /></tr></tfoot>
+          )}
+        </table>
+        <button type="button" className="pp-link" onClick={() =>
+          setPricing({ lines: [...pricing.lines, { item: '', unit: 'each', qty: 1, unit_price: 0, tax_rate: 0 }] })}>
+          <FiPlus size={12} /> Add price line
+        </button>
+        <Field label="Pricing notes" multiline value={pricing.notes} onChange={(v) => setPricing({ notes: v })} />
+      </div>
+
+      <div className="pp-card">
+        <h4 className="pp-h">Delivery and team</h4>
+        <div className="pp-grid">
+          <Field label="Delivery start" value={inputs.timeline.start}
+            onChange={(v) => setInputs({ ...inputs, timeline: { ...inputs.timeline, start: v } })} />
+          <Field label="Milestones (one per line)" multiline value={inputs.timeline.milestones.join('\n')}
+            onChange={(v) => setInputs({ ...inputs, timeline: { ...inputs.timeline, milestones: lines(v) } })} />
+          <Field label="Team roles (one per line)" multiline value={inputs.team.join('\n')}
+            onChange={(v) => setInputs({ ...inputs, team: lines(v) })} />
+          <Field label="Products / OEMs offered (one per line)" multiline value={inputs.solution.join('\n')}
+            onChange={(v) => setInputs({ ...inputs, solution: lines(v) })} />
+        </div>
+      </div>
+
+      <div className="pp-card">
+        <h4 className="pp-h">Commitments</h4>
+        <div className="pp-grid">
+          <Field label="Service levels" value={inputs.commitments.sla}
+            onChange={(v) => setInputs({ ...inputs, commitments: { ...inputs.commitments, sla: v } })} />
+          <Field label="Warranty" value={inputs.commitments.warranty}
+            onChange={(v) => setInputs({ ...inputs, commitments: { ...inputs.commitments, warranty: v } })} />
+          <Field label="Support model" value={inputs.commitments.support_model}
+            onChange={(v) => setInputs({ ...inputs, commitments: { ...inputs.commitments, support_model: v } })} />
+          <Field label="Assumptions (one per line)" multiline value={inputs.assumptions.join('\n')}
+            onChange={(v) => setInputs({ ...inputs, assumptions: lines(v) })} />
+        </div>
+      </div>
+
+      {needs.some((n) => n.kind === 'answer' || n.required) && (
+        <div className="pp-card">
+          <h4 className="pp-h">Questions the RFP needs answered</h4>
+          {needs.filter((n) => n.kind === 'answer').map((n) => (
+            <Field key={n.id} label={n.question} multiline value={inputs.answers[n.requirement_id || n.id] || ''}
+              onChange={(v) => setInputs({ ...inputs, answers: { ...inputs.answers, [n.requirement_id || n.id]: v } })} />
+          ))}
+          <details>
+            <summary className="pp-muted">Can't answer a required item yet? Defer it with a reason</summary>
+            {needs.filter((n) => n.required).map((n) => (
+              <Field key={`defer-${n.id}`} label={n.question} value={inputs.deferred[n.id] || ''}
+                onChange={(v) => setInputs({ ...inputs, deferred: { ...inputs.deferred, [n.id]: v } })} />
+            ))}
+          </details>
+        </div>
+      )}
+
+      <div className="pp-row pp-sticky">
+        <button type="button" className="wf-btn primary" onClick={() => void act(() => saveInputs(rfpId, inputs), 'Bid inputs saved.')}>
+          <FiSave size={13} /><span>Save bid inputs</span>
+        </button>
+      </div>
+
+      <div className="pp-card">
+        <h4 className="pp-h">Brief and win themes</h4>
+        {!editable && <p className="pp-help">To change the plan, use "Change the plan" in the review step, edit it here, then write the proposal again.</p>}
+        <div className="pp-grid">
+          {Object.entries(brief).map(([key, value]) => (
+            <Field key={key} label={key.replace(/_/g, ' ')} multiline={value.length > 60} value={value} disabled={!editable}
+              onChange={(v) => setBrief({ ...brief, [key]: v })} />
+          ))}
+          <Field label="Win themes (one per line)" multiline value={themes} disabled={!editable} onChange={setThemes} />
+        </div>
+      </div>
+
+      <div className="pp-card">
+        <h4 className="pp-h">Outline {plan.prescribed && <span className="pp-muted">(prescribed by the RFP)</span>}</h4>
+        <table className="pp-table">
+          <thead><tr><th>ID</th><th>Title</th><th>What it must achieve</th><th>Requirements</th><th>Word limit</th></tr></thead>
+          <tbody>
+            {sections.map((s, i) => (
+              <tr key={s.id}>
+                <td>{s.id}<div className="pp-muted">{s.document}</div></td>
+                <td><input className="pp-input" value={s.title} disabled={!editable} onChange={(e) => setSection(i, { title: e.target.value })} /></td>
+                <td>{s.kind === 'written'
+                  ? <textarea className="pp-input" rows={2} value={s.goal} disabled={!editable} onChange={(e) => setSection(i, { goal: e.target.value })} />
+                  : <span className="pp-muted">Built by the system</span>}</td>
+                <td>{s.kind === 'written'
+                  ? <input className="pp-input" value={s.requirement_ids.join(', ')} disabled={!editable}
+                      onChange={(e) => setSection(i, { requirement_ids: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
+                  : '—'}</td>
+                <td><input className="pp-input pp-narrow" type="number" value={s.word_limit ?? ''} disabled={!editable || s.kind !== 'written'}
+                  onChange={(e) => setSection(i, { word_limit: e.target.value ? Number(e.target.value) : null })} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {editable && (
+          <div className="pp-row">
+            <button type="button" className="wf-btn secondary" onClick={() => void act(() => savePlan(rfpId, {
+              sections, win_themes: lines(themes), brief }), 'Plan saved.')}>
+              <FiSave size={13} /><span>Save plan</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, value, onChange, multiline = false, disabled = false }: {
+  label: string; value: string; onChange: (v: string) => void; multiline?: boolean; disabled?: boolean;
+}) {
+  return (
+    <label className="pp-field">
+      <span className="pp-label">{label}</span>
+      {multiline
+        ? <textarea className="pp-input" rows={3} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+        : <input className="pp-input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />}
+    </label>
+  );
+}
+
+// ------------------------------------------------------------------ sections (writing & review)
+
+export function SectionsTab({ rfpId, overview, stage, act }: { rfpId: string; overview: Overview; stage: string; act: Act }) {
+  const [selected, setSelected] = useState<string>(overview.sections[0]?.id || '');
+  const [section, setSection] = useState<Section | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [instruction, setInstruction] = useState('');
+  const summary = overview.sections.find((s) => s.id === selected);
+  const index = overview.sections.findIndex((s) => s.id === selected);
+
+  useEffect(() => {
+    setEditing(false);
+    if (!selected || !summary || summary.state === 'not_written') {
+      setSection(null);
+      return;
+    }
+    fetchSection(rfpId, selected).then(setSection).catch(() => setSection(null));
+  }, [rfpId, selected, summary?.version, summary?.state, summary?.issues]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const canEdit = ['DRAFTING', 'FINAL_REVIEW', 'COMPLETED'].includes(stage);
+  const canRegenerate = ['DRAFTING', 'FINAL_REVIEW'].includes(stage);
+  if (overview.sections.length === 0) return <div className="pp-empty">Sections appear once the plan is made (step 1).</div>;
+
+  const approveAndNext = async () => {
+    if (!section) return;
+    if (await act(() => approveSection(rfpId, section.id), `${section.id} approved.`)) {
+      const next = overview.sections.slice(index + 1).find((s) => s.state !== 'approved');
+      if (next) setSelected(next.id);
+    }
+  };
+
+  return (
+    <div className="pp-split">
+      <ul className="pp-list">
+        {overview.sections.map((s) => (
+          <li key={s.id}>
+            <button type="button" className={`pp-list-item ${s.id === selected ? 'active' : ''}`} onClick={() => setSelected(s.id)}>
+              <span className="pp-list-title">{s.title}<span className="pp-muted"> · {s.document}</span></span>
+              <span className="pp-row pp-tight">
+                {s.issues > 0 && <span className="pp-chip gap" title="Check issues">{s.issues}</span>}
+                <span className={`pp-chip ${s.state}`}>{STATE_LABEL[s.state] || s.state}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <div className="pp-section">
+        {!section ? (
+          <div className="pp-empty">This section has not been written yet. It is written in step 3.</div>
+        ) : (
+          <>
+            <div className="pp-row">
+              <strong>{section.title}</strong>
+              <span className={`pp-chip ${section.state}`}>{STATE_LABEL[section.state]}</span>
+              <span className="pp-muted">version {section.version}</span>
+            </div>
+            <IssueList issues={section.issues} />
+            {section.recommended && section.recommended.length > 0 && (
+              <div className="pp-note">
+                {section.recommended.length} sentence(s) are recommended text with no company evidence behind them. Check them before submission.
+              </div>
+            )}
+            {editing ? (
+              <textarea className="pp-input pp-editor" value={draft} onChange={(e) => setDraft(e.target.value)} />
+            ) : (
+              <div className="wf-md-reader pp-reader"><MarkdownRenderer content={section.markdown || ''} /></div>
+            )}
+            <div className="pp-row">
+              {canEdit && (editing ? (
+                <>
+                  <button type="button" className="wf-btn primary" onClick={() => void act(
+                    () => saveSection(rfpId, section.id, draft, section.version), `${section.id} saved and re-checked.`)
+                    .then((ok) => ok && setEditing(false))}>
+                    <FiSave size={13} /><span>Save</span>
+                  </button>
+                  <button type="button" className="wf-btn secondary" onClick={() => setEditing(false)}>Cancel</button>
+                </>
+              ) : (
+                <button type="button" className="wf-btn secondary" onClick={() => { setDraft(section.markdown || ''); setEditing(true); }}>
+                  <FiEdit2 size={13} /><span>Edit</span>
+                </button>
+              ))}
+              {stage === 'FINAL_REVIEW' && section.state !== 'approved' && !editing && (
+                <button type="button" className="wf-btn approve" onClick={() => void approveAndNext()}>
+                  <FiCheckCircle size={13} /><span>Approve &amp; next</span>
+                </button>
+              )}
+            </div>
+            {canRegenerate && section.kind === 'written' && !editing && (
+              <div className="pp-row">
+                <input className="pp-input pp-grow" placeholder="Tell the writer what to change (optional), e.g. “shorter, focus on support”"
+                  value={instruction} onChange={(e) => setInstruction(e.target.value)} />
+                <button type="button" className="wf-btn secondary" onClick={() => void act(
+                  () => regenerateSection(rfpId, section.id, instruction), `${section.id} rewritten.`).then(() => setInstruction(''))}>
+                  <FiRefreshCw size={13} /><span>Rewrite</span>
+                </button>
+              </div>
+            )}
+            {section.history.length > 0 && (
+              <details className="pp-muted">
+                <summary>History ({section.history.length})</summary>
+                <ul>{section.history.map((h) => <li key={h.version}>v{h.version} · {h.reason} · {h.author} · {h.at}</li>)}</ul>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function IssueList({ issues }: { issues: CheckIssue[] }) {
+  if (issues.length === 0) return null;
+  return (
+    <ul className="pp-issues">
+      {issues.map((i) => (
+        <li key={i.id} className="pp-issue">
+          <span className={`pp-chip ${i.severity}`}>{i.severity}</span>
+          {i.section_id && <span className="pp-muted">{i.section_id}</span>}
+          <span>{i.message}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ------------------------------------------------------------------ checks & export (Gate 3)
+
+export function ChecksTab({ rfpId, overview, act }: { rfpId: string; overview: Overview; act: Act }) {
+  const [checks, setChecks] = useState<Checks | null>(null);
+  const [blocked, setBlocked] = useState<CheckIssue[]>([]);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    fetchChecks(rfpId).then(setChecks).catch(() => setChecks(null));
+  }, [rfpId, overview.checks?.checked_at]);
+
+  const sorted = useMemo(() => {
+    const rank = { blocking: 0, warning: 1, info: 2 } as const;
+    return [...(checks?.issues || [])].sort((a, b) => rank[a.severity] - rank[b.severity]);
+  }, [checks]);
+
+  const tryExport = async (overrideReason = '') => {
+    setError('');
+    try {
+      await exportProposal(rfpId, overrideReason);
+      setBlocked([]);
+      setReason('');
+      await act(async () => undefined, 'Proposal exported. Download the files below.');
+    } catch (err) {
+      const issues = blockedIssues(err);
+      if (issues.length) setBlocked(issues);
+      else setError(errorText(err));
+    }
+  };
+
+  return (
+    <div className="pp-body">
+      <p className="pp-help">
+        <strong>Blocking</strong> issues stop the export (invented credentials, prices typed by the AI, unanswered mandatory
+        requirements). <strong>Warnings</strong> should be reviewed but do not block.
+      </p>
+      {checks ? (
+        <>
+          <div className="pp-row">
+            <span className="pp-chip blocking">{checks.counts.blocking} blocking</span>
+            <span className="pp-chip warning">{checks.counts.warning} warnings</span>
+            <span className="pp-chip info">{checks.counts.info} info</span>
+            <span className="pp-muted">
+              Mandatory requirements answered: {checks.coverage.covered}/{checks.coverage.mandatory_assigned} · checked {checks.checked_at}
+            </span>
+          </div>
+          <IssueList issues={sorted} />
+        </>
+      ) : (
+        <div className="pp-empty">Checks run after the sections are written (step 3).</div>
+      )}
+
+      <div className="pp-card">
+        <h4 className="pp-h">Export</h4>
+        {error && <div className="disc-alert error"><span>{error}</span></div>}
+        <div className="pp-row">
+          <button type="button" className="wf-btn primary" onClick={() => void tryExport()}>
+            <FiDownload size={13} /><span>Export Word documents</span>
+          </button>
+        </div>
+        {blocked.length > 0 && (
+          <div className="pp-note">
+            Export is blocked by {blocked.length} issue(s). Fix them, or export anyway with a reason (it is recorded).
+            <IssueList issues={blocked} />
+            <div className="pp-row">
+              <input className="pp-input pp-grow" placeholder="Reason for exporting with blocking issues" value={reason}
+                onChange={(e) => setReason(e.target.value)} />
+              <button type="button" className="wf-btn override" disabled={!reason.trim()} onClick={() => void tryExport(reason.trim())}>
+                Export anyway
+              </button>
+            </div>
+          </div>
+        )}
+        <ExportFiles rfpId={rfpId} overview={overview} onError={setError} />
+      </div>
+    </div>
+  );
+}
+
+export function ExportFiles({ rfpId, overview, onError }: { rfpId: string; overview: Overview; onError: (text: string) => void }) {
+  const exports = overview.exports;
+  if (!exports) return null;
+  return (
+    <div>
+      <div className="pp-muted">
+        Exported {exports.exported_at}{exports.actor ? ` by ${exports.actor}` : ''}
+        {exports.override_reason ? ` · override: ${exports.override_reason}` : ''}
+      </div>
+      <div className="pp-row pp-files">
+        {exports.files.map((f) => (
+          <button key={f.file} type="button" className="wf-btn secondary"
+            onClick={() => void downloadExport(rfpId, f.file).catch((err) => onError(errorText(err)))}>
+            <FiDownload size={13} /><span>{f.file}</span><span className="pp-muted">{(f.size_bytes / 1024).toFixed(0)} KB</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

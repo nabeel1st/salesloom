@@ -26,9 +26,10 @@ import { SettingsView } from '../settings/SettingsView';
 import { DiscoveryView } from '../discovery/DiscoveryView';
 import { ProfileView } from '../auth/ProfileView';
 import { KnowledgeView } from '../knowledge/KnowledgeView';
+import { ProposalsView } from '../proposals/ProposalsView';
 import { GatewayLogsDrawer } from '../settings/GatewayLogsDrawer';
 
-type Page = 'discovery' | 'portals' | 'chat' | 'workflow' | 'knowledge' | 'team' | 'settings' | 'profile';
+type Page = 'discovery' | 'portals' | 'chat' | 'workflow' | 'proposals' | 'knowledge' | 'team' | 'settings' | 'profile';
 
 export default function ProjectWorkspace() {
   const {
@@ -57,6 +58,7 @@ export default function ProjectWorkspace() {
   const [activePage, setActivePage] = useState<Page>('discovery');
   const [workflowTab, setWorkflowTab] = useState<'gate1' | 'deliverables'>('gate1');
   const [workflowViewMode, setWorkflowViewMode] = useState<'directory' | 'detail'>('directory');
+  const [openProposalId, setOpenProposalId] = useState<string | null>(null);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightSidebarTab, setRightSidebarTab] = useState<'inspector' | 'export'>('inspector');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -289,6 +291,7 @@ export default function ProjectWorkspace() {
               setWorkflowTab('gate1');
               setWorkflowViewMode('directory');
             }
+            if (targetPage === 'proposals') setOpenProposalId(null);
             setActivePage(targetPage);
             setSidebarOpen(false);
           }}
@@ -531,6 +534,10 @@ export default function ProjectWorkspace() {
               defaultTab={workflowTab}
               initialViewMode={workflowViewMode}
               onViewModeChange={setWorkflowViewMode}
+              onOpenProposal={(rfpId) => {
+                setOpenProposalId(rfpId);
+                setActivePage('proposals');
+              }}
               onDiscuss={() => {
                 setWorkflowTab('gate1');
                 setActivePage('workflow');
@@ -547,6 +554,21 @@ export default function ProjectWorkspace() {
                 ) : undefined
               }
             />
+          )}
+
+          {activePage === 'proposals' && (
+            <div key="page-proposals" className="page-content full-bleed">
+              <ProposalsView
+                selectedId={openProposalId}
+                onSelect={setOpenProposalId}
+                onOpenQualification={(rfpId) => {
+                  handleSelectRfpWithAck(rfpId);
+                  setWorkflowTab('gate1');
+                  setWorkflowViewMode('detail');
+                  setActivePage('workflow');
+                }}
+              />
+            </div>
           )}
 
           {activePage === 'knowledge' && (

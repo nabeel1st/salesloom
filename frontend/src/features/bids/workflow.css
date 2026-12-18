@@ -1884,44 +1884,12 @@
   }
 }
 
-/* ---------------------------------------------------------------- Proposal panel (Module 2) */
-.pp-panel { margin-bottom: 16px; }
-.pp-muted { font-size: 12px; color: var(--text-muted); }
-.pp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-subtle); }
-.pp-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 8px 12px; font-size: 13px;
-  color: var(--text-secondary); cursor: pointer; }
-.pp-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); font-weight: 600; }
-.pp-body { display: flex; flex-direction: column; gap: 10px; }
-.pp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pp-h { margin: 8px 0 0; font-size: 13.5px; color: var(--text-primary); display: flex; gap: 8px; align-items: center; }
-.pp-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.pp-table th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 6px; border-bottom: 1px solid var(--border-strong); }
-.pp-table td { padding: 6px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; color: var(--text-primary); }
-.pp-dim td { opacity: 0.55; }
-.pp-quote { font-size: 11.5px; color: var(--text-muted); font-style: italic; margin-top: 3px; }
-.pp-input { width: 100%; box-sizing: border-box; padding: 5px 8px; font-size: 12.5px; border-radius: 6px;
-  border: 1px solid var(--border-subtle); background: var(--bg-input); color: var(--text-primary); font-family: inherit; }
-.pp-narrow { width: 90px; }
-.pp-editor { min-height: 320px; font-family: var(--font-mono); }
-.pp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.pp-field { display: flex; flex-direction: column; gap: 4px; }
-.pp-link { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 12.5px; padding: 0;
-  display: inline-flex; align-items: center; gap: 4px; }
-.pp-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
-  background: var(--bg-subtle); color: var(--text-secondary); white-space: nowrap; }
-.pp-chip.supported, .pp-chip.approved, .pp-chip.info { background: var(--success-bg); color: var(--success); }
-.pp-chip.partial, .pp-chip.warning, .pp-chip.edited, .pp-chip.stale { background: var(--warning-bg); color: var(--warning); }
-.pp-chip.gap, .pp-chip.blocking { background: var(--danger-bg); color: var(--danger); }
-.pp-chip.bid_action, .pp-chip.draft { background: var(--accent-soft); color: var(--accent); }
-.pp-split { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 14px; }
-.pp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.pp-list-item { width: 100%; display: flex; gap: 6px; align-items: center; justify-content: space-between; text-align: left;
-  padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-card);
-  color: var(--text-primary); font-size: 12.5px; cursor: pointer; }
-.pp-list-item.active { border-color: var(--accent); background: var(--accent-soft); }
-.pp-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.pp-note { padding: 8px 10px; border-radius: 8px; background: var(--warning-bg); color: var(--text-primary); font-size: 12.5px; }
-.pp-issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.pp-issue { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--text-primary); }
-.pp-files { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
-@media (max-width: 900px) { .pp-split { grid-template-columns: 1fr; } }
+/* Proposal hand-off banner (the proposal itself lives on the Proposals page) */
+.wf-proposal-banner { display: flex; align-items: center; gap: 12px; color: var(--accent); }
+.wf-proposal-banner strong { color: var(--text-primary); font-size: 13.5px; }
+.wf-proposal-banner > div { flex: 1; }
+.wf-proposal-banner-sub { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+.wf-proposal-lock { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--text-secondary); }
+.wf-detail-header-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+.wf-btn.wf-btn-lg { height: 38px; padding: 0 16px; font-size: 13.5px; font-weight: 600; }
+.wf-btn:disabled { opacity: 0.55; cursor: not-allowed; }

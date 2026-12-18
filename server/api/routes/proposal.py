@@ -12,6 +12,7 @@ from pydantic import BaseModel
 import engines.proposal as proposal
 from engines.proposal.plan import EMPTY_INPUTS
 from server.api.deps import ROOT_DIR, require_permission, verify_internal_token
+from server.core.schemas import PipelineStage
 from server.core.state import StateManager
 from server.shared.paths import validate_rfp_slug
 
@@ -56,6 +57,27 @@ def _stage(ws) -> str:
 
 
 # ------------------------------------------------------------------ overview, requirements, plan, inputs
+
+@router.get("")
+def list_proposals(user=Depends(require_permission("proposal.read"))) -> dict:
+    """Every bid past Gate 1, newest first, with its proposal progress."""
+    root = ROOT_DIR / "workspaces"
+    items = []
+    for ws in root.iterdir() if root.is_dir() else []:
+        if not (ws / "state.json").is_file():
+            continue
+        try:
+            state = StateManager(ws).load()
+        except Exception:  # a damaged workspace must not hide the others
+            continue
+        stage = state.current_stage.value
+        if stage == "QUALIFICATION":
+            continue
+        items.append({"rfp_id": ws.name, "stage": stage, "updated_at": state.updated_at,
+                      "job": (_JOBS.get(ws.name) or {}).get("status"), **proposal.summary(ws)})
+    items.sort(key=lambda i: str(i.get("updated_at") or ""), reverse=True)
+    return {"proposals": items}
+
 
 @router.get("/{rfp_id}")
 def get_overview(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
@@ -146,12 +168,8 @@ class RunBody(BaseModel):
     stage: Optional[str] = None
 
 
-@router.post("/{rfp_id}/run")
-def run_stage(rfp_id: str, body: RunBody, user=Depends(require_permission("proposal.generate"))) -> dict:
-    ws = _workspace(rfp_id)
-    stage = body.stage or _stage(ws)
-    if stage in ("QUALIFICATION", "COMPLETED"):
-        raise HTTPException(status_code=400, detail=f"Stage {stage} is not a proposal stage.")
+def _start_job(rfp_id: str, stage: str, user: Dict[str, Any], fn) -> dict:
+    """Runs `fn()` in the background; one job per bid at a time."""
     with _JOBS_LOCK:
         if (_JOBS.get(rfp_id) or {}).get("status") == "running":
             raise HTTPException(status_code=409, detail="A proposal job is already running for this bid.")
@@ -159,16 +177,71 @@ def run_stage(rfp_id: str, body: RunBody, user=Depends(require_permission("propo
         _JOBS[rfp_id] = job
 
     def work() -> None:
-        from server.orchestrator.runner import OrchestratorRunner
-
         try:
-            job["result"] = OrchestratorRunner(root_dir=ROOT_DIR).run_stage(rfp_id=rfp_id, stage=stage)
+            job["result"] = fn()
             job["status"] = "done"
         except Exception as exc:  # reported to the UI; the stage record holds it too
             job["status"], job["error"] = "failed", str(exc)
 
     threading.Thread(target=work, name=f"proposal-{rfp_id}", daemon=True).start()
     return job
+
+
+def start_generation(rfp_id: str, actor: str) -> None:
+    """Starts generating the proposal right after Gate 1 (nothing to do if a job is already running)."""
+    from server.orchestrator.runner import OrchestratorRunner
+
+    try:
+        _start_job(rfp_id, "ANALYSIS", {"email": actor},
+                   lambda: OrchestratorRunner(root_dir=ROOT_DIR).run_stage(rfp_id=rfp_id))
+    except HTTPException:
+        pass
+
+
+@router.post("/{rfp_id}/run")
+def run_stage(rfp_id: str, body: RunBody, user=Depends(require_permission("proposal.generate"))) -> dict:
+    from server.orchestrator.runner import OrchestratorRunner
+
+    ws = _workspace(rfp_id)
+    stage = body.stage or _stage(ws)
+    if stage in ("QUALIFICATION", "COMPLETED"):
+        raise HTTPException(status_code=400, detail=f"Stage {stage} is not a proposal stage.")
+    return _start_job(rfp_id, stage, user, lambda: OrchestratorRunner(root_dir=ROOT_DIR).run_stage(rfp_id=rfp_id, stage=stage))
+
+
+class UpdateBody(BaseModel):
+    instruction: str = ""
+
+
+@router.post("/{rfp_id}/update")
+def update_proposal(rfp_id: str, body: UpdateBody, user=Depends(require_permission("proposal.generate"))) -> dict:
+    """Rewrites the whole proposal (optionally following an instruction) and returns it to review.
+    Before anything is written, it generates the proposal instead."""
+    from server.core.pipeline import BidPipeline
+    from server.orchestrator.runner import OrchestratorRunner
+
+    ws = _workspace(rfp_id)
+    stage = _stage(ws)
+    if stage == "QUALIFICATION":
+        raise HTTPException(status_code=400, detail="This bid has not passed Gate 1.")
+    if stage in ("ANALYSIS", "MASTER_PLAN"):
+        return _start_job(rfp_id, stage, user, lambda: OrchestratorRunner(root_dir=ROOT_DIR).run_stage(rfp_id=rfp_id))
+    if stage == "COMPLETED":
+        BidPipeline(root_dir=ROOT_DIR).rollback_gate(rfp_id, PipelineStage.FINAL_REVIEW, reason=f"Update by {_actor(user)}")
+    return _start_job(rfp_id, "UPDATE", user, lambda: proposal.rewrite_all(ws, instruction=body.instruction.strip(),
+                                                                          actor=_actor(user)))
+
+
+@router.delete("/{rfp_id}")
+def delete_proposal(rfp_id: str, user=Depends(require_permission("proposal.delete"))) -> dict:
+    from server.core.pipeline import BidPipeline
+
+    _workspace(rfp_id)
+    if (_JOBS.get(rfp_id) or {}).get("status") == "running":
+        raise HTTPException(status_code=409, detail="A proposal job is running for this bid; wait for it to finish.")
+    state = _call(BidPipeline(root_dir=ROOT_DIR).delete_proposal, rfp_id, actor=_actor(user))
+    _JOBS.pop(rfp_id, None)
+    return {"status": "deleted", "stage": state.current_stage.value}
 
 
 @router.get("/{rfp_id}/job")

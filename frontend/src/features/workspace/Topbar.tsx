@@ -12,8 +12,9 @@ const PAGE_TITLES: Record<SidebarPage, string> = {
   portals: 'Procurement Portals',
   chat: 'Bid Workspace',
   workflow: 'Qualification & Review',
+  proposals: 'Proposals',
   knowledge: 'Company Knowledge',
-  team: 'Bid Agents',
+  team: 'Bid Pipeline',
   settings: 'Company Data & Settings',
   profile: 'Account Profile',
 };

@@ -16,3 +16,4 @@ actions:
   proposal.generate: Run proposal stages and regenerate sections (uses the AI)
   proposal.approve: Approve sections and the Gate 2 / Gate 3 sign-offs
   proposal.export: Export the proposal documents
+  proposal.delete: Delete a bid's proposal (the bid returns to Gate 1; the RFP and qualification stay)

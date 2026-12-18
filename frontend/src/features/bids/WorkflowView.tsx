@@ -4,6 +4,7 @@ import {
   FiActivity,
   FiAlertCircle,
   FiArrowLeft,
+  FiArrowRight,
   FiCalendar,
   FiCheck,
   FiCheckCircle,
@@ -13,6 +14,7 @@ import {
   FiFileText,
   FiFolderPlus,
   FiLayers,
+  FiLock,
   FiMaximize2,
   FiPlay,
   FiRefreshCw,
@@ -45,7 +47,6 @@ import {
   type QualificationData,
 } from '../../api/bidsApi';
 import { runProposalStage } from '../../api/proposalApi';
-import { ProposalPanel } from './ProposalPanel';
 import { TrafficLightMatrix, type TrafficLightRequirement } from './TrafficLightMatrix';
 import { ArtifactsView } from './ArtifactsView';
 import { ImportProjectModal } from '../workspace/ImportProjectModal';
@@ -71,6 +72,8 @@ export interface WorkflowViewProps {
   defaultTab?: 'gate1' | 'deliverables';
   initialViewMode?: 'directory' | 'detail';
   onViewModeChange?: (mode: 'directory' | 'detail') => void;
+  /** Opens the bid's proposal on the Proposals page. */
+  onOpenProposal?: (rfpId: string) => void;
   approvalCard?: ReactNode;
   isLoading?: boolean;
 }
@@ -88,6 +91,7 @@ export function WorkflowView({
   defaultTab = 'gate1',
   initialViewMode = 'directory',
   onViewModeChange,
+  onOpenProposal,
 }: WorkflowViewProps) {
   const [bids, setBids] = useState<BidWorkspaceSummary[]>([]);
   const [selectedBidId, setSelectedBidId] = useState<string>(project?.id || '');
@@ -110,7 +114,6 @@ export function WorkflowView({
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isOverviewFullscreen, setIsOverviewFullscreen] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [proposalRefresh, setProposalRefresh] = useState(0);
 
   useEffect(() => {
     if (!isOverviewFullscreen) return;
@@ -289,6 +292,13 @@ export function WorkflowView({
   ).toUpperCase();
   const riskAcknowledged = Boolean(statusData?.risk_acknowledged ?? activeBid?.risk_acknowledged);
   const isGateStage = Boolean(currentStageMeta?.isGate);
+  // the proposal can start once the compliance audit gave a verdict, and only on GO / CONDITIONAL GO
+  const auditDone = Boolean(qualData?.qualification_json) && ['GO', 'CONDITIONAL GO', 'NO-GO'].includes(decision);
+  const proposalLockReason = !auditDone
+    ? 'Run the compliance audit first: the proposal starts after a GO or CONDITIONAL GO verdict.'
+    : decision === 'NO-GO'
+      ? 'Locked: the qualification verdict is NO-GO. Resolve the gaps and re-assess to unlock.'
+      : '';
 
   const requirements: TrafficLightRequirement[] = useMemo(() => {
     const q = qualData?.qualification_json;
@@ -316,7 +326,6 @@ export function WorkflowView({
           setFeedback({ type: 'ok', text: `Running ${job.stage || currentStageMeta.shortLabel}… this can take a few minutes.` }));
       }
       setFeedback({ type: 'ok', text: `Stage execution completed for ${selectedBidId}.` });
-      setProposalRefresh((n) => n + 1);
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Stage run failed' });
@@ -338,10 +347,26 @@ export function WorkflowView({
           : `Gate approved and advanced for ${selectedBidId}.`,
       });
       setHumanNotes('');
-      setProposalRefresh((n) => n + 1);
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Gate advance failed' });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  /** Gate 1 -> proposal: lock the RFP, start the RFP analysis in the background and open the proposal. */
+  const handleStartProposal = async () => {
+    if (!selectedBidId) return;
+    setIsBusy(true);
+    setFeedback(null);
+    try {
+      await advanceGate(selectedBidId, false, humanNotes);
+      setHumanNotes(''); // passing Gate 1 starts the proposal generation on the server
+      if (onOpenProposal) onOpenProposal(selectedBidId);
+      else await loadBidsAndSelection(selectedBidId);
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Could not start the proposal' });
     } finally {
       setIsBusy(false);
     }
@@ -731,6 +756,26 @@ export function WorkflowView({
                 </div>
               </div>
             </div>
+            {selectedBidId && (
+              <div className="wf-detail-header-actions">
+                {currentStage === 'QUALIFICATION' ? (
+                  <button
+                    type="button"
+                    className="wf-btn primary wf-btn-lg"
+                    onClick={() => void handleStartProposal()}
+                    disabled={isBusy || Boolean(proposalLockReason)}
+                    title={proposalLockReason || 'Mark the bid qualified, lock the RFP text and start the proposal'}
+                  >
+                    {proposalLockReason ? <FiLock size={14} /> : <FiFileText size={14} />}
+                    <span>{decision === 'NO-GO' && auditDone ? 'Proposal Locked (NO-GO)' : 'Start Proposal Generation'}</span>
+                  </button>
+                ) : onOpenProposal ? (
+                  <button type="button" className="wf-btn primary wf-btn-lg" onClick={() => onOpenProposal(selectedBidId)}>
+                    <FiFileText size={14} /><span>Open Proposal</span><FiArrowRight size={14} />
+                  </button>
+                ) : null}
+              </div>
+            )}
           </header>
           {feedback && (
             <div
@@ -1071,52 +1116,66 @@ export function WorkflowView({
                     onChange={(e) => setHumanNotes(e.target.value)}
                   />
 
-                  {isGateStage && (
-                    <>
-                      <button
-                        type="button"
-                        className="wf-btn approve"
-                        onClick={() => void handleAdvance(false)}
-                        disabled={isBusy}
-                        title={
-                          currentStage === 'QUALIFICATION'
-                            ? 'Mark Qualified and lock unaltered verbatim RFP ground truth (Doc 2)'
-                            : undefined
-                        }
-                      >
-                        <FiCheckCircle size={13} />
-                        <span>
-                          {currentStage === 'QUALIFICATION'
-                            ? 'Mark Qualified & Lock RFP'
-                            : 'Approve & Advance'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="wf-btn override"
-                        onClick={() => void handleAdvance(true)}
-                        disabled={isBusy}
-                      >
-                        <FiShield size={13} />
-                        <span>Force Override</span>
-                      </button>
-                    </>
+                  {currentStage === 'QUALIFICATION' && (
+                    <button
+                      type="button"
+                      className="wf-btn approve"
+                      onClick={() => void handleStartProposal()}
+                      disabled={isBusy || Boolean(proposalLockReason)}
+                      title={proposalLockReason || 'Mark the bid qualified, lock the RFP text and start the proposal'}
+                    >
+                      {proposalLockReason ? <FiLock size={13} /> : <FiFileText size={13} />}
+                      <span>{decision === 'NO-GO' && auditDone ? 'Proposal Locked (NO-GO)' : 'Start Proposal Generation'}</span>
+                    </button>
                   )}
 
+                  {isGateStage && currentStage !== 'QUALIFICATION' && (
+                    <button
+                      type="button"
+                      className="wf-btn approve"
+                      onClick={() => void handleAdvance(false)}
+                      disabled={isBusy}
+                    >
+                      <FiCheckCircle size={13} />
+                      <span>Approve &amp; Advance</span>
+                    </button>
+                  )}
+
+                  {isGateStage && !(currentStage === 'QUALIFICATION' && decision === 'NO-GO') && (
+                    <button
+                      type="button"
+                      className="wf-btn override"
+                      onClick={() => void handleAdvance(true)}
+                      disabled={isBusy}
+                    >
+                      <FiShield size={13} />
+                      <span>Force Override</span>
+                    </button>
+                  )}
                 </div>
+                {currentStage === 'QUALIFICATION' && proposalLockReason && (
+                  <div className="wf-proposal-lock">
+                    <FiLock size={12} /><span>{proposalLockReason}</span>
+                  </div>
+                )}
               </section>
                   </>
                 );
               })()}
 
-              {currentStage !== 'QUALIFICATION' && selectedBidId && (
-                <ProposalPanel
-                  rfpId={selectedBidId}
-                  stage={currentStage}
-                  refreshKey={proposalRefresh}
-                  onChanged={() => void loadBidsAndSelection(selectedBidId)}
-                />
+              {currentStage !== 'QUALIFICATION' && selectedBidId && onOpenProposal && (
+                <section className="wf-pane wf-proposal-banner">
+                  <FiFileText size={18} />
+                  <div>
+                    <strong>This bid passed Gate 1. Its proposal is in progress.</strong>
+                    <div className="wf-proposal-banner-sub">
+                      Requirements, plan and prices, writing, review and export are done step by step in the proposal workspace.
+                    </div>
+                  </div>
+                  <button type="button" className="wf-btn primary" onClick={() => onOpenProposal(selectedBidId)}>
+                    <span>Open proposal</span><FiArrowRight size={13} />
+                  </button>
+                </section>
               )}
 
               {/* Balanced Two-Column Workbench */}

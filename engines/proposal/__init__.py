@@ -10,6 +10,7 @@ Company facts come only from the company knowledge EXTERNAL view; prices only fr
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -23,9 +24,12 @@ from engines.proposal.store import Ai, ProposalNotReady, Store, config, now_iso
 from engines.proposal.writer import write_sections
 from server.shared.io import read_json_safe
 
-__all__ = ["Ai", "ConflictError", "ExportBlocked", "ProposalNotReady", "add_requirement", "approve_plan", "approve_section", "draft",
-           "edit_section", "export_proposal", "gate_problems", "load_knowledge", "make_plan", "overview", "prepare",
-           "regenerate_section", "run_checks", "save_inputs", "update_plan", "update_requirement"]
+__all__ = ["Ai", "ConflictError", "ExportBlocked", "ProposalNotReady", "add_requirement", "approve_plan", "approve_section",
+           "delete_proposal", "draft", "edit_section", "export_proposal", "gate_problems", "load_knowledge", "make_plan",
+           "overview", "prepare", "regenerate_section", "rewrite_all", "run_checks", "summary", "save_inputs", "update_plan",
+           "update_requirement"]
+
+ARTIFACTS = ("02_compliance_matrix.md", "03_proposal_plan.md", "04_checks.md")  # human-readable copies Module 2 writes
 
 
 def load_knowledge():
@@ -97,6 +101,34 @@ def regenerate_section(workspace: Path, section_id: str, *, instruction: str = "
     return Store(workspace).section(section_id)
 
 
+def rewrite_all(workspace: Path, *, instruction: str = "", actor: str = "", knowledge=None,
+                ai: Optional[Ai] = None) -> Dict[str, Any]:
+    """Update: rewrites every written section (approved and edited ones too; old versions stay in each section's
+    history), optionally following one instruction, then re-runs the checks."""
+    cfg = config()
+    ai = ai or Ai(cfg=cfg)
+    knowledge = knowledge if knowledge is not None else load_knowledge()
+    plan = Store(workspace).need("plan.json", "Updating the proposal")
+    ids = [s["id"] for s in plan["sections"] if s["kind"] == "written"]
+    write_sections(workspace, knowledge, ai, cfg, section_ids=ids, instruction=instruction,
+                   author=f"ai (update asked by {actor})" if actor else "ai")
+    checks = run_checks(workspace, knowledge, None, cfg)
+    return {"written": ids, "checks": checks["counts"], "usage": ai.usage}
+
+
+def delete_proposal(workspace: Path) -> None:
+    """Removes everything Module 2 made for a bid: plan, sections, checks, artifacts and exported files.
+    The RFP, the qualification and the evidence stay."""
+    store = Store(workspace)
+    for name in [f.get("file") for f in (read_json_safe(store.output / "manifest.json") or {}).get("files", [])]:
+        if name:
+            (store.output / Path(name).name).unlink(missing_ok=True)
+    (store.output / "manifest.json").unlink(missing_ok=True)
+    for name in ARTIFACTS:
+        (store.artifacts / name).unlink(missing_ok=True)
+    shutil.rmtree(store.dir, ignore_errors=True)
+
+
 def approve_section(workspace: Path, section_id: str, *, actor: str) -> Dict[str, Any]:
     store = Store(workspace)
     section = store.section(section_id)
@@ -143,6 +175,29 @@ def _support_counts(matrix: Dict[str, Any]) -> Dict[str, int]:
     for row in matrix["rows"]:
         counts[row["support"]] = counts.get(row["support"], 0) + 1
     return counts
+
+
+def summary(workspace: Path) -> Dict[str, Any]:
+    """One line per bid for the Proposals list: title, progress and what blocks it."""
+    view = overview(workspace)
+    tender = view["tender"] or {}
+    if not tender:
+        qualification = read_json_safe(workspace / "artifacts" / "01_qualification.json") or {}
+        tender = {"title": qualification.get("project_title"), "client": qualification.get("client_name"),
+                  "deadline": qualification.get("submission_deadline")}
+    sections = view["sections"]
+    return {
+        "title": tender.get("title"), "client": tender.get("client"), "deadline": tender.get("deadline"),
+        "requirements": sum((view["package_stats"] or {}).get(k, 0) for k in ("gate1_requirements", "extracted_requirements")),
+        "plan_approved": bool((view["plan"] or {}).get("approved")),
+        "missing_inputs": len(view["missing_inputs"]),
+        "sections": len(sections),
+        "sections_written": sum(1 for s in sections if s["state"] != "not_written"),
+        "sections_approved": sum(1 for s in sections if s["state"] == "approved"),
+        "checks": (view["checks"] or {}).get("counts"),
+        "exported_at": (view["exports"] or {}).get("exported_at"),
+        "files": [f["file"] for f in (view["exports"] or {}).get("files", [])],
+    }
 
 
 def overview(workspace: Path) -> Dict[str, Any]:

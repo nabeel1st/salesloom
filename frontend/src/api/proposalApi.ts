@@ -152,14 +152,35 @@ export interface Section {
   history: Array<{ version: number; author: string; reason: string; at: string }>;
 }
 
+/** One row of the Proposals page. */
+export interface ProposalSummary {
+  rfp_id: string;
+  stage: string;
+  updated_at: string | null;
+  job: Job['status'] | null;
+  title: string | null;
+  client: string | null;
+  deadline: string | null;
+  requirements: number;
+  plan_approved: boolean;
+  missing_inputs: number;
+  sections: number;
+  sections_written: number;
+  sections_approved: number;
+  checks: Record<IssueSeverity, number> | null;
+  exported_at: string | null;
+  files: string[];
+}
+
 const base = (rfpId: string) => `/proposal/${encodeURIComponent(rfpId)}`;
 
-type Method = 'GET' | 'POST' | 'PUT' | 'PATCH';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 async function call<T>(path: string, method: Method = 'GET', body?: unknown, timeoutMs = 30000): Promise<T> {
   return (await gatewayRequest<T>(path, { method, body, timeoutMs })).data;
 }
 
+export const fetchProposals = () => call<{ proposals: ProposalSummary[] }>('/proposal').then((r) => r.proposals);
 export const fetchOverview = (rfpId: string) => call<Overview>(base(rfpId));
 export const fetchRequirements = (rfpId: string) => call<RequirementsView>(`${base(rfpId)}/requirements`);
 export const addRequirement = (rfpId: string, fields: Partial<Requirement> & { page?: string }) =>
@@ -180,9 +201,21 @@ export const approveSection = (rfpId: string, sectionId: string) =>
   call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}/approve`, 'POST', {});
 export const fetchChecks = (rfpId: string) => call<Checks>(`${base(rfpId)}/checks`);
 
+/** Update: rewrites the whole proposal (optionally following an instruction) as a background job. */
+export const startProposalUpdate = (rfpId: string, instruction: string) =>
+  call<Job>(`${base(rfpId)}/update`, 'POST', { instruction });
+
+/** Deletes the proposal; the bid goes back to Gate 1 (RFP and qualification are kept). */
+export const deleteProposal = (rfpId: string) => call<{ status: string; stage: string }>(base(rfpId), 'DELETE');
+
 /** Starts the current stage as a background job and waits for it (polls every 3 s). */
 export async function runProposalStage(rfpId: string, onTick?: (job: Job) => void): Promise<Job> {
-  let job = await call<Job>(`${base(rfpId)}/run`, 'POST', {});
+  return waitForJob(rfpId, await call<Job>(`${base(rfpId)}/run`, 'POST', {}), onTick);
+}
+
+/** Polls a started job every 3 s until it ends; throws when it failed. */
+export async function waitForJob(rfpId: string, started: Job, onTick?: (job: Job) => void): Promise<Job> {
+  let job = started;
   while (job.status === 'running') {
     onTick?.(job);
     await new Promise((resolve) => setTimeout(resolve, 3000));

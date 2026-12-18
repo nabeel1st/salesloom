@@ -22,7 +22,7 @@ Proposal stages always call Groq through `engines/proposal` (models in `engines/
 | :--- | :--- | :--- | :--- |
 | **`QUALIFICATION`** | `rfp-qualifier` | `01_overview_and_gaps.md`, `01_qualification.json` | **Gate 1** (locks the RFP text) |
 | **`ANALYSIS`** | `proposal.prepare` | `proposal/rfp_package.json`, `rfp_index/`, `matrix.json`, `plan.json`; `02_compliance_matrix.md`, `03_proposal_plan.md` | auto-advances |
-| **`MASTER_PLAN`** | `proposal.make_plan` (re-plan) | `proposal/plan.json`, `03_proposal_plan.md` | **Gate 2** (plan + required bid inputs) |
+| **`MASTER_PLAN`** | `proposal.make_plan` (re-plan) | `proposal/plan.json`, `03_proposal_plan.md` | **Gate 2**: passed automatically after `ANALYSIS` when `engines/proposal/config.yaml → auto_write: true` (the same run then writes the proposal); a human gate only when it is false or someone rolls back to change the plan |
 | **`DRAFTING`** | `proposal.draft` | `proposal/sections/*.json`, `checks.json`, `04_checks.md` | auto-advances |
 | **`FINAL_REVIEW`** | `proposal.run_checks` | `proposal/checks.json`, `04_checks.md` | **Gate 3** (all sections approved, no blocking issue) |
 

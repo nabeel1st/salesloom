@@ -1,6 +1,9 @@
 # Proposal generation (Module 2). Every setting lists its allowed values.
 # Company facts come only from the company knowledge EXTERNAL view (engines/knowledge); prices only from bid inputs.
 
+auto_write: true               # Allowed: true = after the RFP analysis, approve the recommended plan and write the proposal straight away
+                               #   (changes are requested on the draft) | false = stop at Gate 2 for a human to approve the plan
+
 models:                        # Groq model per step. Allowed: any Groq model id, or null = llm.models.deep_drafting in config.yaml
   extract: null                # reads RFP chunks into requirements
   plan: null                   # proposes section goals, win themes and the brief
@@ -35,22 +38,33 @@ bid_action_types: [financial, submission, format, form]   # Allowed: any of the 
 
 requirement_types: [eligibility, technical, functional, sla, deliverable, staffing, financial, submission, format, form, legal, evaluation]
 
-# Outline used when the RFP prescribes none. kind: written (AI) | compliance_table | price_table (built by code, never by AI)
+# Outline used when the RFP prescribes none: the company's standard technical proposal structure.
+# Allowed per section: title (any text), goal (any text), kind: written (AI) | compliance_table | price_table (built by code, never by AI)
 templates:
   technical:
     title: Technical Proposal
     sections:
-      - {title: Covering Letter, kind: written, goal: "Formal letter submitting the bid, confirming validity and compliance"}
-      - {title: Executive Summary, kind: written, goal: "Why we are the right partner: understanding, approach, strengths, win themes"}
-      - {title: Company Profile, kind: written, goal: "Who we are, registrations, capabilities and capacity"}
-      - {title: Understanding of Requirements, kind: written, goal: "Restate the client's objectives and scope in our words"}
-      - {title: Technical Approach and Methodology, kind: written, goal: "How we will deliver the scope, step by step"}
-      - {title: Work Plan and Timeline, kind: written, goal: "Phases, milestones and deliverables"}
-      - {title: Team and Organisation, kind: written, goal: "Roles, responsibilities and governance"}
-      - {title: Relevant Experience, kind: written, goal: "Similar projects we delivered"}
-      - {title: Quality, Security and Risk Management, kind: written, goal: "QA, information security and risk controls"}
-      - {title: Support, Warranty and Maintenance, kind: written, goal: "After-sales support, SLAs and warranty"}
-      - {title: Compliance Matrix, kind: compliance_table, goal: "Every RFP requirement with our response"}
+      - &executive {title: Executive Summary, kind: written, goal: "Why we are the right partner: understanding, proposed answer, win themes, how to read this proposal"}
+      - &understanding {title: Understanding of Requirement, kind: written, goal: "The client's objectives and scope in our words, requirement-to-commitment table, where we deliberately differ from the RFP"}
+      - &overview {title: "Solution Overview & Reference Architecture", kind: written, goal: "The proposed solution end to end and its reference architecture (layers, components, data flow)"}
+      - &modules {title: Module-wise Solution, kind: written, goal: "Each module or scope item the RFP lists: what we provide, how it works, which requirements it meets"}
+      - &stack {title: Tech Stack, kind: written, goal: "Technologies, platforms and tools per layer, with the reason for each choice"}
+      - &performance {title: "Performance, Capacity & Benchmarks", kind: written, goal: "Capacity, latency and throughput: commitments versus benchmarks, and how they are measured"}
+      - &integration {title: Integration Architecture, kind: written, goal: "Interfaces to the client's systems: protocols, APIs, data exchanged, dependencies on the client"}
+      - &security {title: "Security & Compliance", kind: written, goal: "Information security, data protection, regulatory compliance and controls"}
+      - &governance {title: "AI Governance & Responsible AI", kind: written, goal: "Model governance, bias, explainability, human oversight and data use (state not applicable when the scope has no AI)"}
+      - &devops {title: "Scalability, DevOps & Resilience", kind: written, goal: "Scaling, CI/CD, environments, high availability, backup and disaster recovery"}
+      - &analytics {title: "Analytics, Monitoring & Reporting", kind: written, goal: "Dashboards, monitoring, alerting and the reports the client receives"}
+      - &service {title: "Service Levels & Operating Model", kind: written, goal: "SLAs, support model, warranty, escalation, team roles and governance"}
+      - &questionnaire {title: Mandatory Vendor Technical Questionnaire, kind: written, goal: "Answer each question of the RFP's vendor questionnaire in order"}
+      - &risk {title: Product Risk Compliance, kind: written, goal: "Risk register (risk, impact, mitigation, owner) and product risk controls the RFP asks for"}
+      - &poc {title: "Proof of Concept & Acceptance", kind: written, goal: "PoC scope, success criteria and the acceptance test procedure"}
+      - &implementation {title: Implementation Plan, kind: written, goal: "Phases, milestones, timeline, key personnel, assumptions and dependencies"}
+      - &deliverables {title: Deliverables, kind: written, goal: "Every deliverable with its phase and acceptance evidence"}
+      - &commercial {title: Commercial Approach, kind: written, goal: "Commercial structure and principles only (prices are in the financial proposal)"}
+      - &compliance {title: Compliance Matrix, kind: compliance_table, goal: "Every RFP requirement with our response"}
+      - &annexures {title: Annexures, kind: written, goal: "List of supporting documents attached separately as annexures"}
+      - &diagrams {title: Diagram Pack, kind: written, goal: "The diagrams of this proposal, each with purpose, components and flows"}
   financial:
     title: Financial Proposal
     sections:
@@ -59,15 +73,10 @@ templates:
       - {title: Commercial Terms, kind: written, goal: "Payment terms, taxes, validity and assumptions"}
   single:
     title: Proposal
-    sections:
-      - {title: Executive Summary, kind: written, goal: "Why we are the right partner"}
-      - {title: Company Profile, kind: written, goal: "Who we are, registrations, capabilities"}
-      - {title: Technical Approach and Methodology, kind: written, goal: "How we will deliver the scope"}
-      - {title: Work Plan and Team, kind: written, goal: "Milestones, roles and governance"}
-      - {title: Relevant Experience, kind: written, goal: "Similar projects we delivered"}
-      - {title: Support and Warranty, kind: written, goal: "After-sales support and SLAs"}
-      - {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}
-      - {title: Compliance Matrix, kind: compliance_table, goal: "Every RFP requirement with our response"}
+    sections:                  # the technical outline above, with the price schedule after the commercial approach
+      [*executive, *understanding, *overview, *modules, *stack, *performance, *integration, *security, *governance, *devops,
+       *analytics, *service, *questionnaire, *risk, *poc, *implementation, *deliverables, *commercial,
+       {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}, *compliance, *annexures, *diagrams]
 
 checks:
   severity:                    # Allowed per rule: blocking | warning | info. Blocking issues stop Gate 3 and export (unless overridden with a reason)

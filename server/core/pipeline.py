@@ -289,6 +289,11 @@ class BidPipeline:
                     "Cannot approve Gate 1 (QUALIFICATION): 01_overview_and_gaps.md is still awaiting rfp-qualifier execution. "
                     "Run stage first or pass force_override=True."
                 )
+            if str(sm.load().qualification_decision).upper() == "NO-GO":
+                raise ValueError(
+                    "Cannot approve Gate 1 (QUALIFICATION): the qualification verdict is NO-GO. "
+                    "Resolve the gaps and re-assess, or force an override with a recorded reason."
+                )
         elif stage in (PipelineStage.MASTER_PLAN, PipelineStage.FINAL_REVIEW):
             from engines.proposal import gate_problems
 
@@ -464,6 +469,26 @@ class BidPipeline:
                 "reason": reason,
             },
         )
+        return state
+
+    def delete_proposal(self, rfp_id: str, actor: str = "") -> WorkspaceState:
+        """Deletes the bid's proposal (engines/proposal) and returns the bid to Gate 1, qualified, so a new proposal
+        can be started. The RFP, qualification and evidence are kept."""
+        import engines.proposal as proposal
+
+        sm = self._get_state_manager(rfp_id)
+        state = sm.load()
+        if state.current_stage == PipelineStage.QUALIFICATION:
+            raise ValueError("This bid has no proposal: it has not passed Gate 1.")
+        proposal.delete_proposal(sm.workspace_dir)
+        for stage in self.STAGE_ORDER[1:-1]:
+            state.stage_runs[stage.value] = StageRunRecord(status=StageRunStatus.NOT_STARTED)
+        state.audit_log.append(GateAuditEntry(from_stage=state.current_stage, to_stage=PipelineStage.QUALIFICATION,
+                                              action="DELETE_PROPOSAL", notes=f"Proposal deleted by {actor or 'user'}"))
+        state.current_stage = PipelineStage.QUALIFICATION
+        sm.snapshot_artifacts(state)
+        sm.save(state)
+        sm.append_event("PROPOSAL_DELETED", {"rfp_id": rfp_id, "actor": actor or None})
         return state
 
     def get_workspace_artifacts(self, rfp_id: str) -> Dict[str, str]:

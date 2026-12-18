@@ -81,7 +81,7 @@ def _assign_leftovers(package: Dict[str, Any], matrix: Dict[str, Any], sections:
     if not written:
         return
     assigned = {rid for s in written for rid in s["requirement_ids"]}
-    fallback = next((s for s in written if "approach" in s["title"].lower()), written[min(1, len(written) - 1)])
+    fallback = next((s for s in written if "solution" in s["title"].lower()), written[min(1, len(written) - 1)])
     for req in package["requirements"]:
         if req["id"] in assigned or req["priority"] == "desirable" or support.get(req["id"]) in ("n/a", "bid_action"):
             continue
@@ -94,7 +94,8 @@ def _inputs_needed(package: Dict[str, Any], matrix: Dict[str, Any], sections: Li
     types = {r["type"] for r in package["requirements"] if not r.get("not_applicable")}
     needed = []
     if any(s["kind"] == "price_table" for s in sections):
-        needed.append({"id": "pricing", "kind": "pricing", "required": True,
+        # Not required at Gate 2: the proposal is drafted first; an empty price schedule still blocks export.
+        needed.append({"id": "pricing", "kind": "pricing", "required": False,
                        "question": "Enter the price schedule (item, unit, quantity, unit price, tax). Totals are calculated."})
     needed.append({"id": "timeline", "kind": "timeline", "required": False,
                    "question": "Confirm the delivery start and milestones (otherwise the plan's proposed timeline is used)."})

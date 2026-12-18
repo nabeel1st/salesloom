@@ -85,6 +85,10 @@ def advance_gate(rfp_id: str, body: AdvanceGateRequest, authorization: Optional[
             human_notes=body.human_notes,
             actor=actor,
         )
+        if state.current_stage == PipelineStage.ANALYSIS:  # Gate 1 passed: generate the proposal automatically
+            from server.api.routes.proposal import start_generation
+
+            start_generation(rfp_id, actor or "gate1")
         return {"status": "advanced", "state": state.model_dump()}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

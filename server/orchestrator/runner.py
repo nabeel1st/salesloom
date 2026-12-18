@@ -51,6 +51,9 @@ class OrchestratorRunner:
         self.groq_client = GroqClient(root_dir=self.root_dir, model=self.model, timeout_seconds=self.timeout_seconds)
         # Module 2 AI calls (engines/proposal); None = Groq. Tests set a fake (model, system, user, max_tokens, temperature).
         self.proposal_ai_call = None
+        # After the RFP analysis, approve the recommended plan and write the proposal in the same run (no Gate 2 stop).
+        from engines.proposal.store import config as proposal_config
+        self.proposal_auto_write = bool(proposal_config().get("auto_write", True))
 
     def _invoke_openclaw_agent(self, agent_id: str, prompt: str) -> str:
         """Executes an optional OpenClaw agent turn (Gate 1 qualifier only) and returns captured stdout."""
@@ -149,6 +152,17 @@ class OrchestratorRunner:
                 )
                 did_auto_advance = True
                 next_stage = updated_state.current_stage.value
+
+            if (self.proposal_auto_write and target_stage == PipelineStage.ANALYSIS
+                    and next_stage == PipelineStage.MASTER_PLAN.value):
+                BidPipeline(root_dir=self.root_dir).advance_gate(
+                    rfp_id, actor="system", human_notes="Recommended plan approved automatically (auto_write)")
+                drafted = self.run_stage(rfp_id, auto_advance=auto_advance)
+                next_stage = drafted["next_stage"]
+                for key in ("calls", "prompt_tokens", "completion_tokens", "total_tokens"):
+                    if isinstance(usage_acc.get(key), (int, float)):
+                        usage_acc[key] += (drafted.get("token_usage") or {}).get(key) or 0
+                produced = produced + drafted.get("artifacts_produced", [])
 
             return {
                 "rfp_id": rfp_id,
