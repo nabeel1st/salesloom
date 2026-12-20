@@ -570,7 +570,7 @@ export function AgentFullScreenView({
                       </div>
                     </div>
 
-                    <div className="deliverable-item-content">
+                    <div className="deliverable-item-content wf-md-reader">
                       <MarkdownRenderer content={effectiveDeliverableContent} />
                     </div>
                   </article>

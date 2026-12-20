@@ -7,6 +7,7 @@ import {
   runProposalStage,
   type Overview,
 } from '../../api/proposalApi';
+import { readableDate } from '../../shared/utils/formatting';
 import { ProposalActions } from './ProposalActions';
 import { ChecksTab, ExportFiles, PlanTab, RequirementsTab, SectionsTab, errorText, type Act } from './ProposalTabs';
 
@@ -158,7 +159,7 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
             }} />
         </div>
         <div className="pp-muted">
-          {[tender.client, tender.deadline && `Deadline ${tender.deadline}`, overview.package_stats &&
+          {[tender.client, tender.deadline && `Deadline ${readableDate(tender.deadline)}`, overview.package_stats &&
             `${(overview.package_stats.gate1_requirements || 0) + (overview.package_stats.extracted_requirements || 0)} requirements`]
             .filter(Boolean).join(' · ')}
         </div>

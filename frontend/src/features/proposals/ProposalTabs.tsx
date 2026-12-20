@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { FiCheckCircle, FiDownload, FiEdit2, FiPlus, FiRefreshCw, FiSave, FiTrash2 } from 'react-icons/fi';
 import {
   addRequirement,
@@ -24,6 +24,7 @@ import {
   type Section,
 } from '../../api/proposalApi';
 import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
+import { readableDate } from '../../shared/utils/formatting';
 
 /** The four working tabs of a proposal: requirements, plan & inputs (Gate 2), sections, checks & export (Gate 3). */
 
@@ -36,6 +37,8 @@ export const STATE_LABEL: Record<string, string> = {
   not_written: 'Not written', draft: 'Draft', edited: 'Edited', approved: 'Approved', stale: 'Out of date',
 };
 
+/** Page labels arrive in mixed forms ("p.30", "Page 30"); show bare numbers like the reference ledger. */
+const pageNums = (pages?: string[]) => Array.from(new Set((pages || []).map((p) => (String(p).match(/\d+/) || [String(p)])[0])));
 const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean);
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Request failed');
 const money = (value: number, currency: string) =>
@@ -51,6 +54,7 @@ export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; ref
   const [support, setSupport] = useState<SupportFilter>('all');
   const [newText, setNewText] = useState('');
   const [version, setVersion] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchRequirements(rfpId).then((r) => setReqs(r.requirements)).catch(() => setReqs([]));
@@ -71,34 +75,53 @@ export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; ref
             {s === 'all' ? 'All' : SUPPORT_LABEL[s]} <span className="pp-muted">{count(s)}</span>
           </button>
         ))}
-        <input className="pp-input pp-search" placeholder="Search requirements…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="pp-input pp-search" placeholder="Search requirements" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
-      <table className="pp-table">
+      {/* Ledger: one quiet row per requirement; the quote, sections and actions open on click. */}
+      <table className="pp-table pp-ledger">
         <thead>
-          <tr><th>ID</th><th>Requirement</th><th>Type</th><th>Company support</th><th>Answered in</th><th /></tr>
+          <tr><th className="pp-col-id">ID</th><th className="pp-col-page">Page</th><th>Requirement</th><th className="pp-col-cat">Category</th><th className="pp-col-support">Support</th></tr>
         </thead>
         <tbody>
-          {shown.map((r) => (
-            <tr key={r.id} className={r.not_applicable ? 'pp-dim' : ''}>
-              <td>{r.id}<div className="pp-muted">{r.source === 'gate1' ? 'Gate 1' : r.source}</div></td>
-              <td>
-                <div>{r.text}</div>
-                {r.quote && <div className="pp-quote">“{r.quote}” {r.pages?.length ? `(${r.pages.join(', ')})` : ''}</div>}
-                {r.not_applicable && <div className="pp-muted">Not applicable: {r.reason}</div>}
-              </td>
-              <td>{r.type}<div className="pp-muted">{r.priority}</div></td>
-              <td><span className={`pp-chip ${r.support || 'none'}`}>{SUPPORT_LABEL[r.support || ''] || '—'}</span></td>
-              <td>{r.sections.join(', ') || '—'}</td>
-              <td>
-                <button type="button" className="pp-link" title={r.not_applicable ? 'Count it again' : 'Mark as not applicable'} onClick={() => {
-                  const reason = r.not_applicable ? '' : window.prompt(`Why is ${r.id} not applicable?`) || '';
-                  if (!r.not_applicable && !reason) return;
-                  void run(() => updateRequirement(rfpId, r.id, { not_applicable: !r.not_applicable, reason }), `${r.id} updated.`);
-                }}>{r.not_applicable ? 'Restore' : 'Not applicable'}</button>
-              </td>
-            </tr>
-          ))}
-          {shown.length === 0 && <tr><td colSpan={6} className="pp-muted">No requirements match.</td></tr>}
+          {shown.map((r) => {
+            const open = openId === r.id;
+            return (
+              <Fragment key={r.id}>
+                <tr className={`pp-ledger-row ${r.not_applicable ? 'pp-dim' : ''} ${open ? 'is-open' : ''}`}
+                  tabIndex={0} aria-expanded={open}
+                  onClick={() => setOpenId(open ? null : r.id)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenId(open ? null : r.id); } }}>
+                  <td className="pp-col-id">{r.id}</td>
+                  <td className="pp-col-page">{pageNums(r.pages).slice(0, 2).join(', ') || '—'}</td>
+                  <td className="pp-ledger-text">
+                    {r.text}
+                    {r.priority !== 'mandatory' && <span className={`pp-ledger-tag ${r.priority}`}>{r.priority}</span>}
+                  </td>
+                  <td className="pp-col-cat">{r.type || '—'}</td>
+                  <td className="pp-col-support"><span className={`pp-chip ${r.support || 'none'}`}>{SUPPORT_LABEL[r.support || ''] || '—'}</span></td>
+                </tr>
+                {open && (
+                  <tr className="pp-ledger-detail">
+                    <td colSpan={5}>
+                      {r.quote && <blockquote className="pp-ledger-quote">{r.quote}{pageNums(r.pages).length ? <span className="pp-muted"> · p. {pageNums(r.pages).join(', ')}</span> : null}</blockquote>}
+                      <div className="pp-ledger-facts">
+                        <span><span className="pp-muted">Answered in</span> {r.sections.join(', ') || '—'}</span>
+                        <span><span className="pp-muted">Source</span> {r.source === 'gate1' ? 'Gate 1' : r.source || '—'}</span>
+                        {r.not_applicable && <span><span className="pp-muted">Not applicable</span> {r.reason}</span>}
+                        <button type="button" className="pp-link" onClick={(e) => {
+                          e.stopPropagation();
+                          const reason = r.not_applicable ? '' : window.prompt(`Why is ${r.id} not applicable?`) || '';
+                          if (!r.not_applicable && !reason) return;
+                          void run(() => updateRequirement(rfpId, r.id, { not_applicable: !r.not_applicable, reason }), `${r.id} updated.`);
+                        }}>{r.not_applicable ? 'Count it again' : 'Mark not applicable'}</button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+          {shown.length === 0 && <tr><td colSpan={5} className="pp-muted">No requirements match.</td></tr>}
         </tbody>
       </table>
       <div className="pp-row">
@@ -334,10 +357,14 @@ export function SectionsTab({ rfpId, overview, stage, act }: { rfpId: string; ov
   return (
     <div className="pp-split">
       <ul className="pp-list">
-        {overview.sections.map((s) => (
+        {overview.sections.map((s, i) => (
           <li key={s.id}>
+            {/* The document name heads its group instead of repeating on every row. */}
+            {(i === 0 || overview.sections[i - 1].document !== s.document) && (
+              <div className="pp-list-group">{s.document}</div>
+            )}
             <button type="button" className={`pp-list-item ${s.id === selected ? 'active' : ''}`} onClick={() => setSelected(s.id)}>
-              <span className="pp-list-title">{s.title}<span className="pp-muted"> · {s.document}</span></span>
+              <span className="pp-list-title">{s.title}</span>
               <span className="pp-row pp-tight">
                 {s.issues > 0 && <span className="pp-chip gap" title="Check issues">{s.issues}</span>}
                 <span className={`pp-chip ${s.state}`}>{STATE_LABEL[s.state] || s.state}</span>
@@ -358,7 +385,8 @@ export function SectionsTab({ rfpId, overview, stage, act }: { rfpId: string; ov
               <span className="pp-muted">version {section.version}</span>
             </div>
             <IssueList issues={section.issues} />
-            {section.recommended && section.recommended.length > 0 && (
+            {section.recommended && section.recommended.length > 0
+              && !section.issues.some((i) => /recommended text/i.test(i.message)) && (
               <div className="pp-note">
                 {section.recommended.length} sentence(s) are recommended text with no company evidence behind them. Check them before submission.
               </div>
@@ -510,7 +538,7 @@ export function ExportFiles({ rfpId, overview, onError }: { rfpId: string; overv
   return (
     <div>
       <div className="pp-muted">
-        Exported {exports.exported_at}{exports.actor ? ` by ${exports.actor}` : ''}
+        Exported {readableDate(exports.exported_at)}{exports.actor ? ` by ${exports.actor}` : ''}
         {exports.blocking_open ? ` · exported with ${exports.blocking_open} blocking issue(s) open` : ''}
         {exports.override_reason ? ` · override: ${exports.override_reason}` : ''}
       </div>

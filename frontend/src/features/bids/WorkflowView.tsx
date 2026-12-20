@@ -104,6 +104,7 @@ export function WorkflowView({
   const [humanNotes, setHumanNotes] = useState('');
   const [gapResolutions, setGapResolutions] = useState<Record<string, GapResolutionInput>>({});
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [showAllScope, setShowAllScope] = useState(false);
   const [activeTab, setActiveTab] = useState<'gate1' | 'deliverables'>(defaultTab);
   const [viewMode, setViewMode] = useState<'directory' | 'detail'>(initialViewMode);
   const [dirSearch, setDirSearch] = useState('');
@@ -980,19 +981,21 @@ export function WorkflowView({
                           <div className="wf-scope-panel">
                             <div className="wf-scope-panel-head">
                               <div className="wf-scope-panel-title-wrap">
-                                <IconTile size="sm" shape="square"><FiFileText size={14} /></IconTile>
-                                <span className="wf-scope-col-title">Project Scope Highlights</span>
+                                <span className="wf-scope-col-title">Scope highlights</span>
                               </div>
-                              <span className="wf-scope-count-tag">{scopeBullets.length} key points</span>
+                              <span className="wf-scope-count-tag">{scopeBullets.length}</span>
                             </div>
-                            <ol className="wf-scope-list wf-panel-scroll">
-                              {scopeBullets.map((line, i) => (
-                                <li key={i} className="wf-scope-list-item">
-                                  <span className="wf-scope-index-badge">{i + 1}</span>
-                                  <span>{renderTextWithLinks(line)}</span>
-                                </li>
+                            {/* First few points only; the full scope is in the overview document below. */}
+                            <ul className="wf-quiet-list">
+                              {(showAllScope ? scopeBullets : scopeBullets.slice(0, 6)).map((line, i) => (
+                                <li key={i}>{renderTextWithLinks(line)}</li>
                               ))}
-                            </ol>
+                            </ul>
+                            {scopeBullets.length > 6 && (
+                              <button type="button" className="wf-quiet-more" onClick={() => setShowAllScope((v) => !v)}>
+                                {showAllScope ? 'Show less' : `Show all ${scopeBullets.length}`}
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -1000,34 +1003,30 @@ export function WorkflowView({
                           <div className="wf-scope-panel">
                             <div className="wf-scope-panel-head">
                               <div className="wf-scope-panel-title-wrap">
-                                <IconTile size="sm" shape="square"><FiAlertCircle size={14} /></IconTile>
-                                <span className="wf-scope-col-title">Key Readiness Blockers</span>
+                                <span className="wf-scope-col-title">Readiness blockers</span>
                               </div>
                               <span className="wf-scope-count-tag">{gaps.length} open</span>
                             </div>
-                            <div className="wf-gap-blocker-list wf-panel-scroll">
+                            <ul className="wf-quiet-list wf-blockers">
                               {gaps.map((g, i) => {
                                 const sev = String(g.severity || 'MEDIUM').toUpperCase();
                                 const sevCls = sev === 'HIGH' ? 'high' : sev === 'LOW' ? 'low' : 'medium';
                                 const actionHint = String(g.remediation_step || g.impact || '').replace(/\s+/g, ' ').trim();
                                 const reqIds = (g.affected_req_ids || []).slice(0, 3);
                                 return (
-                                  <div key={i} className={`wf-gap-blocker-card ${sevCls}`}>
-                                    <div className="wf-gap-blocker-top">
-                                      <span className="wf-scope-index-badge">{i + 1}</span>
-                                      <span className={`wf-gap-sev-text ${sevCls}`}>{sev}</span>
-                                      <span className="wf-gap-blocker-title">{g.gap_title}</span>
-                                      {reqIds.length > 0 && (
-                                        <span className="wf-gap-req-chip">{reqIds.join(', ')}</span>
-                                      )}
+                                  <li key={i}>
+                                    <div className="wf-blocker-head">
+                                      <span className={`wf-sev-dot ${sevCls}`} title={`${sev.toLowerCase()} severity`} />
+                                      <strong>{g.gap_title}</strong>
+                                      {reqIds.length > 0 && <span className="wf-blocker-reqs">{reqIds.join(', ')}</span>}
                                     </div>
                                     {actionHint && (
-                                      <p className="wf-gap-blocker-hint">{renderTextWithLinks(actionHint)}</p>
+                                      <p className="wf-blocker-hint" title={actionHint}>{renderTextWithLinks(actionHint)}</p>
                                     )}
-                                  </div>
+                                  </li>
                                 );
                               })}
-                            </div>
+                            </ul>
                           </div>
                         )}
                       </section>
@@ -1037,8 +1036,7 @@ export function WorkflowView({
                       <section className="wf-rationale-card">
                         <div className="wf-scope-panel-head">
                           <div className="wf-scope-panel-title-wrap">
-                            <IconTile size="sm" shape="square"><FiCheckCircle size={14} /></IconTile>
-                            <span className="wf-scope-col-title">Qualification Rationale</span>
+                            <span className="wf-scope-col-title">Qualification rationale</span>
                           </div>
                         </div>
                         <p className="wf-rationale-text">{renderTextWithLinks(verdictRationale)}</p>

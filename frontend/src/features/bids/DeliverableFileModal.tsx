@@ -280,7 +280,7 @@ export function DeliverableFileModal({
               </span>
             </div>
           ) : content ? (
-            <div className="deliverable-markdown-wrap">
+            <div className="deliverable-markdown-wrap wf-md-reader">
               <MarkdownRenderer content={content} />
             </div>
           ) : (

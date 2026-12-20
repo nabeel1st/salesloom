@@ -132,3 +132,33 @@
   .pp-split { grid-template-columns: 1fr; }
   .pp-search { width: 100%; margin-left: 0; }
 }
+
+/* ---------------------------------------------------------------- requirement ledger */
+.pp-ledger { font-size: 13px; }
+.pp-ledger th { font-size: 12px; font-weight: 500; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); padding: 8px 10px; }
+.pp-ledger td { padding: 11px 10px; }
+.pp-col-id { width: 92px; white-space: nowrap; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted) !important; }
+.pp-col-page { width: 56px; white-space: nowrap; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted) !important; }
+.pp-col-cat { width: 150px; white-space: nowrap; color: var(--text-secondary) !important; text-transform: capitalize; }
+.pp-col-support { width: 104px; white-space: nowrap; }
+.pp-cat-dot { display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--border-strong); vertical-align: middle; }
+.pp-ledger-row { cursor: pointer; }
+.pp-ledger-row:hover td { background: var(--bg-card-hover); }
+.pp-ledger-row.is-open td { background: var(--bg-subtle); border-bottom-color: transparent; }
+.pp-ledger-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pp-ledger-text { line-height: 1.5; max-width: 78ch; }
+.pp-ledger-tag { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 4px; font-size: 11px; text-transform: capitalize;
+  background: var(--bg-muted); color: var(--text-secondary); vertical-align: 1px; }
+.pp-ledger-tag.disqualifier { background: var(--danger-bg); color: var(--danger); }
+.pp-ledger-detail td { background: var(--bg-subtle); padding: 0 10px 14px 168px; }
+.pp-ledger-quote { margin: 0 0 8px; padding-left: 12px; max-width: 78ch; border-left: 2px solid var(--border-strong);
+  font-size: 12.5px; line-height: 1.55; color: var(--text-secondary); }
+.pp-ledger-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; font-size: 12px; color: var(--text-secondary); }
+
+@media (max-width: 900px) {
+  .pp-col-cat, .pp-col-page { display: none; }
+  .pp-ledger-detail td { padding-left: 10px; }
+}
+.pp-list-group { padding: 8px 12px 6px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-transform: capitalize;
+  background: var(--bg-subtle); border-bottom: 1px solid var(--border-subtle); }
+.pp-list > li + li .pp-list-group { border-top: none; }

@@ -2228,34 +2228,6 @@
   max-width: 100%;
 }
 
-.deliverable-markdown-wrap h1 {
-  font-size: 20px;
-  font-weight: 800;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: 8px;
-  margin: 0 0 16px;
-}
-
-.deliverable-markdown-wrap h2 {
-  font-size: 16px;
-  font-weight: 750;
-  color: var(--text-primary);
-  margin: 20px 0 10px;
-}
-
-.deliverable-markdown-wrap h3 {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-secondary);
-  margin: 16px 0 8px;
-}
-
-.deliverable-markdown-wrap p {
-  margin: 0 0 12px;
-  color: var(--text-secondary);
-}
-
 .deliverable-markdown-wrap pre {
   background: var(--bg-inverse);
   color: var(--text-inverse);
@@ -2281,34 +2253,6 @@
   background: transparent;
   padding: 0;
   color: inherit;
-}
-
-.deliverable-markdown-wrap ul, .deliverable-markdown-wrap ol {
-  padding-left: 20px;
-  margin: 8px 0 14px;
-}
-
-.deliverable-markdown-wrap li {
-  margin-bottom: 4px;
-}
-
-.deliverable-markdown-wrap table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 14px 0;
-  font-size: 12.5px;
-}
-
-.deliverable-markdown-wrap th, .deliverable-markdown-wrap td {
-  border: 1px solid var(--border-subtle);
-  padding: 8px 12px;
-  text-align: left;
-}
-
-.deliverable-markdown-wrap th {
-  background: var(--bg-subtle);
-  font-weight: 700;
-  color: var(--text-primary);
 }
 
 .deliverable-modal-footer {
@@ -5145,30 +5089,6 @@
   padding: 28px 34px;
   font-size: 13.5px;
   line-height: 1.65;
-}
-
-.artifact-document-sheet h1 {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  margin: 0 0 14px;
-  color: var(--text-primary);
-}
-
-.artifact-document-sheet h2 {
-  font-size: 16px;
-  font-weight: 650;
-  margin: 22px 0 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-}
-
-.artifact-document-sheet h3 {
-  font-size: 14px;
-  font-weight: 600;
-  margin: 16px 0 8px;
-  color: var(--text-primary);
 }
 
 .artifact-document-sheet ul,
@@ -9552,7 +9472,6 @@ code, pre, .mono, .inspector-timer, .artifacts-project-pill {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
-
 
 /* Bid Pipeline: two agent cards, no filters */
 .pipeline-inner {

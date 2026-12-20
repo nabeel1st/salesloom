@@ -536,7 +536,7 @@ export function ArtifactsView({
               </div>
 
               <div className="artifact-inspector-body">
-                <div className="artifact-document-sheet">
+                <div className="artifact-document-sheet wf-md-reader">
                   <MarkdownRenderer content={activeArtifact.content} />
                 </div>
               </div>

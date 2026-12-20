@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FiAlertTriangle, FiCheck, FiCheckCircle, FiCheckSquare, FiRefreshCw, FiUpload, FiXCircle } from 'react-icons/fi';
+import { FiCheck, FiCheckSquare, FiChevronDown, FiRefreshCw, FiUpload } from 'react-icons/fi';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
 import type { GapResolutionInput } from '../../api/bidsApi';
 
@@ -37,6 +37,14 @@ function formatReadableReqId(rawId: string, index: number): string {
   return pageMatch ? `REQ-${num} · p.${pageMatch[1]}` : `REQ-${num}`;
 }
 
+const STATUS_LABEL = { green: 'Matched', yellow: 'Needs proof', red: 'Gap' } as const;
+
+/** "[Page 30 / BDS Clause 20; Page 21 / ITB 49]" -> "p. 30, 21". The full citation stays in the row detail. */
+function pagesOf(citation: string): string {
+  const nums = Array.from(new Set(Array.from((citation || '').matchAll(/\bp(?:age|\.)?\s*(\d+)/gi), (m) => m[1])));
+  return nums.length ? `p. ${nums.slice(0, 3).join(', ')}${nums.length > 3 ? '…' : ''}` : '';
+}
+
 export function TrafficLightMatrix({
   requirements,
   onUploadEvidence,
@@ -50,6 +58,7 @@ export function TrafficLightMatrix({
   const [statusFilter, setStatusFilter] = useState<'ALL' | TrafficLightStatus>('ALL');
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | RequirementPriorityTag>('ALL');
   const [editingReqId, setEditingReqId] = useState<string | null>(null);
+  const [expandedReqId, setExpandedReqId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
   const [suggestUpdate, setSuggestUpdate] = useState(false);
   const [page, setPage] = useState(1);
@@ -171,69 +180,66 @@ export function TrafficLightMatrix({
         </div>
       </div>
 
-      <div className="wf-matrix-list">
+      <div className="tlm-list" role="list">
         {filtered.length === 0 ? (
-          <div className="wf-matrix-empty">No requirements match the selected status/priority filter.</div>
+          <div className="wf-matrix-empty">No requirements match this filter.</div>
         ) : (
           pagedReqs.map(({ item, idx }) => {
             const isGreen = item.status === 'GREEN';
             const isYellow = item.status === 'YELLOW';
-            const toneClass = isGreen ? 'tone-green' : isYellow ? 'tone-yellow' : 'tone-red';
+            const tone = isGreen ? 'green' : isYellow ? 'yellow' : 'red';
             const displayId = formatReadableReqId(item.req_id, idx);
             const savedResolution = gapResolutions[item.req_id];
             const isEditing = editingReqId === item.req_id;
+            const isOpen = expandedReqId === item.req_id || isEditing;
+            const pages = pagesOf(item.rfp_citation);
 
             return (
-              <div key={`${item.req_id}-${idx}`} className={`wf-req-row ${toneClass}`}>
-                <div className="wf-req-top">
-                  <div className="wf-req-ident">
-                    {isGreen ? (
-                      <FiCheckCircle size={14} className="wf-req-icon green" />
-                    ) : isYellow ? (
-                      <FiAlertTriangle size={14} className="wf-req-icon yellow" />
-                    ) : (
-                      <FiXCircle size={14} className="wf-req-icon red" />
-                    )}
-                    <span className="wf-req-code" title={item.req_id}>
-                      {displayId}
-                    </span>
-                    {item.category && <span className="wf-req-cat">{item.category}</span>}
-                    <span className={`wf-prio-tag ${item.priority === 'MANDATORY' ? 'mand' : ''}`}>
-                      {item.priority === 'MANDATORY' ? 'Mandatory' : 'Desirable'}
-                    </span>
-                    {item.rfp_citation && <span className="wf-req-cite">{item.rfp_citation}</span>}
-                  </div>
-
-                  <span className={`wf-status-tag ${toneClass}`}>
-                    {isGreen ? 'GREEN · Matched' : isYellow ? 'YELLOW · Needs proof' : 'RED · Gap / Policy'}
+              <div key={`${item.req_id}-${idx}`} role="listitem" className={`tlm-row ${isOpen ? 'is-open' : ''}`}>
+                <button
+                  type="button"
+                  className="tlm-summary"
+                  aria-expanded={isOpen}
+                  onClick={() => setExpandedReqId((cur) => (cur === item.req_id ? null : item.req_id))}
+                >
+                  <span className={`tlm-dot ${tone}`} title={STATUS_LABEL[tone]} aria-label={STATUS_LABEL[tone]} />
+                  <span className="tlm-id" title={item.req_id}>{displayId}</span>
+                  <span className="tlm-text">{item.requirement_text}</span>
+                  <span className="tlm-meta">
+                    {savedResolution && <FiCheck size={12} className="tlm-saved" aria-label="Response saved" />}
+                    {item.priority !== 'MANDATORY' && <span className="tlm-optional">Desirable</span>}
+                    {pages && <span className="tlm-page">{pages}</span>}
+                    <FiChevronDown size={14} className="tlm-chevron" aria-hidden="true" />
                   </span>
-                </div>
+                </button>
 
-                <p className="wf-req-text">{item.requirement_text}</p>
+                {isOpen && (
+                  <div className="tlm-detail">
+                    <dl className="tlm-facts">
+                      <div><dt>Status</dt><dd className={`tlm-status ${tone}`}>{STATUS_LABEL[tone]}</dd></div>
+                      {item.category && <div><dt>Category</dt><dd>{item.category}</dd></div>}
+                      {item.rfp_citation && <div><dt>Source</dt><dd>{item.rfp_citation.replace(/^\[|\]$/g, '')}</dd></div>}
+                    </dl>
 
-                {isGreen && item.citation_badge && (
-                  <div className="wf-req-citation">{item.citation_badge}</div>
-                )}
+                    {isGreen && item.citation_badge && <p className="tlm-note">{item.citation_badge}</p>}
+                    {!isGreen && (
+                      <p className="tlm-note">
+                        {item.gap_reason ||
+                          (isYellow
+                            ? 'No supporting company evidence yet.'
+                            : 'Conflicts with company policy or a mandatory eligibility rule.')}
+                      </p>
+                    )}
 
-                {savedResolution && (
-                  <div className="wf-req-saved-note">
-                    <FiCheck size={12} />
-                    <span>
-                      <strong>Response saved:</strong> {savedResolution.response_text}
-                      {savedResolution.suggest_knowledge_update ? ' (suggested as a company knowledge update)' : ''}
-                    </span>
-                  </div>
-                )}
+                    {savedResolution && (
+                      <p className="tlm-note tlm-response">
+                        <strong>Your response:</strong> {savedResolution.response_text}
+                        {savedResolution.suggest_knowledge_update ? ' (sent for knowledge review)' : ''}
+                      </p>
+                    )}
 
-                {(isYellow || (!isGreen && !isYellow)) && (
+                {!isGreen && (
                   <div className="wf-req-gap-row">
-                    <span className={`wf-req-gap-copy ${isYellow ? 'warn' : 'danger'}`}>
-                      {item.gap_reason ||
-                        (isYellow
-                          ? 'Missing supporting company evidence — resolve gap or attach proof.'
-                          : 'Conflicts with company policy or missing mandatory eligibility.')}
-                    </span>
-
                     <div className="wf-req-gap-actions">
                       {onSaveGapResolution && (
                         <button
@@ -310,6 +316,8 @@ export function TrafficLightMatrix({
                         </button>
                       </div>
                     </div>
+                  </div>
+                )}
                   </div>
                 )}
               </div>

@@ -1,3 +1,4 @@
+import { readableDate } from '../../shared/utils/formatting';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FiAlertCircle, FiArrowRight, FiCheckCircle, FiFileText, FiInbox, FiRefreshCw, FiSearch, FiZap } from 'react-icons/fi';
 import { fetchProposals, type ProposalSummary } from '../../api/proposalApi';
@@ -149,7 +150,7 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
                         <div className="pr-row-main">
                           <strong className="pr-row-title">{p.title || p.rfp_id}</strong>
                           <span className="pp-muted">
-                            {[p.client, p.deadline && `Deadline ${p.deadline}`, p.requirements ? `${p.requirements} requirements` : '']
+                            {[p.client, p.deadline && `Deadline ${readableDate(p.deadline)}`, p.requirements ? `${p.requirements} requirements` : '']
                               .filter(Boolean).join(' · ')}
                           </span>
                         </div>
