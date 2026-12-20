@@ -576,7 +576,7 @@ export function AgentFullScreenView({
                   </article>
                 ) : isAgentActive || isGenerating ? (
                   <div className="fullscreen-deliverables-working">
-                    <FiRefreshCw size={32} style={{ color: '#6366f1', animation: 'spin 0.9s linear infinite' }} />
+                    <FiRefreshCw size={32} style={{ color: 'var(--accent-text)', animation: 'spin 0.9s linear infinite' }} />
                     <h4>Formulating Deliverable</h4>
                     <p>{liveState?.latestAction || 'Synthesizing bid inputs and structuring official findings…'}</p>
                   </div>

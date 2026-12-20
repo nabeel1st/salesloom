@@ -3,8 +3,8 @@ interface BrandShieldMarkProps {
   className?: string;
 }
 
-/** Crisp cobalt shield emblem for RFP Bid Studio brand lockup. */
-export function BrandShieldMark({ size = 34, className = '' }: BrandShieldMarkProps) {
+/** Flat shield emblem for the RFP Bid Studio lockup. Colours come from theme tokens. */
+export function BrandShieldMark({ size = 30, className = '' }: BrandShieldMarkProps) {
   return (
     <svg
       width={size}
@@ -15,27 +15,20 @@ export function BrandShieldMark({ size = 34, className = '' }: BrandShieldMarkPr
       className={className}
       aria-hidden="true"
     >
-      <rect width="36" height="36" rx="10" fill="url(#rfpStudioShieldGrad)" />
+      <rect width="36" height="36" rx="9" style={{ fill: 'var(--accent)' }} />
       <path
-        d="M18 7.5L26 10.75V17.4C26 22.35 22.58 26.82 18 28.5C13.42 26.82 10 22.35 10 17.4V10.75L18 7.5Z"
-        stroke="white"
-        strokeWidth="1.9"
+        d="M18 8.5L25.5 11.5V17.6C25.5 22.2 22.3 26.3 18 27.8C13.7 26.3 10.5 22.2 10.5 17.6V11.5L18 8.5Z"
+        style={{ stroke: 'var(--text-on-accent)' }}
+        strokeWidth="1.8"
         strokeLinejoin="round"
-        fill="rgba(255,255,255,0.12)"
       />
       <path
-        d="M15.1 18.1L17.15 20.15L21.3 15.6"
-        stroke="white"
-        strokeWidth="1.9"
+        d="M15.2 18.1L17.2 20.1L21.1 15.9"
+        style={{ stroke: 'var(--text-on-accent)' }}
+        strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <defs>
-        <linearGradient id="rfpStudioShieldGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#2563EB" />
-          <stop offset="1" stopColor="#1D4ED8" />
-        </linearGradient>
-      </defs>
     </svg>
   );
 }

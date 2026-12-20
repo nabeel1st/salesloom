@@ -257,12 +257,12 @@ export function DeliverableFileModal({
                 justifyContent: 'center',
                 minHeight: '260px',
                 gap: '14px',
-                color: '#94a3b8',
+                color: 'var(--text-muted)',
               }}
             >
               <FiRefreshCw
                 size={28}
-                style={{ color: '#6366f1', animation: 'spin 0.9s linear infinite' }}
+                style={{ color: 'var(--accent-text)', animation: 'spin 0.9s linear infinite' }}
               />
               <span style={{ fontSize: '13px', fontWeight: 500 }}>
                 Loading {displayName} from project repository...
@@ -271,11 +271,11 @@ export function DeliverableFileModal({
           ) : fetchError ? (
             <div
               className="deliverable-empty-state"
-              style={{ color: '#dc2626', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}
+              style={{ color: 'var(--danger)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}
             >
               <FiAlertTriangle size={28} />
               <p style={{ margin: 0, fontWeight: 600 }}>{fetchError}</p>
-              <span style={{ fontSize: 12, color: '#64748b', wordBreak: 'break-all' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
                 Requested: {targetPath}
               </span>
             </div>

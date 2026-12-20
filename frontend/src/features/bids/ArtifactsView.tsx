@@ -269,9 +269,9 @@ export function ArtifactsView({
                 padding: '10px 14px',
                 marginBottom: '14px',
                 borderRadius: '10px',
-                background: '#fef3c7',
-                border: '1px solid #fde68a',
-                color: '#92400e',
+                background: 'var(--warning-bg)',
+                border: '1px solid var(--warning-border)',
+                color: 'var(--warning)',
                 fontSize: '13px',
               }}
             >
@@ -508,7 +508,7 @@ export function ArtifactsView({
                       <span>{getArtifactDisplayTitle(activeArtifact)}</span>
                     </div>
                     {activeArtifact.summary && (
-                      <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#94a3b8' }}>
+                      <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>
                         {activeArtifact.summary}
                       </p>
                     )}
@@ -521,7 +521,7 @@ export function ArtifactsView({
                     className="inspector-action-btn"
                     onClick={() => handleCopy(activeArtifact.content)}
                   >
-                    {copied ? <FiCheck size={13} color="#10b981" /> : <FiCopy size={13} />}
+                    {copied ? <FiCheck size={13} color="var(--success)" /> : <FiCopy size={13} />}
                     <span>{copied ? 'Copied' : 'Copy'}</span>
                   </button>
                   <button

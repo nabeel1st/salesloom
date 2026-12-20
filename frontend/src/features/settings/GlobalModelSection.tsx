@@ -146,7 +146,7 @@ export function GlobalModelSection({
           <label className="settings-label" htmlFor="settings-global-apikey">
             {(currentProviderConfig?.name || 'Provider').split('(')[0].trim()} API Key
             {currentProviderConfig?.hasKey && (
-              <span style={{ marginLeft: 8, color: '#059669', fontSize: 11, fontWeight: 600 }}>
+              <span style={{ marginLeft: 8, color: 'var(--success)', fontSize: 11, fontWeight: 600 }}>
                 ✓ {currentProviderConfig.maskedKey || 'Key Configured'}
               </span>
             )}

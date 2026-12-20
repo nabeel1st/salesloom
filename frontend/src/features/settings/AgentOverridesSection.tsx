@@ -18,7 +18,7 @@ const AGENT_ICON_MAP: Record<string, any> = {
 };
 
 const AGENT_STYLE_MAP: Record<string, { bg: string; color: string }> = {
-  'rfp-qualifier': { bg: '#ecfdf5', color: '#059669' },
+  'rfp-qualifier': { bg: 'var(--success-bg)', color: 'var(--success)' },
 };
 
 export interface AgentLocalState {
@@ -74,7 +74,7 @@ export function AgentOverridesSection({
             isSaving: false,
           };
           const IconComponent = AGENT_ICON_MAP[agent.id] || FiCpu;
-          const styleAccent = AGENT_STYLE_MAP[agent.id] || { bg: '#eef2ff', color: '#4f46e5' };
+          const styleAccent = AGENT_STYLE_MAP[agent.id] || { bg: 'var(--accent-soft)', color: 'var(--accent-text)' };
           const showKey = Boolean(showAgentKeys[agent.id]);
           const isCustom = !agState.isInherited;
           const hasPendingInheritReset = agent.isInherited === false && agState.isInherited === true;
@@ -194,7 +194,7 @@ export function AgentOverridesSection({
                     <label className="settings-label" htmlFor={`agent-key-${agent.id}`}>
                       Dedicated API Key (Optional)
                       {agent.hasCustomKey && (
-                        <span style={{ marginLeft: 6, color: '#059669', fontSize: 11, fontWeight: 600 }}>
+                        <span style={{ marginLeft: 6, color: 'var(--success)', fontSize: 11, fontWeight: 600 }}>
                           ✓ {agent.maskedCustomKey}
                         </span>
                       )}

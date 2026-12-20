@@ -216,13 +216,13 @@ export function ChatWindow({
               justifyContent: 'center',
               height: '340px',
               gap: '14px',
-              color: '#94a3b8',
+              color: 'var(--text-muted)',
             }}
           >
             <FiRefreshCw
               style={{
                 fontSize: '26px',
-                color: '#6366f1',
+                color: 'var(--accent-text)',
                 animation: 'spin 0.9s linear infinite',
               }}
             />

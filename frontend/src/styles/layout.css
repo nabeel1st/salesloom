@@ -1,10 +1,9 @@
-/* ==========================================================================
-   2. Application Shell, Static Sidebar, Topbar & Responsive Layout
-   ========================================================================== */
-
-
 .sidebar-overlay {
   display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: var(--overlay);
 }
 
 .sidebar-close {
@@ -108,8 +107,10 @@
 }
 
 .sidebar-conv-item.active {
-  background: #35365b70;
-  color: #e2e6ff;
+  font-weight: 550;
+  background: var(--bg-card) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-subtle);
 }
 
 .sidebar-conv-delete {
@@ -117,7 +118,7 @@
   padding: 2px;
   border-radius: 3px;
   transition: all var(--transition-fast);
-  color: #c1c9df;
+  color: var(--text-muted);
 }
 
 .sidebar-conv-delete:focus-visible {
@@ -127,7 +128,7 @@
 .sidebar-empty {
   padding: 12px;
   text-align: center;
-  color: #8c9bb9;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
@@ -182,7 +183,7 @@
 
   .sidebar-close {
     display: flex;
-    color: #c5cde1;
+    color: var(--text-muted);
   }
 }
 
@@ -207,8 +208,7 @@
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: rgba(15, 23, 42, 0.36);
-  backdrop-filter: blur(2px);
+  background: var(--overlay);
   display: flex;
   justify-content: flex-end;
   animation: modalFadeIn 0.16s ease both;
@@ -219,7 +219,7 @@
   height: 100%;
   background: var(--bg-canvas);
   border-left: 1px solid var(--border-subtle);
-  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.18);
+  box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -264,7 +264,7 @@
 
 .workspace-drawer-tab.active {
   background: var(--bg-card);
-  color: var(--accent);
+  color: var(--text-primary);
   box-shadow: var(--shadow-xs);
 }
 
@@ -306,7 +306,7 @@
   gap: 8px;
   cursor: pointer;
   position: relative;
-  color: #aebbd4;
+  color: var(--text-muted);
   font-size: 11px;
   padding: 8px 10px;
   border-radius: 6px;
@@ -358,7 +358,7 @@
 }
 
 .workspace-chat-tab:hover {
-  color: #0f172a;
+  color: var(--text-primary);
 }
 
 .workspace-chat-tab:active {
@@ -386,24 +386,18 @@
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  overflow: hidden;
   grid-area: sidebar;
   position: relative;
-  left: auto;
-  top: auto;
-  z-index: auto;
-  width: auto;
   height: 100%;
   padding: 0 12px 14px;
   overflow-y: auto;
-  background: linear-gradient(180deg, #1a2642 0%, #141f36 100%) !important;
-  border-right: 1px solid #283758 !important;
-  color: #cbd5e1 !important;
-  box-shadow: 2px 0 16px rgba(10, 16, 30, 0.2);
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
 }
 
 .sidebar-conv-item, .sidebar-conv-delete, .sidebar-empty {
-  color: #94a3b8;
+  color: var(--text-muted);
 }
 
 @media (max-width: 768px) {
@@ -416,7 +410,7 @@
     width: 248px;
     transform: translateX(-100%);
     height: 100dvh;
-    background: linear-gradient(130deg, #f4f6ff, #fff);
+    background: var(--bg-subtle);
   }
 }
 
@@ -498,51 +492,31 @@
 .topbar-decision-tag.neutral {
   background: var(--warning-bg);
   color: var(--warning);
-  border-color: rgba(217, 119, 6, 0.25);
+  border-color: color-mix(in srgb, var(--warning) 25%, transparent);
 }
 
 .rfp-topbar {
   position: relative;
   grid-area: topbar;
   height: var(--topbar-height) !important;
-  padding: 0 24px !important;
-  background: radial-gradient(ellipse at 85% 0%, rgba(56, 189, 248, 0.14), transparent 48%), linear-gradient(90deg, rgba(13, 20, 38, 0.94) 0%, rgba(19, 30, 56, 0.90) 100%) !important;
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  color: #f8fafc !important;
-  border-bottom: 1px solid rgba(96, 165, 250, 0.22) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 24px -10px rgba(15, 23, 42, 0.35) !important;
+  padding: 0 20px !important;
+  background: var(--bg-chrome) !important;
+  color: var(--text-primary) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  box-shadow: none !important;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
-.rfp-topbar::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(56, 189, 248, 0.55) 0%, rgba(59, 130, 246, 0.28) 45%, transparent 100%);
-  pointer-events: none;
-}
 
-:root[data-theme="dark"] .rfp-topbar {
-  background: radial-gradient(ellipse at 85% 0%, rgba(56, 189, 248, 0.16), transparent 48%), linear-gradient(90deg, rgba(15, 23, 42, 0.92) 0%, rgba(11, 18, 34, 0.90) 100%) !important;
-  border-bottom: 1px solid rgba(96, 165, 250, 0.24) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 28px -8px rgba(0, 0, 0, 0.55) !important;
-}
 
-.rfp-topbar .rfp-hamburger-btn {
-  color: #cbd5e1;
-}
 
-.rfp-topbar .rfp-hamburger-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-}
+
+
+
+
 
 .rfp-topbar-left {
   display: flex;
@@ -567,20 +541,14 @@
 }
 
 .rfp-hamburger-btn:hover {
-  background: var(--bg-card-hover);
+  background: var(--bg-subtle);
   color: var(--text-primary);
 }
 
 .rfp-breadcrumb {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 13px 4px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  gap: 6px;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -588,36 +556,34 @@
 .rfp-breadcrumb-home {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 7px;
-  margin-left: -4px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  margin-left: -8px;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: #f1f5f9;
+  color: var(--text-muted);
   font-family: var(--font-sans);
   font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 500;
   cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .rfp-breadcrumb-home:hover {
-  background: rgba(59, 130, 246, 0.18);
-  color: #93c5fd;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
 }
 
 .rfp-breadcrumb-sep {
   display: inline-flex;
   align-items: center;
-  color: #94a3b8;
-  opacity: 0.75;
+  color: var(--border-strong);
 }
 
 .rfp-breadcrumb-current {
-  font-weight: 500;
-  color: #cbd5e1;
+  font-weight: 600;
+  color: var(--text-primary);
   font-size: 13px;
 }
 
@@ -629,7 +595,7 @@
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  border: 1px solid rgba(217, 119, 6, 0.28);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
   background: var(--warning-bg);
   color: var(--warning);
   white-space: nowrap;
@@ -645,19 +611,19 @@
 .rfp-status-pill.success {
   background: var(--success-bg);
   color: var(--success);
-  border-color: rgba(16, 185, 129, 0.25);
+  border-color: color-mix(in srgb, var(--success) 25%, transparent);
 }
 
 .rfp-status-pill.danger {
   background: var(--danger-bg);
   color: var(--danger);
-  border-color: rgba(239, 68, 68, 0.25);
+  border-color: color-mix(in srgb, var(--danger) 25%, transparent);
 }
 
 .rfp-topbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -665,34 +631,29 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
-  padding: 0 13px;
-  border-radius: 9px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
-  font-size: 12.5px;
+  height: 30px;
+  padding: 0 11px;
+  margin-right: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.16s ease;
 }
 
 .rfp-connection-pill:hover {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(148, 163, 184, 0.35);
-  color: #ffffff;
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
 }
 
 .rfp-connection-pill.is-online {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(148, 163, 184, 0.22);
-  color: #e2e8f0;
+  color: var(--text-secondary);
 }
 
 .rfp-pulse-dot.online {
-  background: #34d399;
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+  background: var(--success);
 }
 
 .rfp-pulse-dot {
@@ -702,31 +663,26 @@
   background: var(--text-muted);
 }
 
-.rfp-pulse-dot.online {
-  background: var(--status-success-dot);
-}
+
 
 .rfp-icon-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: all 0.16s ease;
 }
 
 .rfp-icon-btn:hover {
-  background: rgba(59, 130, 246, 0.2);
-  border-color: rgba(96, 165, 250, 0.5);
-  color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 14px rgba(59, 130, 246, 0.3);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
 }
 
 .rfp-user-chip-wrap {
@@ -751,34 +707,32 @@
 }
 
 .rfp-chip-logout-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(255, 255, 255, 0.06);
-  color: #cbd5e1;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: all 0.15s ease;
 }
 
 .rfp-chip-logout-btn:hover {
-  background: rgba(239, 68, 68, 0.18);
-  border-color: rgba(248, 113, 113, 0.42);
-  color: #fca5a5;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .rfp-avatar {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: var(--accent-indigo);
-  color: #ffffff;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -803,19 +757,9 @@
   color: var(--text-muted);
 }
 
-.sidebar-overlay {
-  display: none;
-  position: fixed;
-  inset: 0;
-  z-index: 110;
-  background: rgba(15, 23, 42, 0.24);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-}
 
-:root[data-theme="dark"] .sidebar-overlay {
-  background: rgba(2, 6, 23, 0.56);
-}
+
+
 
 .sidebar-overlay.visible {
   display: none;
@@ -827,41 +771,31 @@
   top: auto !important;
   left: auto !important;
   bottom: auto !important;
-  width: 264px !important;
-  min-width: 264px !important;
-  max-width: 264px !important;
+  width: var(--sidebar-width) !important;
+  min-width: var(--sidebar-width) !important;
+  max-width: var(--sidebar-width) !important;
   height: 100% !important;
   max-height: 100dvh !important;
   z-index: 10 !important;
-  background: radial-gradient(ellipse at 18% 4%, rgba(56, 189, 248, 0.16), transparent 42%), radial-gradient(ellipse at 80% 92%, rgba(37, 99, 235, 0.14), transparent 45%), linear-gradient(180deg, rgba(13, 20, 38, 0.98) 0%, rgba(17, 27, 50, 0.96) 55%, rgba(12, 18, 34, 0.99) 100%) !important;
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  color: #cbd5e1 !important;
-  border-right: 1px solid rgba(96, 165, 250, 0.18) !important;
-  box-shadow: 6px 0 28px rgba(15, 23, 42, 0.18) !important;
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  border-right: 1px solid var(--border-subtle);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 18px 14px !important;
+  padding: 14px 12px !important;
   overflow-y: auto;
   user-select: none;
   transform: none !important;
   transition: none;
 }
 
-:root[data-theme="dark"] .rfp-sidebar {
-  background: radial-gradient(ellipse at 18% 4%, rgba(56, 189, 248, 0.18), transparent 42%), radial-gradient(ellipse at 80% 92%, rgba(37, 99, 235, 0.15), transparent 45%), linear-gradient(180deg, rgba(15, 23, 42, 0.97) 0%, rgba(11, 18, 34, 0.98) 100%) !important;
-  border-right: 1px solid rgba(96, 165, 250, 0.2) !important;
-  box-shadow: 6px 0 30px rgba(0, 0, 0, 0.48) !important;
-}
 
-.rfp-sidebar .rfp-brand-text h1 {
-  color: #f8fafc;
-}
 
-.rfp-sidebar .rfp-brand-text p {
-  color: #94a3b8;
-}
+
+
+
 
 .rfp-sidebar.open {
   transform: none !important;
@@ -890,9 +824,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 2px 4px 14px !important;
-  border-bottom: none !important;
-  margin-bottom: 6px;
+  padding: 2px 6px 14px !important;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle) !important;
 }
 
 .rfp-sidebar.collapsed .rfp-brand {
@@ -905,7 +839,7 @@
   height: 34px;
   border-radius: 9px;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--text-on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -914,17 +848,17 @@
 
 .rfp-brand-text h1 {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
   line-height: 1.2;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
 .rfp-brand-text p {
   margin: 2px 0 0;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -935,7 +869,7 @@
 .rfp-nav-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .rfp-sidebar.collapsed .rfp-nav-list {
@@ -943,21 +877,23 @@
 }
 
 .rfp-nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 12px 13px;
-  border: 1px solid transparent;
-  border-radius: 11px;
+  height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-md);
   background: transparent;
-  color: #cbd5e1;
-  font-size: 13.5px;
+  color: var(--text-secondary);
+  font-size: 13px;
   font-weight: 500;
   font-family: var(--font-sans);
   cursor: pointer;
   text-align: left;
-  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .rfp-sidebar.collapsed .rfp-nav-item {
@@ -968,38 +904,31 @@
 }
 
 .rfp-nav-item:hover {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(148, 163, 184, 0.16);
-  color: #ffffff;
-  transform: translateX(2px);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-primary);
 }
 
 .rfp-nav-item.active {
-  position: relative;
-  background: linear-gradient(90deg, rgba(56, 189, 248, 0.16) 0%, rgba(37, 99, 235, 0.18) 55%, rgba(37, 99, 235, 0.05) 100%);
-  color: #ffffff;
-  border-color: rgba(96, 165, 250, 0.42);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 18px rgba(37, 99, 235, 0.24);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
 .d2-nav-item.active::before {
   content: '';
-  display: block;
   position: absolute;
-  left: -1px;
-  top: 8px;
-  bottom: 8px;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
   width: 3px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #38bdf8 0%, #3b82f6 100%);
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.85);
+  background: var(--accent);
 }
 
 .rfp-nav-left {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -1013,34 +942,33 @@
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  opacity: 0.85;
+  color: var(--text-muted);
 }
 
 .rfp-nav-item.active .rfp-nav-icon {
-  opacity: 1;
+  color: var(--accent-text);
 }
 
 .rfp-nav-badge {
   font-size: 11px;
   font-weight: 600;
   min-width: 20px;
-  height: 20px;
+  height: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: 999px;
-  background: var(--bg-subtle);
+  background: var(--bg-muted);
   color: var(--text-secondary);
-  border: 1px solid var(--border-subtle);
+  border: none;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 
 .rfp-nav-item.active .rfp-nav-badge {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
+  background: var(--bg-card);
+  color: var(--accent-text);
 }
 
 .rfp-bids-section {
@@ -1057,7 +985,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 8px;
+  padding: 0 6px 6px 10px;
 }
 
 .rfp-sidebar.collapsed .rfp-bids-header {
@@ -1066,9 +994,8 @@
 }
 
 .rfp-bids-header span {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
@@ -1083,12 +1010,11 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .rfp-add-bid-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
 }
 
 .sidebar-brand {
@@ -1134,13 +1060,7 @@
   color: var(--text-primary) !important;
 }
 
-.sidebar-conv-item.active {
-  border-color: rgba(99, 102, 241, 0.35);
-  font-weight: 550;
-  background: var(--bg-card) !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--border-subtle);
-}
+
 
 .sidebar-conv-title {
   flex: 1;
@@ -1265,7 +1185,7 @@
     position: fixed;
     inset: 0;
     z-index: 90;
-    background: #111a3266;
+    background: var(--overlay);
     backdrop-filter: blur(3px);
     display: block;
   }
@@ -1282,7 +1202,7 @@
     z-index: 120 !important;
     transform: translateX(-104%) !important;
     transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-    box-shadow: 8px 0 32px rgba(15, 23, 42, 0.24) !important;
+    box-shadow: var(--shadow-lg) !important;
   }
 
   .rfp-sidebar.open {
@@ -1292,6 +1212,20 @@
 
 @media (max-width: 640px) {
   .rfp-breadcrumb-sep, .rfp-breadcrumb-current, .rfp-user-meta {
+    display: none;
+  }
+
+  /* Keep the status signal, drop the label, so the topbar does not collide. */
+  .rfp-connection-pill {
+    width: 32px;
+    padding: 0;
+    margin-right: 0;
+    justify-content: center;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .rfp-connection-pill > span:not(.rfp-pulse-dot) {
     display: none;
   }
 }
@@ -1327,13 +1261,12 @@
 }
 
 .d2-nav-list {
-  gap: 6px;
+  gap: 2px;
 }
 
 .d2-nav-item {
   position: relative;
-  border-radius: 11px;
-  padding: 12px 13px;
+  border-radius: var(--radius-md);
 }
 
 .d2-sidebar-bottom {
@@ -1345,89 +1278,60 @@
 
 .d2-bids-section {
   margin-top: 0 !important;
-  padding: 11px 10px 9px !important;
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(148, 163, 184, 0.18) !important;
-  border-top: 1px solid rgba(148, 163, 184, 0.18) !important;
-  border-radius: 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  max-height: 170px !important;
+  padding: 12px 0 4px !important;
+  background: transparent;
+  border: none !important;
+  border-top: 1px solid var(--border-subtle) !important;
+  border-radius: 0;
+  box-shadow: none;
+  max-height: 190px !important;
 }
 
-.rfp-sidebar .rfp-bids-header span {
-  color: #94a3b8;
-}
 
-.rfp-sidebar .rfp-add-bid-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(148, 163, 184, 0.22);
-  color: #cbd5e1;
-}
 
-.rfp-sidebar .d2-bid-item {
-  color: #cbd5e1;
-}
 
-.rfp-sidebar .d2-bid-item:hover {
-  background: rgba(255, 255, 255, 0.07);
-  color: #ffffff;
-}
 
-.rfp-sidebar .d2-bid-item.active {
-  background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(96, 165, 250, 0.3);
-  color: #ffffff;
-}
 
-.rfp-sidebar .d2-user-footer {
-  border-top-color: rgba(148, 163, 184, 0.16);
-}
 
-.rfp-sidebar .d2-user-name {
-  color: #f8fafc;
-}
 
-.rfp-sidebar .d2-user-email {
-  color: #94a3b8;
-}
 
-.rfp-sidebar .d2-user-info-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
 
-.rfp-sidebar .d2-user-settings-btn {
-  color: #94a3b8;
-}
 
-.rfp-sidebar .d2-user-settings-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-}
+
+
+
+
+
+
+
+
+
+
+
 
 .d2-bid-item {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 9px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12.5px;
   font-weight: 500;
   text-align: left;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .d2-bid-item:hover {
-  background: var(--bg-card-hover);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
 }
 
 .d2-bid-item.active {
-  background: var(--bg-active);
+  background: var(--bg-card);
   border-color: var(--border-subtle);
   color: var(--text-primary);
   font-weight: 600;
@@ -1455,23 +1359,25 @@
 }
 
 .d2-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
 }
 
 .d2-dot.accent { background: var(--accent); }
 .d2-dot.muted { background: var(--border-strong); }
-.d2-dot.go { background: #10b981; }
-.d2-dot.nogo { background: #ef4444; }
-.d2-dot.pending { background: #10b981; opacity: 0.75; }
+.d2-dot.go { background: var(--success); }
+.d2-dot.nogo { background: var(--danger); }
+.d2-dot.pending {
+  background: var(--warning);
+}
 
 .d2-user-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 4px 2px;
+  padding: 10px 2px 0;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -1487,16 +1393,15 @@
 }
 
 .d2-user-info-btn:hover {
-  background: var(--bg-card-hover);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
 }
 
 .d2-user-avatar {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--text-active);
+  background: var(--bg-muted);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
   display: inline-flex;
@@ -1542,7 +1447,7 @@
 }
 
 .d2-user-settings-btn:hover {
-  background: var(--bg-card-hover);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   color: var(--text-primary);
 }
 

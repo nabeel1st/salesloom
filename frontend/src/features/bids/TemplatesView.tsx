@@ -125,14 +125,14 @@ export function TemplatesView() {
 
       <div style={{ padding: '18px 24px', display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '1240px', width: '100%' }}>
         {error && (
-          <div role="alert" style={{ padding: '10px 14px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div role="alert" style={{ padding: '10px 14px', borderRadius: '8px', background: 'var(--danger-bg)', border: '1px solid var(--danger-border)', color: 'var(--danger)', fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <FiAlertCircle size={15} />
             <span>{error}</span>
           </div>
         )}
 
         {statusMsg && (
-          <div style={{ padding: '10px 14px', borderRadius: '8px', background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#166534', fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'var(--success-bg)', border: '1px solid var(--success-border)', color: 'var(--success)', fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <FiCheckCircle size={15} />
             <span>{statusMsg}</span>
           </div>
@@ -214,7 +214,7 @@ export function TemplatesView() {
                     aria-label="Pick primary color"
                     value={primaryHex}
                     onChange={(e) => setBranding({ ...branding, primary_color_hex: e.target.value.replace('#', '').toUpperCase() })}
-                    style={{ width: '36px', height: '34px', padding: 0, border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer' }}
+                    style={{ width: '36px', height: '34px', padding: 0, border: '1px solid var(--border-strong)', borderRadius: '6px', cursor: 'pointer' }}
                   />
                   <input
                     id="brandPrimaryHex"
@@ -235,7 +235,7 @@ export function TemplatesView() {
                     aria-label="Pick accent color"
                     value={accentHex}
                     onChange={(e) => setBranding({ ...branding, accent_color_hex: e.target.value.replace('#', '').toUpperCase() })}
-                    style={{ width: '36px', height: '34px', padding: 0, border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer' }}
+                    style={{ width: '36px', height: '34px', padding: 0, border: '1px solid var(--border-strong)', borderRadius: '6px', cursor: 'pointer' }}
                   />
                   <input
                     id="brandAccentHex"

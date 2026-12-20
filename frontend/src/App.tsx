@@ -13,7 +13,7 @@ function AppContent() {
   if (isLoading) {
     return (
       <div className="auth-splash-screen">
-        <div style={{ fontSize: '20px', fontWeight: 700, color: '#f8fafc', letterSpacing: '-0.02em' }}>
+        <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
           RFP Bid Studio
         </div>
         <div className="auth-splash-sub">Verifying bid workspace session…</div>

@@ -80,7 +80,7 @@ export function Sidebar({
         <div className="d2-sidebar-top">
           <div className="rfp-brand d2-brand">
             <div className="sidebar-brand" title="RFP Bid Studio — Dual-Proposal Engine">
-              <BrandShieldMark size={34} />
+              <BrandShieldMark size={30} />
               <div className="rfp-brand-text">
                 <h1>RFP Bid Studio</h1>
                 <p>Bid Intelligence</p>

@@ -221,8 +221,8 @@ export function SettingsView() {
   if (loading) {
     return (
       <div className="settings-view-container" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <FiRefreshCw size={28} style={{ color: '#4f46e5', animation: 'spin 0.8s linear infinite' }} />
-        <p style={{ marginTop: 12, color: '#64748b', fontSize: 14 }}>Loading workspace settings…</p>
+        <FiRefreshCw size={28} style={{ color: 'var(--accent-text)', animation: 'spin 0.8s linear infinite' }} />
+        <p style={{ marginTop: 12, color: 'var(--text-muted)', fontSize: 14 }}>Loading workspace settings…</p>
       </div>
     );
   }
@@ -373,7 +373,7 @@ export function SettingsView() {
                 Applying your configuration and waiting for live reload. Please wait — this dialog will close automatically once applied.
               </p>
               {savingElapsedSec > 0 && (
-                <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
                   {savingElapsedSec}s elapsed…
                 </span>
               )}

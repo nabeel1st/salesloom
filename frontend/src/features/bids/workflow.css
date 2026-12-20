@@ -36,9 +36,9 @@
   border-radius: 11px;
   display: grid;
   place-items: center;
-  background: var(--icon-tile-bg, #eff6ff);
-  color: var(--icon-tile-color, #2563eb);
-  border: 1px solid var(--icon-tile-border, #dbeafe);
+  background: var(--icon-tile-bg, var(--bg-subtle));
+  color: var(--icon-tile-color, var(--accent-text));
+  border: 1px solid var(--icon-tile-border, var(--border-subtle));
   flex-shrink: 0;
 }
 
@@ -86,9 +86,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 20px 24px 32px;
-  background-image:
-    radial-gradient(at 85% 0%, rgba(79, 134, 247, 0.05) 0px, transparent 50%),
-    radial-gradient(at 10% 80%, rgba(79, 134, 247, 0.03) 0px, transparent 45%);
+  background-image: transparent;
 }
 
 .wf-inner {
@@ -284,7 +282,7 @@
 }
 
 .wf-inline-link {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
   font-weight: 500;
@@ -325,7 +323,7 @@
 }
 
 .wf-eval-bullets li::marker {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .wf-eval-tail {
@@ -370,7 +368,7 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .wf-rationale-text {
@@ -632,7 +630,7 @@
   height: 20px;
   border-radius: 6px;
   background: var(--icon-tile-bg);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 700;
   flex-shrink: 0;
@@ -656,11 +654,11 @@
 }
 
 .wf-gap-blocker-card.high {
-  border-left-color: rgba(239, 68, 68, 0.55);
+  border-left-color: color-mix(in srgb, var(--danger) 55%, transparent);
 }
 
 .wf-gap-blocker-card.medium {
-  border-left-color: rgba(245, 158, 11, 0.55);
+  border-left-color: color-mix(in srgb, var(--warning) 55%, transparent);
 }
 
 .wf-gap-blocker-card.low {
@@ -675,7 +673,7 @@
 
 .wf-gap-sev-text.high { color: var(--danger); }
 .wf-gap-sev-text.medium { color: var(--warning); }
-.wf-gap-sev-text.low { color: var(--accent); }
+.wf-gap-sev-text.low { color: var(--accent-text); }
 
 .wf-scope-ul {
   margin: 0;
@@ -786,13 +784,13 @@
 
 .wf-stage-chip.done {
   background: var(--success-bg);
-  border-color: rgba(16, 185, 129, 0.25);
+  border-color: color-mix(in srgb, var(--success) 25%, transparent);
   color: var(--success);
 }
 
 .wf-stage-chip.failed {
   background: var(--danger-bg);
-  border-color: rgba(239, 68, 68, 0.25);
+  border-color: color-mix(in srgb, var(--danger) 25%, transparent);
   color: var(--danger);
 }
 
@@ -832,16 +830,16 @@
 }
 
 .wf-btn.primary {
-  background: linear-gradient(135deg, #4278e0 0%, #2f62c8 100%);
-  color: #ffffff;
+  background: var(--accent);
+  color: var(--text-on-accent);
   border-color: rgba(255, 255, 255, 0.14);
-  box-shadow: 0 2px 6px rgba(47, 98, 200, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: none;
 }
 
 .wf-btn.primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #376ad2 0%, #2856b6 100%);
+  background: var(--accent);
   transform: translateY(-1px);
-  box-shadow: 0 3px 10px rgba(47, 98, 200, 0.26);
+  box-shadow: none;
 }
 
 .wf-btn.secondary {
@@ -856,13 +854,13 @@
 
 .wf-btn.approve {
   background: var(--success-bg);
-  border-color: rgba(16, 185, 129, 0.35);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
   color: var(--success);
 }
 
 .wf-btn.override {
   background: var(--warning-bg);
-  border-color: rgba(245, 158, 11, 0.35);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
   color: var(--warning);
 }
 
@@ -1013,19 +1011,19 @@
 
 .wf-filter-chip.tone-green.active {
   background: var(--success-bg);
-  border-color: rgba(16, 185, 129, 0.45);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
   color: var(--success);
 }
 
 .wf-filter-chip.tone-yellow.active {
   background: var(--warning-bg);
-  border-color: rgba(245, 158, 11, 0.45);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
   color: var(--warning);
 }
 
 .wf-filter-chip.tone-red.active {
   background: var(--danger-bg);
-  border-color: rgba(239, 68, 68, 0.45);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
   color: var(--danger);
 }
 
@@ -1084,21 +1082,21 @@
 }
 
 .wf-req-row.tone-green {
-  border-color: rgba(16, 185, 129, 0.25);
+  border-color: color-mix(in srgb, var(--success) 25%, transparent);
   border-left-color: var(--success);
-  background: rgba(16, 185, 129, 0.06);
+  background: color-mix(in srgb, var(--success) 6%, transparent);
 }
 
 .wf-req-row.tone-yellow {
-  border-color: rgba(245, 158, 11, 0.28);
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
   border-left-color: var(--warning);
-  background: rgba(245, 158, 11, 0.07);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
 }
 
 .wf-req-row.tone-red {
-  border-color: rgba(239, 68, 68, 0.28);
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
   border-left-color: var(--danger);
-  background: rgba(239, 68, 68, 0.07);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
 }
 
 .wf-req-top {
@@ -1231,7 +1229,7 @@
 
 .wf-btn-xs.resolved {
   background: var(--success-bg);
-  border-color: rgba(16, 185, 129, 0.45);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
   color: var(--success);
 }
 
@@ -1524,7 +1522,7 @@
 .wf-dir-del-btn:hover {
   background: var(--danger-bg);
   color: var(--danger);
-  border-color: rgba(239, 68, 68, 0.25);
+  border-color: color-mix(in srgb, var(--danger) 25%, transparent);
 }
 
 .wf-bid-dir-body {
@@ -1718,7 +1716,7 @@
 }
 
 .wf-md-reader li::marker {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .wf-md-reader code {
@@ -1778,7 +1776,7 @@
 }
 
 .wf-md-reader tbody tr:nth-child(even) td {
-  background: rgba(148, 163, 184, 0.04);
+  background: color-mix(in srgb, var(--text-muted) 4%, transparent);
 }
 
 .wf-md-reader tr:hover td {
@@ -1789,7 +1787,7 @@
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: rgba(10, 15, 28, 0.72);
+  background: var(--overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1804,7 +1802,7 @@
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 
@@ -1841,7 +1839,7 @@
 .wf-archive-notice {
   padding: 10px 14px;
   border-radius: 8px;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
   border-left: 3px solid var(--warning);
   background: var(--warning-bg);
   color: var(--text-primary);
@@ -1885,7 +1883,7 @@
 }
 
 /* Proposal hand-off banner (the proposal itself lives on the Proposals page) */
-.wf-proposal-banner { display: flex; align-items: center; gap: 12px; color: var(--accent); }
+.wf-proposal-banner { display: flex; align-items: center; gap: 12px; color: var(--accent-text); }
 .wf-proposal-banner strong { color: var(--text-primary); font-size: 13.5px; }
 .wf-proposal-banner > div { flex: 1; }
 .wf-proposal-banner-sub { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
