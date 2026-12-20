@@ -2,7 +2,11 @@
 
 Approved sections in plan order, one file per proposal document. Internal markers (card ids) never reach the client file;
 unresolved [INPUT NEEDED] items are printed in red. Blocking checks stop the export only when `export.require_clean` is true
-(then an override reason exports anyway); otherwise their number is recorded in the manifest."""
+(then an override reason exports anyway); otherwise their number is recorded in the manifest.
+
+Layout follows the company's reference proposals (rfp-reference/): a cover page with a submission table, a "How to read"
+page for technical volumes, contents, one numbered section per page with a rule under its title, shaded table headers,
+callout boxes for quoted lines, a running header and "Page X of Y" footer, and a sign-off block where the outline asks."""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ import json
 import re
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -21,6 +26,9 @@ from server.shared.io import load_yaml_safe
 
 CARD_ID = re.compile(r"\s?\[(?:[a-z_]+(?:\.[a-z_]+)*):[A-Za-z0-9_.\-]+(?:\s*,\s*(?:[a-z_]+(?:\.[a-z_]+)*):[A-Za-z0-9_.\-]+)*\]")
 INLINE = re.compile(r"(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[INPUT NEEDED[^\]]*\])")
+CALLOUT = re.compile(r"^\*\*(.{2,60}?)\*\*\s*:?\s*(.*)$")
+MUTED = "6B7280"
+TABLE_PT = 9.5
 
 
 class ExportBlocked(ValueError):
@@ -30,8 +38,10 @@ class ExportBlocked(ValueError):
 
 
 def clean(markdown: str) -> str:
-    """Removes internal markers: bracketed card ids and stray headings the writer added above the section."""
-    return CARD_ID.sub("", markdown).strip()
+    """Removes internal markers (bracketed card ids) and characters Word renders in a fallback font
+    (non-breaking hyphens, narrow spaces), which change the font mid-sentence."""
+    text = CARD_ID.sub("", markdown).replace("\u2011", "-").replace("\u2010", "-").replace("\u202f", " ")
+    return text.strip()
 
 
 def _branding() -> Dict[str, Any]:
@@ -45,16 +55,117 @@ def _company_name(knowledge, branding: Dict[str, Any]) -> str:
     return branding.get("company_name") or "Bidder"
 
 
-def _add_inline(paragraph, text: str, rgb) -> None:
-    from docx.shared import RGBColor
+# ---------------------------------------------------------------- colours and low-level Word XML
 
+class Colors:
+    def __init__(self, branding: Dict[str, Any]) -> None:
+        self.primary = self._hex(branding.get("primary_color_hex"), "1B365D")
+        self.accent = self._hex(branding.get("accent_color_hex"), "2B6CB0")
+        self.band = self.tint(self.primary, 0.94)       # zebra rows, cover labels
+        self.callout = self.tint(self.primary, 0.92)
+        self.border = self.tint(self.primary, 0.78)
+
+    @staticmethod
+    def _hex(value: Any, default: str) -> str:
+        value = str(value or "").lstrip("#").upper()
+        return value if re.fullmatch(r"[0-9A-F]{6}", value) else default
+
+    @staticmethod
+    def tint(hexstr: str, amount: float) -> str:
+        """Mixes a colour with white: 0 = the colour, 1 = white."""
+        return "".join(f"{round(c + (255 - c) * amount):02X}" for c in (int(hexstr[i:i + 2], 16) for i in (0, 2, 4)))
+
+    @staticmethod
+    def rgb(hexstr: str):
+        from docx.shared import RGBColor
+
+        return RGBColor(*(int(hexstr[i:i + 2], 16) for i in (0, 2, 4)))
+
+
+def _el(tag: str, **attrs: str):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    el = OxmlElement(tag)
+    for key, value in attrs.items():
+        el.set(qn(f"w:{key}"), value)
+    return el
+
+
+def _shade(cell, fill: str) -> None:
+    from docx.oxml.ns import qn
+
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for old in tc_pr.findall(qn("w:shd")):
+        tc_pr.remove(old)
+    tc_pr.append(_el("w:shd", val="clear", color="auto", fill=fill))
+
+
+def _borders(table, color: str, left: Optional[tuple] = None) -> None:
+    """Thin borders in one colour; `left` = (colour, size in eighths of a point) draws a thick bar (callouts)."""
+    from docx.oxml.ns import qn
+
+    tbl_pr = table._tbl.tblPr
+    for old in tbl_pr.findall(qn("w:tblBorders")):
+        tbl_pr.remove(old)
+    borders = _el("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        thick = left if left and edge == "left" else None
+        borders.append(_el(f"w:{edge}", val="single", sz=str(thick[1] if thick else 4), space="0",
+                           color=thick[0] if thick else color))
+    tbl_pr.insert_element_before(borders, "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook", "w:tblCaption",
+                                 "w:tblDescription", "w:tblPrChange")
+
+
+def _rule(paragraph, color: str, size: int = 8) -> None:
+    """A line under a paragraph (section titles, cover)."""
+    p_pr = paragraph._p.get_or_add_pPr()
+    border = _el("w:pBdr")
+    border.append(_el("w:bottom", val="single", sz=str(size), space="4", color=color))
+    p_pr.insert_element_before(border, "w:shd", "w:tabs", "w:suppressAutoHyphens", "w:kinsoku", "w:wordWrap",
+                               "w:overflowPunct", "w:topLinePunct", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi",
+                               "w:adjustRightInd", "w:snapToGrid", "w:spacing", "w:ind", "w:contextualSpacing",
+                               "w:mirrorIndents", "w:suppressOverlap", "w:jc", "w:textDirection", "w:textAlignment",
+                               "w:textboxTightWrap", "w:outlineLvl", "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr",
+                               "w:pPrChange")
+
+
+def _field(run, instruction: str, placeholder: str = "") -> None:
+    run._r.append(_el("w:fldChar", fldCharType="begin"))
+    instr = _el("w:instrText")
+    instr.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    instr.text = instruction
+    run._r.append(instr)
+    run._r.append(_el("w:fldChar", fldCharType="separate"))
+    if placeholder:
+        text = _el("w:t")
+        text.text = placeholder
+        run._r.append(text)
+    run._r.append(_el("w:fldChar", fldCharType="end"))
+
+
+def _style_runs(paragraph, size: Optional[float] = None, color: Optional[str] = None, bold: Optional[bool] = None) -> None:
+    from docx.shared import Pt
+
+    for run in paragraph.runs:
+        if size:
+            run.font.size = Pt(size)
+        if color and run.font.color.rgb is None:
+            run.font.color.rgb = Colors.rgb(color)
+        if bold is not None:
+            run.bold = bold
+
+
+# ---------------------------------------------------------------- markdown to Word
+
+def _add_inline(paragraph, text: str, rgb=None) -> None:
     for part in INLINE.split(text):
         if not part:
             continue
         if part.startswith("[INPUT NEEDED"):
             run = paragraph.add_run(part)
             run.bold = True
-            run.font.color.rgb = RGBColor(0xC0, 0x00, 0x00)
+            run.font.color.rgb = Colors.rgb("C00000")
         elif part.startswith("**"):
             paragraph.add_run(part[2:-2]).bold = True
         elif part.startswith("*") and part.endswith("*"):
@@ -63,52 +174,121 @@ def _add_inline(paragraph, text: str, rgb) -> None:
             paragraph.add_run(part)
 
 
-def _table(doc, rows: List[List[str]], rgb) -> None:
+def _table(doc, rows: List[List[str]], colors: Colors, label_column: bool = False) -> None:
+    """A table with a shaded header row and banded body rows. `label_column`: no header row; the first column is a
+    shaded label (cover and sign-off tables)."""
+    from docx.shared import Pt
+
     rows = [r for r in rows if not all(set(c.strip()) <= set("-: ") for c in r)]
     if not rows:
         return
     cols = max(len(r) for r in rows)
     table = doc.add_table(rows=len(rows), cols=cols)
-    table.style = "Table Grid"
+    try:
+        table.style = "Table Grid"
+    except (KeyError, ValueError):
+        pass
+    _borders(table, colors.border)
+    _widths(doc, table, rows, cols, label_column)
     for i, row in enumerate(rows):
+        header = i == 0 and not label_column
         for j in range(cols):
             cell = table.cell(i, j)
             cell.text = ""
-            _add_inline(cell.paragraphs[0], (row[j] if j < len(row) else "").replace("**", "") if i == 0 else
-                        (row[j] if j < len(row) else ""), rgb)
-            if i == 0:
-                for run in cell.paragraphs[0].runs:
-                    run.bold = True
+            text = row[j] if j < len(row) else ""
+            paragraph = cell.paragraphs[0]
+            paragraph.paragraph_format.space_after = Pt(2)
+            _add_inline(paragraph, text.replace("**", "") if header else text)
+            if header:
+                _shade(cell, colors.primary)
+                _style_runs(paragraph, TABLE_PT, "FFFFFF", bold=True)
+            elif label_column and j == 0:
+                _shade(cell, colors.band)
+                _style_runs(paragraph, TABLE_PT + 0.5, colors.primary, bold=True)
+            else:
+                if not label_column and i % 2 == 0:
+                    _shade(cell, colors.band)
+                _style_runs(paragraph, TABLE_PT + (0.5 if label_column else 0))
+    doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
 
-def _render_markdown(doc, markdown: str, rgb, accent) -> None:
+def _widths(doc, table, rows: List[List[str]], cols: int, label_column: bool) -> None:
+    """Column widths from the text: wide for long prose, never narrower than the column's longest word
+    (Word's own autofit squeezes short id columns until "REQ-M01" wraps letter by letter)."""
+    section = doc.sections[-1]
+    total = int(section.page_width - section.left_margin - section.right_margin)
+    if label_column and cols == 2:
+        widths = [int(total * 0.35), total - int(total * 0.35)]
+    else:
+        char, padding = int(TABLE_PT * 0.55 * 12700), 150000  # EMU: an average character at the table size; cell margins
+        minimum, share = [], []
+        for j in range(cols):
+            texts = [re.sub(r"\*\*|\[INPUT NEEDED[^\]]*\]", "", r[j] if j < len(r) else "") for r in rows]
+            longest = max((len(w) for t in texts for w in t.split()), default=3)
+            minimum.append(min(longest + 1, 18) * char + padding)
+            share.append(min(sum(len(t) for t in texts) / max(len(texts), 1), 200.0) + 1)
+        spare = total - sum(minimum)
+        if spare <= 0:
+            widths = [int(m * total / sum(minimum)) for m in minimum]
+        else:
+            widths = [int(m + spare * s / sum(share)) for m, s in zip(minimum, share)]
+    table.autofit = False
+    for j, width in enumerate(widths):
+        for cell in table.columns[j].cells:
+            cell.width = width
+
+
+def _callout(doc, text: str, colors: Colors) -> None:
+    """A shaded box with an accent bar: "**TITLE:** body" from a quoted markdown line."""
+    from docx.shared import Pt
+
+    match = CALLOUT.match(text.strip())
+    title, body = (match.group(1).strip().rstrip(":").upper(), match.group(2).strip()) if match else ("", text.strip())
+    table = doc.add_table(rows=1, cols=1)
+    _borders(table, colors.border, left=(colors.accent, 24))
+    cell = table.cell(0, 0)
+    _shade(cell, colors.callout)
+    paragraph = cell.paragraphs[0]
+    if title:
+        paragraph.add_run(title)
+        _style_runs(paragraph, 9.5, colors.primary, bold=True)
+        paragraph.paragraph_format.space_after = Pt(2)
+        paragraph = cell.add_paragraph()
+    _add_inline(paragraph, body)
+    _style_runs(paragraph, 10)
+    doc.add_paragraph().paragraph_format.space_after = Pt(2)
+
+
+def _render_markdown(doc, markdown: str, colors: Colors) -> None:
     table: List[List[str]] = []
+    quote: List[str] = []
     for raw in markdown.splitlines() + [""]:
         line = raw.strip()
         if line.startswith("|") and line.endswith("|"):
             table.append([c.strip() for c in line.strip("|").split("|")])
             continue
         if table:
-            _table(doc, table, rgb)
+            _table(doc, table, colors)
             table = []
+        if line.startswith(">"):
+            quote.append(line.lstrip("> ").strip())
+            continue
+        if quote:
+            _callout(doc, " ".join(q for q in quote if q), colors)
+            quote = []
         if not line or re.fullmatch(r"[-*_]{3,}", line):
             continue
         heading = re.match(r"^(#{1,6})\s+(.*)$", line)
         if heading:
             sub = doc.add_heading(heading.group(2).strip(), level=2 if len(heading.group(1)) <= 3 else 3)  # level 1 = section title
             for run in sub.runs:
-                run.font.color.rgb = accent
+                run.font.color.rgb = Colors.rgb(colors.primary if len(heading.group(1)) <= 3 else colors.accent)
         elif re.match(r"^[-*+]\s+", line):
-            _add_inline(_styled(doc, "List Bullet"), re.sub(r"^[-*+]\s+", "", line), rgb)
+            _add_inline(_styled(doc, "List Bullet"), re.sub(r"^[-*+]\s+", "", line))
         elif re.match(r"^\d+[.)]\s+", line):
-            _add_inline(_styled(doc, "List Number"), re.sub(r"^\d+[.)]\s+", "", line), rgb)
-        elif line.startswith(">"):
-            p = doc.add_paragraph()
-            _add_inline(p, line.lstrip("> "), rgb)
-            for run in p.runs:
-                run.italic = True
+            _add_inline(_styled(doc, "List Number"), re.sub(r"^\d+[.)]\s+", "", line))
         else:
-            _add_inline(doc.add_paragraph(), line, rgb)
+            _add_inline(doc.add_paragraph(), line)
 
 
 def _styled(doc, style: str):
@@ -118,43 +298,116 @@ def _styled(doc, style: str):
         return doc.add_paragraph()
 
 
+# ---------------------------------------------------------------- page furniture
+
+def _section_heading(doc, text: str, colors: Colors, new_page: bool = True):
+    from docx.shared import Pt
+
+    heading = doc.add_heading(text, level=1)
+    heading.paragraph_format.page_break_before = new_page
+    heading.paragraph_format.space_after = Pt(12)
+    for run in heading.runs:
+        run.font.color.rgb = Colors.rgb(colors.primary)
+    _rule(heading, colors.primary, 12)
+    return heading
+
+
+def _header_footer(doc, info: Dict[str, str]) -> None:
+    from docx.enum.text import WD_TAB_ALIGNMENT
+    from docx.shared import Pt, Twips
+
+    section = doc.sections[0]
+    section.different_first_page_header_footer = True  # a clean cover page
+    width = section.page_width - section.left_margin - section.right_margin
+
+    def line(paragraph, left: str, right: str, page_field: bool = False) -> None:
+        paragraph.text = ""
+        stops = paragraph.paragraph_format.tab_stops
+        for inherited in (4680, 9360):  # the Header/Footer styles' centre and right tabs, which would catch the text
+            stops.add_tab_stop(Twips(inherited), WD_TAB_ALIGNMENT.CLEAR)
+        stops.add_tab_stop(width, WD_TAB_ALIGNMENT.RIGHT)
+        paragraph.add_run(f"{left}\t{right}")
+        if page_field:
+            _field(paragraph.add_run(), "PAGE", "1")
+            paragraph.add_run(" of ")
+            _field(paragraph.add_run(), "NUMPAGES", "1")
+        for run in paragraph.runs:
+            run.font.size = Pt(8)
+            run.font.color.rgb = Colors.rgb(MUTED)
+
+    header = section.header.paragraphs[0]
+    if not header.text.strip():  # a company template may bring its own header
+        line(header, f"{info['company']}  ·  {info['volume_short']}", "CONFIDENTIAL")
+    footer = section.footer.paragraphs[0]
+    if not footer.text.strip():
+        line(footer, f"Submitted to {info['client']}" if info["client"] else info["project"], "Page ", page_field=True)
+
+
+def _cover(doc, info: Dict[str, str], colors: Colors) -> None:
+    from docx.shared import Pt
+
+    kicker = doc.add_paragraph()
+    kicker.paragraph_format.space_before = Pt(72)
+    kicker.add_run("RESPONSE TO REQUEST FOR PROPOSAL")
+    _style_runs(kicker, 10, colors.accent, bold=True)
+    title = doc.add_paragraph()
+    title.add_run(info["project"] or info["volume_short"])
+    _style_runs(title, 24, colors.primary, bold=True)
+    volume = doc.add_paragraph()
+    volume.add_run(info["volume_name"])
+    _style_runs(volume, 14, MUTED)
+    _rule(volume, colors.primary, 12)
+    volume.paragraph_format.space_after = Pt(24)
+    rows = [["Submitted to", info["client"]], ["Submitted by", info["company"]], ["RFP reference", info["project"]],
+            ["Tender number", info["tender_no"]], ["Proposal volume", info["volume"]], ["Proposal date", info["date"]],
+            ["Pricing", info["pricing"]]]
+    _table(doc, [r for r in rows if r[1]], colors, label_column=True)
+    notice = doc.add_paragraph()
+    notice.add_run(f"CONFIDENTIAL. This document is submitted in confidence in response to the RFP"
+                   f"{' issued by ' + info['client'] if info['client'] else ''}. It contains commercially sensitive and "
+                   "proprietary information and may not be reproduced or disclosed to any third party without prior "
+                   "written consent.")
+    _style_runs(notice, 8.5, MUTED)
+    for run in notice.runs:
+        run.italic = True
+
+
+def _reading_guide(doc, info: Dict[str, str], sections: List[Dict[str, Any]], colors: Colors) -> None:
+    plan_section = next((n for n, s in enumerate(sections, start=1) if "implementation" in s["title"].lower()), None)
+    client = info["client_short"]
+    _section_heading(doc, "How to Read This Proposal", colors)
+    doc.add_paragraph("Reading conventions used in this document.")
+    _table(doc, [
+        ["Convention", "Meaning"],
+        ["§ references", f"References marked § are to clause numbers (or pages) of the {client} RFP"
+                         f"{' ' + info['tender_no'] if info['tender_no'] else ''}. \"Section N\" refers to a section of "
+                         "this proposal."],
+        ["Commitment", "Offered as a contractual undertaking, capable of being written into the service-level schedule "
+                       "of the resulting agreement."],
+        ["Benchmark", "An indicative figure we target or have measured elsewhere. It is not by itself a contractual "
+                      "commitment until validated at acceptance."],
+        ["Dependency", f"An item requiring action, data or access from {client}."
+                       + (f" Dependencies are consolidated in Section {plan_section}." if plan_section else "")],
+        ["[Bracketed text]", f"Details to be completed from {info['company']} records before issue. Placeholders do not "
+                             "change any commitment in this document."],
+    ], colors)
+
+
+def _sign_off(doc, number: int, info: Dict[str, str], colors: Colors) -> None:
+    _section_heading(doc, f"{number}. Acceptance and Sign-Off", colors)
+    doc.add_paragraph("Signature mechanics and legal effect are finalised as part of contracting.")
+    from docx.shared import Pt
+
+    labels = ("Authorised signatory", "Title", "Signature", "Date", "Company stamp")
+    _table(doc, [[f"For {info['company']}", f"For {info['client'] or 'the client'}"]]
+           + [[f"{label}:", f"{label}:"] for label in labels], colors)
+    for row in doc.tables[-1].rows[1:]:
+        row.height = Pt(30)  # room to sign
+
+
 def _toc(doc) -> None:
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    run = doc.add_paragraph().add_run()
-    for tag, text in (("begin", None), (None, 'TOC \\o "1-2" \\h \\z \\u'), ("separate", None), (None, None), ("end", None)):
-        if tag:
-            el = OxmlElement("w:fldChar")
-            el.set(qn("w:fldCharType"), tag)
-            run._r.append(el)
-        elif text:
-            instr = OxmlElement("w:instrText")
-            instr.set(qn("xml:space"), "preserve")
-            instr.text = text
-            run._r.append(instr)
-        else:
-            t = OxmlElement("w:t")
-            t.text = "Right-click and choose Update Field to build the table of contents."
-            run._r.append(t)
-
-
-def _page_numbers(doc) -> None:
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    p = doc.sections[0].footer.paragraphs[0]
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = p.add_run()
-    for tag, text in (("begin", None), (None, "PAGE"), ("end", None)):
-        if tag:
-            el = OxmlElement("w:fldChar")
-            el.set(qn("w:fldCharType"), tag)
-        else:
-            el = OxmlElement("w:instrText")
-            el.text = text
-        run._r.append(el)
+    _field(doc.add_paragraph().add_run(), 'TOC \\o "1-2" \\h \\z \\u',
+           "Right-click and choose Update Field to build the table of contents.")
 
 
 def _annexures(knowledge, sections: List[Dict[str, Any]]) -> List[str]:
@@ -175,45 +428,75 @@ def _annexures(knowledge, sections: List[Dict[str, Any]]) -> List[str]:
     return titles
 
 
-def render_docx(path: Path, title: str, plan: Dict[str, Any], sections: List[Dict[str, Any]], company: str,
-                annexures: List[str], branding: Dict[str, Any]) -> None:
-    import docx
-    from docx.shared import Pt, RGBColor
+def _evidence_list(doc, annexures: List[str], colors: Colors) -> None:
+    heading = doc.add_heading("Supporting evidence cited in this proposal", level=2)
+    for run in heading.runs:
+        run.font.color.rgb = Colors.rgb(colors.primary)
+    _table(doc, [["Ref", "Document", "Status"]] + [[f"Annex {n}", item, "Attached"] for n, item in enumerate(annexures, 1)],
+           colors)
 
+
+def _short_client(client: str) -> str:
+    """'Financial Monitoring Unit (FMU), Ministry of ...' -> 'FMU'; otherwise the name before the first comma."""
+    acronym = re.search(r"\(([A-Z][A-Za-z&.]{1,12})\)", client or "")
+    return acronym.group(1) if acronym else (client or "the client").split(",")[0].strip()
+
+
+def _volume_name(volume: str) -> str:
+    return re.sub(r"^Volume\s+[IVX\d]+\s*[-–—]\s*", "", volume or "").strip()
+
+
+def render_docx(path: Path, title: str, plan: Dict[str, Any], sections: List[Dict[str, Any]], company: str,
+                annexures: List[str], branding: Dict[str, Any], *, document_id: str = "", tender: Optional[Dict[str, Any]] = None,
+                layout: Optional[Dict[str, Any]] = None) -> None:
+    import docx
+    from docx.shared import Pt
+
+    layout = layout or {}
+    tender = tender or {}
     template = REPO_ROOT / str(branding.get("template_path") or "")
     doc = docx.Document(str(template)) if branding.get("template_path") and template.is_file() else docx.Document()
-    def color(key: str, default: str) -> RGBColor:
-        value = str(branding.get(key) or default)
-        return RGBColor(*(int(value[i:i + 2], 16) for i in (0, 2, 4)))
-
-    rgb, accent = color("primary_color_hex", "1B365D"), color("accent_color_hex", "2B6CB0")
+    colors = Colors(branding)
     doc.styles["Normal"].font.name = branding.get("font_family", "Calibri")
     doc.styles["Normal"].font.size = Pt(int(branding.get("body_font_size_pt", 11)))
 
-    heading = doc.add_heading(title, level=0)
-    for run in heading.runs:
-        run.font.color.rgb = rgb
-    if branding.get("include_cover_page", True):
-        brief = plan["brief"]
-        for line in (brief.get("project_name"), f"Submitted to: {brief.get('client')}" if brief.get("client") else None,
-                     f"Submitted by: {company}"):
-            if line:
-                doc.add_paragraph(str(line)).runs[0].font.size = Pt(13)
-        doc.add_page_break()
-    doc.add_heading("Contents", level=1)
-    _toc(doc)
-    doc.add_page_break()
+    brief = plan.get("brief") or {}
+    client = str(brief.get("client") or tender.get("client") or "")
+    price_at = next((n for n, s in enumerate(sections, start=1) if s.get("kind") == "price_table"), None)
+    has_financial = any(d["id"] == "financial" for d in plan.get("documents") or [])
+    volume = str(layout.get("volume") or title)
+    info = {
+        "company": company, "client": client, "client_short": _short_client(client),
+        "project": str(brief.get("project_name") or tender.get("title") or ""),
+        "tender_no": str(tender.get("tender_no") or ""), "volume": volume,
+        "volume_name": _volume_name(volume) or title, "volume_short": title,
+        "date": datetime.now().strftime("%d %B %Y").lstrip("0"),
+        "pricing": (f"Section {price_at} - Price Schedule" if price_at else
+                    "Submitted separately in the Financial Proposal" if has_financial and document_id != "financial" else ""),
+    }
 
+    if branding.get("include_cover_page", True):
+        _cover(doc, info, colors)
+    if layout.get("reading_guide"):
+        _reading_guide(doc, info, sections, colors)
+    _section_heading(doc, "Contents", colors, new_page=bool(branding.get("include_cover_page", True)
+                                                             or layout.get("reading_guide")))
+    _toc(doc)
+
+    annex_at = next((n for n, s in enumerate(sections, start=1) if "annex" in s["title"].lower()), None)
     for number, section in enumerate(sections, start=1):
-        h = doc.add_heading(f"{number}. {section['title']}", level=1)
-        for run in h.runs:
-            run.font.color.rgb = rgb
-        _render_markdown(doc, clean(section.get("markdown") or ""), rgb, accent)
-    if annexures:
-        doc.add_heading(f"{len(sections) + 1}. Supporting Documents (Annexures)", level=1)
-        for n, item in enumerate(annexures, start=1):
-            _add_inline(_styled(doc, "List Number"), f"Annex {n}: {item}", rgb)
-    _page_numbers(doc)
+        _section_heading(doc, f"{number}. {section['title']}", colors)
+        _render_markdown(doc, clean(section.get("markdown") or ""), colors)
+        if annexures and number == annex_at:
+            _evidence_list(doc, annexures, colors)
+    number = len(sections)
+    if annexures and not annex_at:
+        number += 1
+        _section_heading(doc, f"{number}. Supporting Documents (Annexures)", colors)
+        _evidence_list(doc, annexures, colors)
+    if layout.get("sign_off"):
+        _sign_off(doc, number + 1, info, colors)
+    _header_footer(doc, info)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(path))
 
@@ -233,6 +516,7 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
     cfg = cfg or config()
     store = Store(workspace)
     plan = store.need("plan.json", "Export")
+    tender = (store.read("rfp_package.json") or {}).get("tender") or {}
     checks = run_checks(workspace, knowledge, cfg=cfg)
     blocking = [i for i in checks["issues"] if i["severity"] == "blocking"]
     if blocking and cfg["export"].get("require_clean") and not override_reason.strip():
@@ -250,7 +534,9 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
         annex = _annexures(knowledge, sections) if cfg["export"]["include_annexure_list"] and doc["id"] != "financial" else []
         name = re.sub(r"[^A-Za-z0-9]+", "_", doc["title"]).strip("_") + ".docx"
         target = store.output / name
-        render_docx(target, doc["title"], plan, sections, company, annex, branding)
+        layout = {k: v for k, v in (cfg["templates"].get(doc["id"]) or {}).items() if k != "sections"}
+        render_docx(target, doc["title"], plan, sections, company, annex, branding, document_id=doc["id"], tender=tender,
+                    layout=layout)
         files.append({"document": doc["id"], "format": "docx", "file": name,
                       "sha256": hashlib.sha256(target.read_bytes()).hexdigest(), "size_bytes": target.stat().st_size})
         if "pdf" in formats:

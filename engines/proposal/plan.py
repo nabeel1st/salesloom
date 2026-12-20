@@ -235,6 +235,16 @@ def missing_inputs(plan: Dict[str, Any], inputs: Dict[str, Any]) -> List[Dict[st
     return missing
 
 
+def _brief_value(value: Any) -> str:
+    """Brief values may be text, lists of text, lists of objects (key decisions, commitments, dependencies) or an object."""
+    if isinstance(value, dict):
+        return "; ".join(f"{k}: {v}" for k, v in value.items())
+    if isinstance(value, list):
+        return "; ".join(" · ".join(str(x) for x in item.values() if x) if isinstance(item, dict) else str(item)
+                         for item in value)
+    return str(value)
+
+
 def render_plan(plan: Dict[str, Any], package: Dict[str, Any]) -> str:
     reqs = {r["id"]: r for r in package["requirements"]}
     lines = [f"# Proposal Plan: {plan['brief'].get('project_name') or ''}", "",
@@ -242,8 +252,7 @@ def render_plan(plan: Dict[str, Any], package: Dict[str, Any]) -> str:
              + (" · outline prescribed by the RFP" if plan["prescribed"] else " · template outline"), ""]
     if plan["win_themes"]:
         lines += ["## Win themes"] + [f"- {t}" for t in plan["win_themes"]] + [""]
-    lines += ["## Brief"] + [f"- **{k.replace('_', ' ')}**: {v if not isinstance(v, list) else '; '.join(map(str, v))}"
-                             for k, v in plan["brief"].items() if v] + [""]
+    lines += ["## Brief"] + [f"- **{k.replace('_', ' ')}**: {_brief_value(v)}" for k, v in plan["brief"].items() if v] + [""]
     for doc in plan["documents"]:
         lines.append(f"## {doc['title']}")
         for s in (s for s in plan["sections"] if s["document"] == doc["id"]):

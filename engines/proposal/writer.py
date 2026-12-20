@@ -33,11 +33,31 @@ def _evidence(section: Dict[str, Any], reqs: List[Dict[str, Any]], matrix_rows: 
     return pack_evidence([c for c in candidates if c["id"] not in excluded], int(r["evidence_tokens"]))
 
 
+def _outline_for(section: Dict[str, Any], plan: Dict[str, Any]) -> List[str]:
+    """The other sections, numbered as the exported document numbers them, so the writer can say "see Section 9"."""
+    titles = {d["id"]: d["title"] for d in plan["documents"]}
+    lines = []
+    for doc in plan["documents"]:
+        own = [s for s in plan["sections"] if s["document"] == doc["id"]]
+        for number, other in enumerate(own, start=1):
+            if other["id"] == section["id"]:
+                continue
+            lines.append(f"Section {number}. {other['title']}" if doc["id"] == section["document"]
+                         else f"{titles[doc['id']]}: {other['title']}")
+    return lines
+
+
+def _section_number(section: Dict[str, Any], plan: Dict[str, Any]) -> int:
+    own = [s["id"] for s in plan["sections"] if s["document"] == section["document"]]
+    return own.index(section["id"]) + 1 if section["id"] in own else 0
+
+
 def _section_prompt(section, plan, reqs, evidence, inputs, excerpts, others, instruction) -> str:
     safe_inputs = {k: v for k, v in inputs.items() if k not in ("pricing", "deferred")}
+    document = next((d["title"] for d in plan["documents"] if d["id"] == section["document"]), section["document"])
     parts = [
-        f"## Section\nTitle: {section['title']}\nDocument: {section['document']}\nGoal: {section['goal']}"
-        + (f"\nWord limit: {section['word_limit']}" if section.get("word_limit") else ""),
+        f"## Section\nTitle: {section['title']}\nSection number: {_section_number(section, plan)}\nDocument: {document}"
+        f"\nGoal: {section['goal']}" + (f"\nWord limit: {section['word_limit']}" if section.get("word_limit") else ""),
         "## Brief\n" + json.dumps(plan["brief"], ensure_ascii=False) + "\nWin themes: " + "; ".join(plan["win_themes"]),
         "## Requirements to answer\n" + (json.dumps([{"id": q["id"], "priority": q["priority"], "text": q["text"],
                                                        "rfp_quote": q.get("quote"), "pages": q.get("pages")} for q in reqs],
@@ -46,7 +66,7 @@ def _section_prompt(section, plan, reqs, evidence, inputs, excerpts, others, ins
                                    or "(no company evidence for this section: write recommended text only)"),
         "## Bid team inputs\n" + json.dumps(safe_inputs, ensure_ascii=False),
         "## RFP excerpts\n<rfp>\n" + "\n\n".join(f"({p['page']}) {p['text']}" for p in excerpts) + "\n</rfp>",
-        "## Other sections\n" + ", ".join(others),
+        "## Other sections\n" + "\n".join(others),
     ]
     if instruction:
         parts.append(f"## Reviewer instruction for this version\n{instruction}")
@@ -74,27 +94,34 @@ def price_table(inputs: Dict[str, Any]) -> str:
 
 def compliance_table(package: Dict[str, Any], matrix: Dict[str, Any], plan: Dict[str, Any], sections: List[Dict[str, Any]]) -> str:
     support = {r["requirement_id"]: r["support"] for r in matrix["rows"]}
-    titles = {s["id"]: s["title"] for s in plan["sections"]}
+    titles = {d["id"]: d["title"] for d in plan["documents"]}
+    where_is: Dict[str, str] = {}  # section id -> "Section 4" (or "Financial Proposal, Section 2" across documents)
+    for doc in plan["documents"]:
+        for number, s in enumerate((s for s in plan["sections"] if s["document"] == doc["id"]), start=1):
+            where_is[s["id"]] = f"Section {number}" if doc["id"] in ("technical", "single") else f"{titles[doc['id']]}, Section {number}"
     answered: Dict[str, List[str]] = {}
     for section in sections:
         for item in section.get("requirements_answered") or []:
-            answered.setdefault(item["id"], []).append(titles.get(section["id"], section["id"]))
-    rows = ["| Ref | Requirement | RFP page | Compliance | Response |", "|---|---|---|---|---|"]
+            answered.setdefault(item["id"], []).append(where_is.get(section["id"], section.get("title") or section["id"]))
+    rows = ["| Ref | Requirement | RFP reference | Status | Response at |", "|---|---|---|---|---|"]
     for req in package["requirements"]:
         if req.get("not_applicable"):
             continue
         where = answered.get(req["id"])
         if where:
-            status, response = "Complied", "See " + ", ".join(dict.fromkeys(where))
+            status, response = "Complied", ", ".join(dict.fromkeys(where))
         elif support.get(req["id"]) == "bid_action":
-            status, response = "Complied", "Provided with the bid submission documents"
+            status, response = "Complied", "Bid submission documents"
         elif support.get(req["id"]) == "supported":
-            status, response = "Complied", "Supporting documents attached"
+            status, response = "Complied", "Annexures (supporting documents)"
         else:
             status, response = "To be confirmed", f"[INPUT NEEDED: confirm compliance with {req['id']}]"
         text = req["text"].replace("|", "/").replace("\n", " ")
         rows.append(f"| {req['id']} | {text} | {', '.join(req.get('pages') or [])} | {status} | {response} |")
-    return "\n".join(rows) + "\n"
+    legend = ("The matrix records our response to every requirement of the RFP. \"Complied\" means unqualified compliance, "
+              "answered where shown; \"To be confirmed\" items are completed before submission. Any qualification is stated "
+              "where the requirement is answered.\n\n")
+    return legend + "\n".join(rows) + "\n"
 
 
 def write_sections(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optional[Dict[str, Any]] = None, *,
@@ -118,7 +145,6 @@ def write_sections(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Opt
     targets = [s for s in plan["sections"] if (s["id"] in section_ids if section_ids else
                                                (store.section(s["id"]) or {}).get("state") not in KEEP_STATES)]
     rfp_index = load_rfp_index(workspace)
-    others = [s["title"] for s in plan["sections"]]
     ai = ai or Ai(cfg=cfg)
     system = prompt("write")
 
@@ -129,8 +155,7 @@ def write_sections(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Opt
         section_reqs = [reqs[r] for r in section["requirement_ids"] if r in reqs]
         evidence = _evidence(section, section_reqs, rows, knowledge, cfg)
         excerpts = rfp_passages(rfp_index, f"{section['title']} {section['goal']}", int(cfg["retrieval"]["rfp_excerpts"]))
-        user = _section_prompt(section, plan, section_reqs, evidence, inputs, excerpts,
-                               [t for t in others if t != section["title"]], instruction)
+        user = _section_prompt(section, plan, section_reqs, evidence, inputs, excerpts, _outline_for(section, plan), instruction)
         result = ai.json("write", system, user)
         markdown = str(result.get("markdown") or "").strip()
         if knowledge is not None:

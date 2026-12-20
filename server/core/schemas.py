@@ -380,6 +380,6 @@ WORKSPACE_FILE_DESCRIPTIONS: Dict[str, str] = {
     "messages.jsonl": "Append-only JSONL log of structured inter-agent questions and escalations.",
     "manifest.json": "SHA-256 manifest of exported proposal files (or of uploaded evidence files per requirement ID).",
     "Technical_Proposal.docx": "Client-ready Technical Proposal (approved sections, no internal markers).",
-    "Financial_Proposal.docx": "Client-ready Financial Proposal (price schedule built from bid inputs).",
+    "Financial_Proposal.docx": "Client-ready Commercial & Financial Proposal (scope, delivery and terms framework; price schedule built from bid inputs).",
     "Proposal.docx": "Client-ready proposal (single document).",
 }

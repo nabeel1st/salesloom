@@ -15,8 +15,8 @@ llm:
   concurrency: 4               # Allowed: 1-8 parallel AI calls (use 1 on the Groq free tier)
   max_output_tokens:           # Allowed: 512-16000 per call
     extract: 8000
-    plan: 6000
-    write: 5000
+    plan: 8000
+    write: 6000
     check: 2000
   json_retries: 1              # Allowed: 0-3 extra attempts when the AI returns invalid JSON
 
@@ -38,14 +38,18 @@ bid_action_types: [financial, submission, format, form]   # Allowed: any of the 
 
 requirement_types: [eligibility, technical, functional, sla, deliverable, staffing, financial, submission, format, form, legal, evaluation]
 
-# Outline used when the RFP prescribes none: the company's standard technical proposal structure.
+# Outline used when the RFP prescribes none: the company's standard proposal structure (modelled on rfp-reference/).
 # Allowed per section: title (any text), goal (any text), kind: written (AI) | compliance_table | price_table (built by code, never by AI)
+# Allowed per document: volume (cover-page subtitle), reading_guide: true = a "How to read this proposal" page after the cover,
+#   sign_off: true = a signature block for both parties at the end
 templates:
   technical:
     title: Technical Proposal
+    volume: "Volume I - Technical & Solution Proposal"
+    reading_guide: true
     sections:
-      - &executive {title: Executive Summary, kind: written, goal: "Why we are the right partner: understanding, proposed answer, win themes, how to read this proposal"}
-      - &understanding {title: Understanding of Requirement, kind: written, goal: "The client's objectives and scope in our words, requirement-to-commitment table, where we deliberately differ from the RFP"}
+      - &executive {title: Executive Summary, kind: written, goal: "What the client asked for, what we propose, the key decisions that shape the proposal, headline commitments, where we deliberately differ from the RFP, relevant experience mapped to the scope"}
+      - &understanding {title: Understanding of Requirement, kind: written, goal: "Business context, the operating baseline the RFP gives (figures and their source), the constraints we designed to, and what success looks like"}
       - &overview {title: "Solution Overview & Reference Architecture", kind: written, goal: "The proposed solution end to end and its reference architecture (layers, components, data flow)"}
       - &modules {title: Module-wise Solution, kind: written, goal: "Each module or scope item the RFP lists: what we provide, how it works, which requirements it meets"}
       - &stack {title: Tech Stack, kind: written, goal: "Technologies, platforms and tools per layer, with the reason for each choice"}
@@ -59,24 +63,38 @@ templates:
       - &questionnaire {title: Mandatory Vendor Technical Questionnaire, kind: written, goal: "Answer each question of the RFP's vendor questionnaire in order"}
       - &risk {title: Product Risk Compliance, kind: written, goal: "Risk register (risk, impact, mitigation, owner) and product risk controls the RFP asks for"}
       - &poc {title: "Proof of Concept & Acceptance", kind: written, goal: "PoC scope, success criteria and the acceptance test procedure"}
-      - &implementation {title: Implementation Plan, kind: written, goal: "Phases, milestones, timeline, key personnel, assumptions and dependencies"}
-      - &deliverables {title: Deliverables, kind: written, goal: "Every deliverable with its phase and acceptance evidence"}
-      - &commercial {title: Commercial Approach, kind: written, goal: "Commercial structure and principles only (prices are in the financial proposal)"}
+      - &implementation {title: Implementation Plan, kind: written, goal: "Approach, phased timeline with milestones, workstreams, key personnel, training and knowledge transfer, risk register, assumptions and client dependencies"}
+      - &deliverables {title: Deliverables, kind: written, goal: "Every deliverable with its description and phase"}
+      - &commercial {title: Commercial Approach, kind: written, goal: "Pricing principles, bill-of-quantities structure (category, line items, charge type), commercial terms and ownership/exit (no amounts: prices are in the financial proposal)"}
       - &compliance {title: Compliance Matrix, kind: compliance_table, goal: "Every RFP requirement with our response"}
-      - &annexures {title: Annexures, kind: written, goal: "List of supporting documents attached separately as annexures"}
+      - &annexures {title: Annexures, kind: written, goal: "Lettered list of supporting documents attached separately, and a short closing statement"}
       - &diagrams {title: Diagram Pack, kind: written, goal: "The diagrams of this proposal, each with purpose, components and flows"}
-  financial:
+  financial:                   # a commercial framework (scope, delivery, terms) plus the price schedule
     title: Financial Proposal
+    volume: "Volume II - Commercial & Financial Proposal"
+    sign_off: true
     sections:
-      - {title: Financial Covering Letter, kind: written, goal: "Formal letter submitting the price, validity and terms"}
-      - {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}
-      - {title: Commercial Terms, kind: written, goal: "Payment terms, taxes, validity and assumptions"}
+      - {title: Executive Commercial Summary, kind: written, goal: "What the client is seeking and our commercial answer, what this volume covers, and the engagement at a glance"}
+      - {title: Scope of the Commercial Offer, kind: written, goal: "Each scope item or module: the capability included and the existing product or accelerator behind it"}
+      - {title: Deliverables and Alignment, kind: written, goal: "Every deliverable: the RFP-aligned output, the product or capability behind it and its delivery point"}
+      - {title: Implementation Roadmap, kind: written, goal: "Phases with timing, primary activities and the milestone that ends each phase"}
+      - {title: Technical Commercial Baseline, kind: written, goal: "The deployment, capacity and service commitments the price is based on, and who supplies the infrastructure"}
+      - {title: Acceptance Framework, kind: written, goal: "Acceptance principles, proof of concept or pilot, and the inputs the client provides for testing"}
+      - {title: Client Responsibilities and Dependencies, kind: written, goal: "Each dependency: the client input, when it is needed and the impact if delayed"}
+      - {title: "Support, Training and Governance", kind: written, goal: "Support and warranty model, knowledge transfer by audience, governance cadence"}
+      - {title: "Security, Data and IP Principles", kind: written, goal: "Data ownership and residency, client control of transactions, auditability, background IP, exit support"}
+      - {title: Scope Boundaries and Change Control, kind: written, goal: "The base scope the price covers, items needing separate agreement, and the change-control principle"}
+      - &price {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}
+      - {title: Business and Contract Terms, kind: written, goal: "Validity, payment, currency, taxes, securities, warranty, liability and the other contract terms: from the RFP, otherwise a placeholder"}
+      - {title: Document Hierarchy, kind: written, goal: "How this volume relates to the technical proposal, the price schedule and the final contract"}
   single:
     title: Proposal
+    reading_guide: true
+    sign_off: true
     sections:                  # the technical outline above, with the price schedule after the commercial approach
       [*executive, *understanding, *overview, *modules, *stack, *performance, *integration, *security, *governance, *devops,
        *analytics, *service, *questionnaire, *risk, *poc, *implementation, *deliverables, *commercial,
-       {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}, *compliance, *annexures, *diagrams]
+       *price, *compliance, *annexures, *diagrams]
 
 checks:
   severity:                    # Allowed per rule: blocking | warning | info. Blocking issues stop Gate 3 and export only when export.require_clean is true
