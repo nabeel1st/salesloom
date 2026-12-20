@@ -77,5 +77,7 @@ class EvidenceVault:
 
         tmp_path = self.manifest_path.with_suffix(".json.tmp")
         tmp_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        os.replace(tmp_path, self.manifest_path)
+        from server.shared.io import replace_with_retry
+
+        replace_with_retry(tmp_path, self.manifest_path)
         return entry

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from server.core.schemas import WorkspaceState
+from server.shared.io import replace_with_retry
 
 
 def compute_sha256(file_path: Path) -> str:
@@ -59,7 +60,7 @@ class StateManager:
         state.updated_at = datetime.now(timezone.utc).isoformat()
         tmp_path = self.state_file.with_suffix(".json.tmp")
         tmp_path.write_text(state.model_dump_json(indent=2), encoding="utf-8")
-        os.replace(tmp_path, self.state_file)
+        replace_with_retry(tmp_path, self.state_file)
 
     def append_event(self, event_type: str, details: Optional[Dict[str, Any]] = None) -> None:
         """Appends a structured UTC-timestamped JSONL event record to logs/events.jsonl."""
@@ -96,7 +97,7 @@ class StateManager:
 
         tmp_base = self.baselines_file.with_suffix(".json.tmp")
         tmp_base.write_text(json.dumps(baselines, indent=2), encoding="utf-8")
-        os.replace(tmp_base, self.baselines_file)
+        replace_with_retry(tmp_base, self.baselines_file)
 
         state.artifact_hashes = hashes
         return hashes

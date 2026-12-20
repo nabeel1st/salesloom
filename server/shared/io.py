@@ -4,10 +4,27 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Union
 
 import yaml
+
+
+def replace_with_retry(src: Union[str, Path], dst: Union[str, Path], attempts: int = 12) -> None:
+    """os.replace that survives Windows sharing locks. On Windows the rename fails with PermissionError
+    (WinError 5 / 32) while another process (the UI polling state, an antivirus or indexer scan, a second server)
+    has the target open for a moment; waiting briefly and retrying succeeds."""
+    delay = 0.05
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 1.0)
 
 
 def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
@@ -15,7 +32,7 @@ def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f"{path.suffix}.tmp")
     tmp.write_text(text, encoding=encoding)
-    os.replace(tmp, path)
+    replace_with_retry(tmp, path)
 
 
 def atomic_write_json(path: Path, data: Any, indent: int = 2) -> None:

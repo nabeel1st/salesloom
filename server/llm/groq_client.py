@@ -95,6 +95,35 @@ def _parse_reset_seconds(value: Optional[str]) -> Optional[float]:
         return None
 
 
+def salvage_json(text: str) -> Optional[str]:
+    """Returns the JSON object inside model text (bare, fenced, or with prose around it), or None."""
+    cleaned = (text or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", cleaned, re.S)
+    candidates = [cleaned] + ([fenced.group(1).strip()] if fenced else [])
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if 0 <= start < end:
+        candidates.append(cleaned[start:end + 1])
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(parsed, (dict, list)):
+            return json.dumps(parsed, ensure_ascii=False)
+    return None
+
+
+def _failed_generation(err_body: str) -> Optional[str]:
+    """Groq answers 400 json_validate_failed when its JSON mode rejects the output; the text is in failed_generation."""
+    try:
+        error = (json.loads(err_body) or {}).get("error") or {}
+    except (json.JSONDecodeError, ValueError, AttributeError):
+        return None
+    if error.get("code") != "json_validate_failed":
+        return None
+    return str(error.get("failed_generation") or "")
+
+
 @dataclass
 class GroqCompletion:
     content: str
@@ -196,6 +225,8 @@ class GroqClient:
                     raise RuntimeError(f"Groq API returned empty choices for {self.model}: {data}")
                 msg = choices[0].get("message") or {}
                 content = str(msg.get("content") or "").strip()
+                if json_mode and "response_format" not in payload:  # plain-mode retry: keep only the JSON
+                    content = salvage_json(content) or content
                 reasoning = str(msg.get("reasoning") or "").strip()
                 raw_tool_calls = msg.get("tool_calls") or []
                 tool_calls = [tc for tc in raw_tool_calls if isinstance(tc, dict)]
@@ -213,6 +244,19 @@ class GroqClient:
                 )
             except urllib.error.HTTPError as exc:
                 err_body = exc.read().decode("utf-8", errors="replace") if hasattr(exc, "read") else str(exc)
+                failed = _failed_generation(err_body) if exc.code == 400 and json_mode else None
+                if failed is not None:
+                    recovered = salvage_json(failed)
+                    if recovered:  # the validator was stricter than needed: the output parses
+                        return GroqCompletion(content=recovered, model=active_model, retries=retries,
+                                              latency_ms=int((time.monotonic() - start_time) * 1000))
+                    if attempt < self.max_retries and "response_format" in payload:
+                        # Retry once without Groq's strict JSON mode; the prompt still asks for JSON and the reply is
+                        # reduced to its JSON object above. Callers parse and validate it as before.
+                        retries += 1
+                        payload.pop("response_format", None)
+                        body_bytes = json.dumps(payload).encode("utf-8")
+                        continue
                 if exc.code in (429, 502, 503, 504) and attempt < self.max_retries:
                     retries += 1
                     retry_after = _parse_reset_seconds(
