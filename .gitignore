@@ -94,3 +94,6 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# agent design skill
+.agents
