@@ -9,7 +9,7 @@ import {
 } from '../../api/proposalApi';
 import { readableDate } from '../../shared/utils/formatting';
 import { ProposalActions } from './ProposalActions';
-import { ChecksTab, ExportFiles, PlanTab, RequirementsTab, SectionsTab, errorText, type Act } from './ProposalTabs';
+import { ExportFiles, RequirementsTab, errorText, type Act } from './ProposalTabs';
 
 /** One proposal, guided step by step: generate (analysis + recommended plan + writing, one run) -> review (Gate 3) -> export.
  *  MASTER_PLAN only appears when someone goes back to change the plan; it counts as the generate step. */
@@ -22,13 +22,6 @@ export const STEPS = [
 const STEP_OF: Record<string, string> = { MASTER_PLAN: 'ANALYSIS', DRAFTING: 'ANALYSIS' };
 export const stepIndex = (stage: string) => STEPS.findIndex((s) => s.stage === (STEP_OF[stage] || stage));
 
-type Tab = 'requirements' | 'plan' | 'sections' | 'checks';
-const TAB_LABEL: Record<Tab, string> = {
-  requirements: 'Requirements', plan: 'Plan & inputs', sections: 'Sections', checks: 'Checks & export',
-};
-const TAB_FOR_STAGE: Record<string, Tab> = {
-  ANALYSIS: 'requirements', MASTER_PLAN: 'plan', DRAFTING: 'sections', FINAL_REVIEW: 'sections', COMPLETED: 'checks',
-};
 
 interface Props {
   rfpId: string;
@@ -38,7 +31,6 @@ interface Props {
 
 export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props) {
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [tab, setTab] = useState<Tab>('requirements');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -56,14 +48,10 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
     }
   }, [rfpId]);
 
-  // open on the tab that matches the current step; follow the step when it changes
   const stage = overview?.stage || '';
   useEffect(() => {
     void reload();
   }, [reload]);
-  useEffect(() => {
-    if (stage) setTab(TAB_FOR_STAGE[stage] || 'requirements');
-  }, [stage]);
 
   // a job started elsewhere (another tab, the qualification screen): keep refreshing until it ends
   const jobRunning = overview?.job?.status === 'running';
@@ -141,8 +129,6 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
   const tender = (overview.tender || {}) as Record<string, string | undefined>;
   const current = stepIndex(stage);
   const counts = overview.checks?.counts;
-  const written = overview.sections.filter((s) => s.state !== 'not_written').length;
-  const approved = overview.sections.filter((s) => s.state === 'approved').length;
   const gaps = overview.support.gap || 0;
   const working = busy || (jobRunning ? `Working on ${overview.job?.stage?.toLowerCase().replace('_', ' ') || 'this step'}` : '');
 
@@ -197,24 +183,19 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
           </NextStep>
         ) : stage === 'MASTER_PLAN' ? (
           <NextStep step="Step 1 of 3" title="Write the proposal"
-            text={`The recommended plan is ready.${gaps ? ` ${gaps} requirement(s) have no company evidence: they get recommended text or [placeholders].` : ''} Prices can be added later, before export.`}>
+            text={`The recommended plan is ready.${gaps ? ` ${gaps} requirement(s) have no company evidence: they get recommended text or [placeholders].` : ''}`}>
             <button type="button" className="wf-btn primary" onClick={() => void approvePlanAndWrite()}>
               <FiPlay size={13} /><span>Write proposal</span>
             </button>
-            <button type="button" className="pp-link" onClick={() => setTab('plan')}>Change the plan first</button>
           </NextStep>
         ) : stage === 'FINAL_REVIEW' ? (
           <NextStep step="Step 2 of 3" title="Review the proposal"
-            text="Edit sections or Rewrite them with an instruction. Fill [placeholders] and prices in Plan & inputs. You can export at any time.">
+            text="Check the requirements below. You can export at any time.">
             <ul className="pr-checklist">
               <Check ok={!counts?.blocking} warn
                 text={counts?.blocking ? `${counts.blocking} blocking issue(s) to review before submission` : 'No blocking issues'} />
               {counts?.warning ? <Check ok={false} warn text={`${counts.warning} warning(s)`} /> : null}
             </ul>
-            <button type="button" className="wf-btn secondary" onClick={() => setTab('sections')}>Review sections</button>
-            {counts?.blocking ? (
-              <button type="button" className="wf-btn secondary" onClick={() => setTab('checks')}>Show blocking issues</button>
-            ) : null}
             <button type="button" className="wf-btn primary" onClick={() => void finishAndExport()}>
               <FiDownload size={13} /><span>Finish &amp; export</span>
             </button>
@@ -230,8 +211,7 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
             text={overview.exports ? 'Download the Word documents. Export again after any change.' : 'Create the Word documents for submission.'}>
             <ExportFiles rfpId={rfpId} overview={overview} onError={setError} />
             <button type="button" className={`wf-btn ${overview.exports ? 'secondary' : 'primary'}`}
-              onClick={() => void runStep('Exporting', () => exportProposal(rfpId), 'Exported. Download the files below.')
-                .then((ok) => { if (!ok) setTab('checks'); })}>
+              onClick={() => void runStep('Exporting', () => exportProposal(rfpId), 'Exported. Download the files below.')}>
               <FiDownload size={13} /><span>{overview.exports ? 'Export again' : 'Export Word documents'}</span>
             </button>
             <button type="button" className="pp-link" onClick={() => goBackTo('FINAL_REVIEW', 'Reopen the review? Say what needs to change (optional).')}>
@@ -247,26 +227,8 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
 
       {overview.has_package && (
         <section className="wf-pane pr-tabs-pane">
-          <div className="pp-tabs" role="tablist">
-            {(Object.keys(TAB_LABEL) as Tab[]).map((t) => (
-              <button key={t} type="button" role="tab" aria-selected={tab === t}
-                className={`pp-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>
-                {TAB_LABEL[t]}
-                {t === 'plan' && overview.missing_inputs.length > 0 && <span className="pp-chip gap">{overview.missing_inputs.length}</span>}
-                {t === 'sections' && overview.sections.length > 0 && <span className="pp-muted"> {written ? `${approved}/${overview.sections.length}` : ''}</span>}
-                {t === 'checks' && counts?.blocking ? <span className="pp-chip blocking">{counts.blocking}</span> : null}
-              </button>
-            ))}
-          </div>
-          {tab === 'requirements' ? (
-            <RequirementsTab rfpId={rfpId} refreshKey={refreshKey} act={act} />
-          ) : tab === 'plan' ? (
-            <PlanTab rfpId={rfpId} overview={overview} editable={stage === 'MASTER_PLAN'} act={act} />
-          ) : tab === 'sections' ? (
-            <SectionsTab rfpId={rfpId} overview={overview} stage={stage} act={act} />
-          ) : (
-            <ChecksTab rfpId={rfpId} overview={overview} act={act} />
-          )}
+          <h3 className="pp-h">Requirements</h3>
+          <RequirementsTab rfpId={rfpId} refreshKey={refreshKey} act={act} />
         </section>
       )}
     </div>
