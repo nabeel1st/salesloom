@@ -79,7 +79,7 @@ templates:
        {title: Price Schedule, kind: price_table, goal: "Prices entered by the bid team"}, *compliance, *annexures, *diagrams]
 
 checks:
-  severity:                    # Allowed per rule: blocking | warning | info. Blocking issues stop Gate 3 and export (unless overridden with a reason)
+  severity:                    # Allowed per rule: blocking | warning | info. Blocking issues stop Gate 3 and export only when export.require_clean is true
     unknown_card: blocking            # a cited company card that is not in the company's external knowledge
     unheld_certification: blocking    # a certification/registration/authorisation the company knowledge does not hold
     uncited_claim: warning            # a sentence stating a company fact ("we are certified...", "we completed...") with no cited card
@@ -106,5 +106,7 @@ checks:
   banned_phrases: [world-class, best-in-class, unparalleled, guaranteed 100%, second to none, industry-leading]
 
 export:
+  require_clean: false         # Allowed: false = finish and export at any time; issues are only shown ([INPUT NEEDED] prints in red)
+                               #   | true = every section approved and no blocking issue first (or export with an override reason)
   formats: [docx]              # Allowed: docx, pdf (pdf needs LibreOffice `soffice` on PATH)
   include_annexure_list: true  # list of attachable company evidence cited by the proposal

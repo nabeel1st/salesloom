@@ -155,6 +155,8 @@ def gate_problems(workspace: Path, stage: str) -> List[str]:
     if stage == "MASTER_PLAN":
         return [f"Required input missing: {n['question']}" for n in missing_inputs(plan, store.read("bid_inputs.json") or {})]
     if stage == "FINAL_REVIEW":
+        if not config()["export"].get("require_clean"):
+            return []  # review is optional: issues are shown, nothing has to be approved before export
         problems = []
         for section in plan["sections"]:
             current = store.section(section["id"])

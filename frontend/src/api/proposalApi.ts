@@ -103,7 +103,7 @@ export interface ExportManifest {
   actor: string;
   files: Array<{ document: string; format: string; file: string; size_bytes: number }>;
   override_reason: string;
-  blocking_overridden: number;
+  blocking_open?: number;
 }
 
 export interface SectionSummary {

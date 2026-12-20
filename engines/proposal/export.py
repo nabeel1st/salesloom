@@ -1,7 +1,8 @@
 """Step 6: export (`output/<document>.docx`, optional `.pdf`, and `output/manifest.json`).
 
 Approved sections in plan order, one file per proposal document. Internal markers (card ids) never reach the client file;
-unresolved [INPUT NEEDED] items and other blocking checks stop the export unless overridden with a reason."""
+unresolved [INPUT NEEDED] items are printed in red. Blocking checks stop the export only when `export.require_clean` is true
+(then an override reason exports anyway); otherwise their number is recorded in the manifest."""
 
 from __future__ import annotations
 
@@ -234,7 +235,7 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
     plan = store.need("plan.json", "Export")
     checks = run_checks(workspace, knowledge, cfg=cfg)
     blocking = [i for i in checks["issues"] if i["severity"] == "blocking"]
-    if blocking and not override_reason.strip():
+    if blocking and cfg["export"].get("require_clean") and not override_reason.strip():
         raise ExportBlocked(blocking)
 
     branding = _branding()
@@ -260,7 +261,7 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
             else:
                 warnings.append("PDF skipped: LibreOffice (soffice) is not installed.")
     manifest = {"exported_at": now_iso(), "actor": actor or None, "files": files, "section_versions": versions,
-                "override_reason": override_reason.strip() or None, "blocking_overridden": len(blocking) if blocking else 0,
+                "override_reason": override_reason.strip() or None, "blocking_open": len(blocking),
                 "knowledge_build": knowledge.manifest["signature"] if knowledge else None, "warnings": sorted(set(warnings))}
     store.output.mkdir(parents=True, exist_ok=True)
     (store.output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")

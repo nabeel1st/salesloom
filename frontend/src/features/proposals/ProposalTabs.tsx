@@ -464,8 +464,9 @@ export function ChecksTab({ rfpId, overview, act }: { rfpId: string; overview: O
   return (
     <div className="pp-body">
       <p className="pp-help">
-        <strong>Blocking</strong> issues stop the export (invented credentials, prices typed by the AI, unanswered mandatory
-        requirements). <strong>Warnings</strong> should be reviewed but do not block.
+        <strong>Blocking</strong> issues are the ones to fix before submission (credentials the company does not hold, prices
+        typed by the AI, [INPUT NEEDED] gaps). They do not stop the export: [INPUT NEEDED] items print in red in the document.
+        <strong> Warnings</strong> are worth a look.
       </p>
       {checks ? (
         <>
@@ -517,6 +518,7 @@ export function ExportFiles({ rfpId, overview, onError }: { rfpId: string; overv
     <div>
       <div className="pp-muted">
         Exported {exports.exported_at}{exports.actor ? ` by ${exports.actor}` : ''}
+        {exports.blocking_open ? ` · exported with ${exports.blocking_open} blocking issue(s) open` : ''}
         {exports.override_reason ? ` · override: ${exports.override_reason}` : ''}
       </div>
       <div className="pp-row pp-files">

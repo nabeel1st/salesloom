@@ -2,9 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { FiAlertCircle, FiArrowLeft, FiCheck, FiCheckCircle, FiDownload, FiPlay, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
 import { advanceGate, rollbackGate } from '../../api/bidsApi';
 import {
-  approveSection,
   exportProposal,
-  fetchChecks,
   fetchOverview,
   runProposalStage,
   type Overview,
@@ -118,15 +116,6 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
       await runProposalStage(rfpId);
     }, 'The proposal is written. Review each section, then approve it.');
 
-  const approveClean = () =>
-    runStep('Approving sections without blocking issues', async () => {
-      const checks = await fetchChecks(rfpId);
-      const blocked = new Set(checks.issues.filter((i) => i.severity === 'blocking').map((i) => i.section_id));
-      const ready = (overview?.sections || []).filter((s) => !['approved', 'not_written'].includes(s.state) && !blocked.has(s.id));
-      for (const s of ready) await approveSection(rfpId, s.id);
-      return ready.length;
-    }, 'Sections without blocking issues are approved.');
-
   const finishAndExport = () =>
     runStep('Finishing the review and exporting', async () => {
       await advanceGate(rfpId, false, '');
@@ -215,22 +204,17 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
           </NextStep>
         ) : stage === 'FINAL_REVIEW' ? (
           <NextStep step="Step 2 of 3" title="Review the proposal and ask for changes"
-            text="Read each section. Edit it, or use Rewrite with an instruction to change it, then approve it. Fill in [placeholders] and enter prices in Plan & inputs. Blocking issues must be fixed before the proposal can be finished.">
+            text="The proposal is written. Read it and change anything you want: edit a section or use Rewrite with an instruction; fill in [placeholders] and enter prices in Plan & inputs. Nothing has to be approved: you can export at any time.">
             <ul className="pr-checklist">
-              <Check ok={approved === overview.sections.length} text={`${approved} of ${overview.sections.length} sections approved`} />
-              <Check ok={!counts?.blocking} text={counts?.blocking ? `${counts.blocking} blocking issue(s) to fix` : 'No blocking issues'} />
+              <Check ok={!counts?.blocking} warn
+                text={counts?.blocking ? `${counts.blocking} blocking issue(s) to look at before submission (they do not stop the export)` : 'No blocking issues'} />
               {counts?.warning ? <Check ok={false} warn text={`${counts.warning} warning(s) to look at`} /> : null}
             </ul>
             <button type="button" className="wf-btn secondary" onClick={() => setTab('sections')}>Review sections</button>
-            {approved < overview.sections.length && (
-              <button type="button" className="wf-btn approve" onClick={() => void approveClean()}>
-                <FiCheckCircle size={13} /><span>Approve all sections without blocking issues</span>
-              </button>
-            )}
-            <button type="button" className="wf-btn primary"
-              disabled={approved < overview.sections.length || Boolean(counts?.blocking)}
-              title={approved < overview.sections.length || counts?.blocking ? 'Approve every section and fix blocking issues first' : undefined}
-              onClick={() => void finishAndExport()}>
+            {counts?.blocking ? (
+              <button type="button" className="wf-btn secondary" onClick={() => setTab('checks')}>Show blocking issues</button>
+            ) : null}
+            <button type="button" className="wf-btn primary" onClick={() => void finishAndExport()}>
               <FiDownload size={13} /><span>Finish &amp; export</span>
             </button>
             <button type="button" className="pp-link" onClick={() => void runStage('Re-running the checks', 'Checks re-run.')}>
