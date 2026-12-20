@@ -2,7 +2,6 @@
    3. Reusable UI Primitives, Modals, Drawers, Markdown & Chat Composer
    ========================================================================== */
 
-
 .message-avatar {
   width: 32px;
   height: 32px;
@@ -3663,37 +3662,29 @@
 .ui-page-header {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 14px;
   flex-wrap: nowrap;
-  padding: 16px 20px;
+  padding: 4px 2px 0;
   margin-bottom: 18px;
-  background: linear-gradient(135deg, var(--bg-card) 0%, var(--accent-soft) 190%);
-  border: 1px solid var(--border-subtle);
-  border-radius: 14px;
-  box-shadow: var(--shadow-xs);
-}
-
-.ui-page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  min-width: 0;
-  flex: 1 1 auto;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .ui-page-header-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .ui-page-header-title {
   margin: 0;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 650;
   letter-spacing: -0.02em;
   color: var(--text-primary);
   line-height: 1.2;
@@ -3705,7 +3696,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--text-muted);
   line-height: 1.4;
 }
@@ -3725,17 +3716,17 @@
 }
 
 .ui-stat-card {
+  position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 15px;
+  gap: 2px;
+  padding: 10px 14px;
   background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  border-radius: 13px;
-  box-shadow: var(--shadow-xs);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   text-align: left;
-  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+  transition: background-color 140ms ease;
   min-width: 0;
 }
 
@@ -3744,51 +3735,26 @@
 }
 
 .ui-stat-card.is-interactive:hover {
-  border-color: var(--accent-border);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-2px);
+  background: var(--bg-card-hover);
 }
 
 .ui-stat-card.active {
-  border-color: var(--accent);
-  background: linear-gradient(180deg, var(--bg-card) 0%, var(--accent-soft) 120%);
-  box-shadow: 0 0 0 1px var(--accent-border);
-}
-
-.ui-stat-card-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.ui-stat-card-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 2px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .ui-stat-card-val {
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.025em;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 
 .ui-stat-card-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ui-stat-card-sub {
-  font-size: 11.5px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -3849,4 +3815,27 @@
   font-weight: 700;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+}
+
+.ui-stat-card.active .ui-stat-card-val,
+.ui-stat-card.active .ui-stat-card-label {
+  color: var(--accent-text);
+}
+
+/* Stat rows render as one joined strip: the 1px gap shows the container's
+   border colour as hairline dividers, which stay correct when cells wrap. */
+.disc-kpi-grid,
+.wf-kpi-grid {
+  gap: 1px !important;
+  background: var(--border-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+@media (max-width: 680px) {
+  .disc-kpi-grid,
+  .wf-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
 }

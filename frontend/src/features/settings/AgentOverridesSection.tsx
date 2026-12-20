@@ -58,9 +58,9 @@ export function AgentOverridesSection({
     <div className="settings-card">
       <div className="settings-card-header-row">
         <div>
-          <h3 className="settings-card-title">Specialist Agent Customization</h3>
+          <h3 className="settings-card-title">Agent overrides</h3>
           <p className="settings-card-desc">
-            Override models and credentials per specialist role. For example, route coding tasks to DeepSeek R1 or Claude 3.5 Sonnet, and discovery tasks to ultra-fast Groq models.
+            Give a specific agent its own model or key.
           </p>
         </div>
       </div>

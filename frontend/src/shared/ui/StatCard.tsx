@@ -1,8 +1,8 @@
 import React from 'react';
-import { IconTile } from './IconTile';
 
 interface StatCardProps {
-  icon: React.ReactNode;
+  /** Kept for call-site compatibility; compact stats do not render an icon. */
+  icon?: React.ReactNode;
   value: string | number;
   label: string;
   sublabel?: string;
@@ -12,9 +12,8 @@ interface StatCardProps {
   title?: string;
 }
 
-/** Crisp KPI summary card with uniform light-blue icon and optional progress indicator. */
+/** Compact count: value over label. Clickable stats act as filters. */
 export function StatCard({
-  icon,
   value,
   label,
   sublabel,
@@ -26,20 +25,12 @@ export function StatCard({
   const Tag = onClick ? 'button' : 'div';
   return (
     <Tag
-      {...(onClick ? { type: 'button' as const, onClick } : {})}
+      {...(onClick ? { type: 'button' as const, onClick, 'aria-pressed': active } : {})}
       className={`ui-stat-card ${onClick ? 'is-interactive' : ''} ${active ? 'active' : ''}`}
-      title={title}
+      title={title || sublabel}
     >
-      <div className="ui-stat-card-row">
-        <IconTile size="md" shape="circle">
-          {icon}
-        </IconTile>
-        <div className="ui-stat-card-meta">
-          <div className="ui-stat-card-val">{value}</div>
-          <div className="ui-stat-card-label">{label}</div>
-          {sublabel && <div className="ui-stat-card-sub">{sublabel}</div>}
-        </div>
-      </div>
+      <div className="ui-stat-card-val">{value}</div>
+      <div className="ui-stat-card-label">{label}</div>
       {typeof progressPct === 'number' && (
         <div className="ui-stat-card-bar" aria-hidden="true">
           <div

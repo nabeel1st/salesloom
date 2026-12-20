@@ -33,7 +33,7 @@ export function WebSearchSection({
     >
       <h3 className="settings-card-title">Web Search</h3>
       <p className="settings-card-desc">
-        The Bid Agents can query optional web search for supplementary public standards (company facts always come from the company data pack, never from the web). Add an OpenRouter API key to use Perplexity instead of DuckDuckGo.
+        DuckDuckGo is used by default. Add an OpenRouter key to use Perplexity. Company facts never come from the web.
       </p>
 
       {alert && (

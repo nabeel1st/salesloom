@@ -9553,3 +9553,97 @@ code, pre, .mono, .inspector-timer, .artifacts-project-pill {
   background: var(--accent-soft);
 }
 
+
+/* Bid Pipeline: two agent cards, no filters */
+.pipeline-inner {
+  width: 100%;
+  max-width: 1100px;
+  padding: 24px 28px;
+}
+
+.pipeline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.pipeline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.pipeline-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pipeline-card-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.pipeline-card-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pipeline-card-titles strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pipeline-card-titles span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.pipeline-card-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.pipeline-card-rule {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border-strong);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.pipeline-card-action {
+  align-self: flex-start;
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.pipeline-card-action:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}

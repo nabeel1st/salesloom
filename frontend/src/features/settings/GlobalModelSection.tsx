@@ -40,33 +40,6 @@ export function GlobalModelSection({
 }: GlobalModelSectionProps) {
   return (
     <>
-      <div className="settings-kpi-grid">
-        <div className="settings-kpi-card">
-          <span className="summary-label">Active Provider</span>
-          <span className="summary-value">
-            {(currentProviderConfig?.name || globalProvider.toUpperCase()).split('(')[0].trim()}
-          </span>
-        </div>
-        <div className="settings-kpi-card">
-          <span className="summary-label">Primary Orchestration Model</span>
-          <span className="summary-value monospace accent">
-            {globalPrimaryModel || 'groq/qwen/qwen3.8-27b'}
-          </span>
-        </div>
-        <div className="settings-kpi-card">
-          <span className="summary-label">Fallback Model</span>
-          <span className="summary-value monospace accent">
-            {globalFallbackModel || 'groq/openai/gpt-oss-20b'}
-          </span>
-        </div>
-        <div className="settings-kpi-card">
-          <span className="summary-label">Key Status</span>
-          <span className={`settings-kpi-key-pill ${currentProviderConfig?.hasKey ? 'active' : 'missing'}`}>
-            {currentProviderConfig?.hasKey ? `✓ ${currentProviderConfig.maskedKey || 'Configured'}` : 'Not set'}
-          </span>
-        </div>
-      </div>
-
       <form
         className="settings-card"
         onSubmit={(e) => {
@@ -74,9 +47,9 @@ export function GlobalModelSection({
           onSave();
         }}
       >
-        <h3 className="settings-card-title">Default LLM Provider &amp; Architecture</h3>
+        <h3 className="settings-card-title">Model &amp; API key</h3>
         <p className="settings-card-desc">
-          All specialist agents inherit this model and authentication key by default unless an individual override is enabled below.
+          Used by every agent unless overridden below.
         </p>
 
         {alert && (
@@ -107,7 +80,7 @@ export function GlobalModelSection({
 
           <div className="settings-form-group">
             <label className="settings-label" htmlFor="settings-primary-model">
-              Primary Orchestration Model
+              Primary model
             </label>
             <select
               id="settings-primary-model"
@@ -125,7 +98,7 @@ export function GlobalModelSection({
 
           <div className="settings-form-group">
             <label className="settings-label" htmlFor="settings-fallback-model">
-              Fallback Model (Auto-Failover)
+              Fallback model
             </label>
             <select
               id="settings-fallback-model"
@@ -188,7 +161,7 @@ export function GlobalModelSection({
             ) : (
               <FiKey size={13} />
             )}
-            <span>Test Connection</span>
+            <span>Test connection</span>
           </button>
 
           <button type="submit" className="settings-btn settings-btn-primary" disabled={isSaving}>
@@ -197,7 +170,7 @@ export function GlobalModelSection({
             ) : (
               <FiSave size={13} />
             )}
-            <span>Save Global Settings</span>
+            <span>Save</span>
           </button>
         </div>
       </form>

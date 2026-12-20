@@ -433,9 +433,7 @@ export function WorkflowView({
         <div className="wf-body">
           <div className="wf-inner">
             <PageHeader
-              icon={<FiActivity size={20} />}
               title="Qualification & Review"
-              subtitle="Audit extracted RFP requirements, compliance gaps, and Go/No-Go decisions"
               actions={
                 <>
                   <button
@@ -471,36 +469,32 @@ export function WorkflowView({
             )}
 
             <section>
-              <div className="wf-overview-header">
-                <span className="wf-overview-title">QUALIFICATION OVERVIEW</span>
-                <span className="wf-overview-hint">Select Any Card To Filter Workspaces</span>
-              </div>
               <div className="wf-kpi-grid">
                 <StatCard
                   icon={<FiLayers size={18} />}
                   value={dirStats.total}
-                  label="Total Workspaces"
+                  label="All workspaces"
                   active={dirVerdictFilter === 'all'}
                   onClick={() => setDirVerdictFilter('all')}
                 />
                 <StatCard
                   icon={<FiCheckCircle size={18} />}
                   value={dirStats.go}
-                  label="GO Decisions"
+                  label="GO"
                   active={dirVerdictFilter === 'go'}
                   onClick={() => setDirVerdictFilter(dirVerdictFilter === 'go' ? 'all' : 'go')}
                 />
                 <StatCard
                   icon={<FiClock size={18} />}
                   value={dirStats.review}
-                  label="Conditional / Review"
+                  label="Conditional"
                   active={dirVerdictFilter === 'review'}
                   onClick={() => setDirVerdictFilter(dirVerdictFilter === 'review' ? 'all' : 'review')}
                 />
                 <StatCard
                   icon={<FiXCircle size={18} />}
                   value={dirStats.nogo}
-                  label="NO-GO Decisions"
+                  label="NO-GO"
                   active={dirVerdictFilter === 'nogo'}
                   onClick={() => setDirVerdictFilter(dirVerdictFilter === 'nogo' ? 'all' : 'nogo')}
                 />
@@ -513,7 +507,7 @@ export function WorkflowView({
                   <FiSearch size={14} />
                   <input
                     type="text"
-                    placeholder="Search workspaces by title, client, or reference..."
+                    placeholder="Search workspaces"
                     value={dirSearch}
                     onChange={(e) => setDirSearch(e.target.value)}
                   />
@@ -528,17 +522,6 @@ export function WorkflowView({
                     </button>
                   )}
                 </div>
-                <select
-                  className="wf-dir-select"
-                  value={dirVerdictFilter}
-                  onChange={(e) => setDirVerdictFilter(e.target.value as 'all' | 'go' | 'review' | 'nogo')}
-                  aria-label="Filter by decision"
-                >
-                  <option value="all">All Decisions</option>
-                  <option value="go">GO</option>
-                  <option value="review">Conditional / Review</option>
-                  <option value="nogo">NO-GO</option>
-                </select>
               </div>
 
               <div className="wf-workspace-body">

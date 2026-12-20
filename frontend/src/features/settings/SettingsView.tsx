@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { FiAlertTriangle, FiCpu, FiGlobe, FiRefreshCw, FiSettings, FiTerminal } from 'react-icons/fi';
+import { FiAlertTriangle, FiRefreshCw } from 'react-icons/fi';
 import { PageHeader } from '../../shared/ui/PageHeader';
-import { GatewayLogsPanel } from './GatewayLogsPanel';
 import type { FullSettingsPayload } from './settings.types';
 import {
   fetchModelSettings,
@@ -20,7 +19,6 @@ export function SettingsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState<FullSettingsPayload | null>(null);
-  const [activeTab, setActiveTab] = useState<'global' | 'agents' | 'logs'>('global');
 
   const [globalProvider, setGlobalProvider] = useState('groq');
   const [globalPrimaryModel, setGlobalPrimaryModel] = useState('');
@@ -233,9 +231,8 @@ export function SettingsView() {
   return (
     <div className="settings-view-container">
       <PageHeader
-        icon={<FiSettings size={19} />}
         title="Company Data & Settings"
-        subtitle="Configure default LLM providers, model overrides for the 5 bid agents, and runtime logs."
+        subtitle="Models, API keys and web search used by the bid agents"
       />
 
       {error && (
@@ -256,34 +253,6 @@ export function SettingsView() {
         </div>
       )}
 
-      <div className="settings-tabs-nav">
-        <button
-          type="button"
-          className={`settings-tab-btn ${activeTab === 'global' ? 'active' : ''}`}
-          onClick={() => setActiveTab('global')}
-        >
-          <FiGlobe size={15} />
-          <span>Global Model &amp; API Keys</span>
-        </button>
-        <button
-          type="button"
-          className={`settings-tab-btn ${activeTab === 'agents' ? 'active' : ''}`}
-          onClick={() => setActiveTab('agents')}
-        >
-          <FiCpu size={15} />
-          <span>Specialist Agent Overrides</span>
-        </button>
-        <button
-          type="button"
-          className={`settings-tab-btn ${activeTab === 'logs' ? 'active' : ''}`}
-          onClick={() => setActiveTab('logs')}
-        >
-          <FiTerminal size={15} />
-          <span>Gateway Live Logs</span>
-        </button>
-      </div>
-
-      {activeTab === 'global' && (
         <div className="settings-tab-content">
           <GlobalModelSection
             globalProvider={globalProvider}
@@ -314,11 +283,6 @@ export function SettingsView() {
             onToggleShowKey={() => setShowWebSearchKey((s) => !s)}
             onSave={(k) => void handleSaveWebSearch(k)}
           />
-        </div>
-      )}
-
-      {activeTab === 'agents' && (
-        <div className="settings-tab-content">
           <AgentOverridesSection
             agents={settings?.agents || []}
             providersList={providersList}
@@ -344,13 +308,7 @@ export function SettingsView() {
             onSaveAgent={(agentId) => void handleSaveAgent(agentId)}
           />
         </div>
-      )}
 
-      {activeTab === 'logs' && (
-        <div className="settings-tab-content">
-          <GatewayLogsPanel enabled={activeTab === 'logs'} />
-        </div>
-      )}
 
       {isSavingAny &&
         createPortal(

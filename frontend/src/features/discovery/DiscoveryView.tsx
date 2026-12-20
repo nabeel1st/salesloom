@@ -16,7 +16,6 @@ import {
   FiExternalLink,
   FiEye,
   FiFileText,
-  FiGlobe,
   FiHome,
   FiLayers,
   FiPlay,
@@ -904,13 +903,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
       <div className="disc-wb-body">
         <div className="disc-wb-inner">
           <PageHeader
-            icon={mode === 'portals' ? <FiGlobe size={20} /> : <FiCompass size={20} />}
             title={mode === 'portals' ? 'Procurement Portals' : 'Tender Discovery'}
-            subtitle={
-              mode === 'portals'
-                ? 'Manage procurement portal sources, run single-portal sweeps, and review rule approvals'
-                : 'Discover and explore relevant tenders across multiple procurement portals'
-            }
             actions={
               mode === 'portals' ? (
                 <>
@@ -966,7 +959,6 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                         <div className="disc-setup-head">
                           <div>
                             <strong className="disc-setup-title">Sweep Settings</strong>
-                            <p className="disc-setup-sub">Configure portal scope, publish window, and scan options.</p>
                           </div>
                           <button type="button" className="disc-icon-only sm" onClick={() => setShowSweepSetup(false)} aria-label="Close Sweep Settings">
                             <FiX size={13} />
@@ -1143,15 +1135,11 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
 
           {/* Section 1: Discovery Overview KPI Cards (Discovery mode only) */}
           {mode === 'discovery' && summary && !anyJobRunning && (
-            <section className="disc-section-block" aria-label="Discovery Overview Metrics">
-              <div className="disc-section-label-row">
-                <span className="disc-section-eyebrow">Discovery Overview</span>
-                <span className="disc-section-hint">Select Any Card To Filter Tenders</span>
-              </div>
+            <section className="disc-section-block" aria-label="Filter tenders by status">
               <div className="disc-kpi-grid">
               <StatCard
                 icon={<FiDatabase size={17} />}
-                label="Total Indexed"
+                label="All indexed"
                 value={formatNumber(summary.total_indexed)}
                 active={activeTab === 'triage' && bucket === 'all'}
                 onClick={() => {
@@ -1171,7 +1159,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
               />
               <StatCard
                 icon={<FiShield size={17} />}
-                label="Confirmed Match"
+                label="Confirmed"
                 value={formatNumber(summary.in_domain)}
                 active={activeTab === 'triage' && bucket === 'in_domain'}
                 onClick={() => {
@@ -1181,7 +1169,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
               />
               <StatCard
                 icon={<FiEye size={17} />}
-                label="Manual Review"
+                label="Needs review"
                 value={formatNumber(summary.needs_review)}
                 active={activeTab === 'triage' && bucket === 'manual_review'}
                 onClick={() => {
@@ -1470,7 +1458,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                       <FiSearch size={15} />
                       <input
                         type="search"
-                        placeholder="Search tenders by title, agency, or reference…"
+                        placeholder="Search tenders"
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
                       />
