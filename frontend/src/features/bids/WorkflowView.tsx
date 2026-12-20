@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  FiActivity,
   FiAlertCircle,
   FiArrowLeft,
   FiArrowRight,
-  FiCalendar,
   FiCheck,
   FiCheckCircle,
   FiClock,
@@ -25,7 +23,6 @@ import {
   FiXCircle,
 } from 'react-icons/fi';
 import type { Project } from '../workspace/project.types';
-import { IconTile } from '../../shared/ui/IconTile';
 import { PageHeader } from '../../shared/ui/PageHeader';
 import { StatCard } from '../../shared/ui/StatCard';
 import type { ActivityEvent, ChatConversation, ChatMessage } from '../chat/chat.types';
@@ -97,14 +94,15 @@ export function WorkflowView({
   const [selectedBidId, setSelectedBidId] = useState<string>(project?.id || '');
   const [statusData, setStatusData] = useState<Record<string, any> | null>(null);
   const [qualData, setQualData] = useState<QualificationData | null>(null);
-  const [parsedSummary, setParsedSummary] = useState<ParsedStructureSummary | null>(null);
+  const [, setParsedSummary] = useState<ParsedStructureSummary | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
   const [humanNotes, setHumanNotes] = useState('');
   const [gapResolutions, setGapResolutions] = useState<Record<string, GapResolutionInput>>({});
   const [copiedBrief, setCopiedBrief] = useState(false);
-  const [showAllScope, setShowAllScope] = useState(false);
+  const [detailTab, setDetailTab] = useState<'overview' | 'requirements' | 'report'>('overview');
+  const [showFullRationale, setShowFullRationale] = useState(false);
   const [activeTab, setActiveTab] = useState<'gate1' | 'deliverables'>(defaultTab);
   const [viewMode, setViewMode] = useState<'directory' | 'detail'>(initialViewMode);
   const [dirSearch, setDirSearch] = useState('');
@@ -306,13 +304,6 @@ export function WorkflowView({
     return q?.requirements || q?.requirements_matrix || [];
   }, [qualData]);
 
-  const candidateCounts = useMemo(() => {
-    return {
-      pages: parsedSummary?.page_or_sheet_count || parsedSummary?.page_count || 0,
-      tables: parsedSummary?.tables?.length || 0,
-      sections: parsedSummary?.sections?.length || 0,
-    };
-  }, [parsedSummary]);
 
   const handleRunStage = async () => {
     if (!selectedBidId) return;
@@ -427,6 +418,13 @@ export function WorkflowView({
   const verdictClass = decision === 'GO' ? 'go' : decision === 'NO-GO' ? 'nogo' : 'warn';
   const projectTitle = qualData?.qualification_json?.project_title || selectedBidId;
   const clientName = qualData?.qualification_json?.client_name;
+  const headerSnap = qualData?.qualification_json?.key_facts_and_figures?.opportunity_snapshot;
+  const specified = (v?: string | null) => {
+    const s = String(v || '').trim();
+    return s && !/^not specified/i.test(s) ? s : '';
+  };
+  const headerDeadline = specified(headerSnap?.submission_deadline) || specified(qualData?.qualification_json?.submission_deadline);
+  const headerTenderNo = specified(headerSnap?.tender_no);
 
   if (viewMode === 'directory') {
     return (
@@ -707,37 +705,26 @@ export function WorkflowView({
       ) : (
         <div className="wf-body">
         <div className="wf-inner">
-          <header className="wf-detail-header">
-            <div className="wf-detail-header-left">
-              <button
-                type="button"
-                className="wf-back-icon-btn"
-                onClick={handleBackToDirectory}
-                title="Back to Qualification & Review"
-                aria-label="Back to Qualification & Review"
-              >
-                <FiArrowLeft size={16} />
+          {/* Plain header, as in the reference: context link, title, one line of facts, one primary action. */}
+          <header className="wf-dh">
+            <div className="wf-dh-main">
+              <button type="button" className="wf-dh-back" onClick={handleBackToDirectory}>
+                <FiArrowLeft size={13} />
+                <span>All workspaces</span>
               </button>
-              <IconTile size="lg" shape="square">
-                <FiActivity size={19} />
-              </IconTile>
-              <div className="wf-detail-title-wrap">
-                <h2 className="wf-detail-title">
-                  {projectTitle || selectedBidSummary?.project_title || selectedBidId || 'Qualification & Review'}
-                </h2>
-                <div className="wf-detail-subbadges">
-                  {requirements.length > 0 && (
-                    <span className="wf-detail-compliance-pill">
-                      {requirements.filter((r) => String(r.status).toUpperCase() === 'GREEN').length}/{requirements.length} Compliant
-                    </span>
-                  )}
-                  <span className={`wf-verdict-badge ${verdictClass}`} style={{ fontSize: '12.5px' }}>
-                    {decision}
+              <h2 className="wf-dh-title">
+                {projectTitle || selectedBidSummary?.project_title || selectedBidId || 'Qualification & Review'}
+              </h2>
+              <div className="wf-dh-meta">
+                <span className={`wf-verdict-badge ${verdictClass}`}>{decision}</span>
+                {riskAcknowledged && <span>Risk acknowledged</span>}
+                {requirements.length > 0 && (
+                  <span>
+                    {requirements.filter((r) => String(r.status).toUpperCase() === 'GREEN').length}/{requirements.length} compliant
                   </span>
-                  {riskAcknowledged && (
-                    <span className="wf-verdict-badge warn">Risk acknowledged</span>
-                  )}
-                </div>
+                )}
+                {headerDeadline && <span>Due {headerDeadline}</span>}
+                {headerTenderNo && <span className="wf-dh-mono">{headerTenderNo}</span>}
               </div>
             </div>
             {selectedBidId && (
@@ -867,184 +854,22 @@ export function WorkflowView({
                   return { lead, scaleHelper, bullets: cleanBullets, tail };
                 };
 
-                const rawScope = String(facts?.scope_and_commercial_summary || '');
-                const scopeBullets = rawScope
-                  .split(/\r?\n/)
-                  .map((l) => l.trim())
-                  .filter((l) => /^[-*]\s+/.test(l))
-                  .map((l) => l.replace(/^[-*]\s+/, '').replace(/[*_`]/g, '').trim())
-                  .filter((l) => l.length > 8);
-
                 const verdictRationale = cleanVal(facts?.verdict_rationale);
                 const gaps = facts?.critical_gaps_and_remediation || [];
-                const agencyRaw = cleanVal(snap?.procuring_agency) || clientName || '';
-                const tenderNoRaw = cleanVal(snap?.tender_no);
-                const deadlineRaw = cleanVal(snap?.submission_deadline) || qualData?.qualification_json?.submission_deadline || '';
-                const openingRaw = cleanVal(snap?.bid_opening);
-                const securityRaw = cleanVal(snap?.bid_security);
-                const methodRaw = cleanVal(snap?.submission_method);
-                const evalMethodRaw = cleanVal(snap?.evaluation_method);
-                const passingRaw = cleanVal(snap?.passing_score);
-                const perfRaw = cleanVal(snap?.performance_guarantee);
+                // Only the facts a bid lead decides on; the full narrative lives in the "Full report" tab.
+                const factRows: Array<{ label: string; value: string }> = [
+                  { label: 'Deadline', value: cleanVal(snap?.submission_deadline) || cleanVal(qualData?.qualification_json?.submission_deadline) },
+                  { label: 'Bid opening', value: cleanVal(snap?.bid_opening) },
+                  { label: 'Bid security', value: cleanVal(snap?.bid_security) },
+                  { label: 'Procuring agency', value: cleanVal(snap?.procuring_agency) || clientName || '' },
+                  { label: 'Submission', value: cleanVal(snap?.submission_method) },
+                  { label: 'Evaluation', value: cleanVal(snap?.evaluation_method) },
+                  { label: 'Passing score', value: cleanVal(snap?.passing_score) },
+                  { label: 'Performance guarantee', value: cleanVal(snap?.performance_guarantee) },
+                ].filter((row) => Boolean(row.value));
 
-                const quickHighlights: Array<{ label: string; value: string; icon: ReactNode }> = [
-                  { label: 'Submission Deadline', value: deadlineRaw, icon: <FiCalendar size={15} /> },
-                  { label: 'Bid Opening', value: openingRaw, icon: <FiClock size={15} /> },
-                  { label: 'Bid Security', value: securityRaw, icon: <FiShield size={15} /> },
-                ].filter((item) => Boolean(item.value));
-
-                const specRows: Array<{ label: string; value: string }> = [
-                  { label: 'Procuring Agency', value: agencyRaw },
-                  { label: 'Submission Method', value: methodRaw },
-                  { label: 'Evaluation Method', value: evalMethodRaw },
-                  { label: 'Passing Score', value: passingRaw },
-                  { label: 'Performance Guarantee', value: perfRaw },
-                ].filter((item) => Boolean(item.value));
-
-                return (
-                  <>
-                    {facts?.historical_archive_warning && (
-                      <div className="wf-archive-notice" role="status">
-                        <strong>Archive Notice:</strong> {facts.historical_archive_warning}
-                      </div>
-                    )}
-
-                    {(quickHighlights.length > 0 || specRows.length > 0) && (
-                      <section className="wf-snapshot-card">
-                        <div className="wf-scope-panel-head">
-                          <div className="wf-scope-panel-title-wrap">
-                            <IconTile size="sm" shape="square"><FiLayers size={14} /></IconTile>
-                            <span className="wf-scope-col-title">Opportunity &amp; Tender Breakdown</span>
-                          </div>
-                          {tenderNoRaw && (
-                            <span className="wf-scope-count-tag">{tenderNoRaw}</span>
-                          )}
-                        </div>
-
-                        {quickHighlights.length > 0 && (
-                          <div className="wf-highlight-strip">
-                            {quickHighlights.map((item) => (
-                              <div key={item.label} className="wf-highlight-cell">
-                                <IconTile size="sm" shape="square">{item.icon}</IconTile>
-                                <div className="wf-snapshot-copy">
-                                  <span className="wf-snapshot-label">{item.label}</span>
-                                  <span className="wf-snapshot-val">{renderTextWithLinks(item.value)}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {specRows.length > 0 && (
-                          <dl className="wf-spec-table">
-                            {specRows.map((row) => {
-                              const evalBreakdown =
-                                row.label === 'Evaluation Method' ? parseEvaluationBreakdown(row.value) : null;
-                              return (
-                                <div key={row.label} className="wf-spec-row">
-                                  <dt className="wf-spec-term">{row.label}</dt>
-                                  <dd className="wf-spec-desc">
-                                    {evalBreakdown ? (
-                                      <div className="wf-eval-breakdown">
-                                        {(evalBreakdown.lead || evalBreakdown.scaleHelper) && (
-                                          <div className="wf-eval-lead">
-                                            <span>{evalBreakdown.lead}</span>
-                                            {evalBreakdown.scaleHelper && (
-                                              <span className="wf-eval-helper">{evalBreakdown.scaleHelper}</span>
-                                            )}
-                                          </div>
-                                        )}
-                                        <ul className="wf-eval-bullets">
-                                          {evalBreakdown.bullets.map((b, i) => (
-                                            <li key={i}>{b}</li>
-                                          ))}
-                                        </ul>
-                                        {evalBreakdown.tail && (
-                                          <div className="wf-eval-tail">{evalBreakdown.tail}</div>
-                                        )}
-                                      </div>
-                                    ) : (
-                                      renderTextWithLinks(row.value)
-                                    )}
-                                  </dd>
-                                </div>
-                              );
-                            })}
-                          </dl>
-                        )}
-                      </section>
-                    )}
-
-                    {(scopeBullets.length > 0 || gaps.length > 0) && (
-                      <section className="wf-scope-bullets-split">
-                        {scopeBullets.length > 0 && (
-                          <div className="wf-scope-panel">
-                            <div className="wf-scope-panel-head">
-                              <div className="wf-scope-panel-title-wrap">
-                                <span className="wf-scope-col-title">Scope highlights</span>
-                              </div>
-                              <span className="wf-scope-count-tag">{scopeBullets.length}</span>
-                            </div>
-                            {/* First few points only; the full scope is in the overview document below. */}
-                            <ul className="wf-quiet-list">
-                              {(showAllScope ? scopeBullets : scopeBullets.slice(0, 6)).map((line, i) => (
-                                <li key={i}>{renderTextWithLinks(line)}</li>
-                              ))}
-                            </ul>
-                            {scopeBullets.length > 6 && (
-                              <button type="button" className="wf-quiet-more" onClick={() => setShowAllScope((v) => !v)}>
-                                {showAllScope ? 'Show less' : `Show all ${scopeBullets.length}`}
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {gaps.length > 0 && (
-                          <div className="wf-scope-panel">
-                            <div className="wf-scope-panel-head">
-                              <div className="wf-scope-panel-title-wrap">
-                                <span className="wf-scope-col-title">Readiness blockers</span>
-                              </div>
-                              <span className="wf-scope-count-tag">{gaps.length} open</span>
-                            </div>
-                            <ul className="wf-quiet-list wf-blockers">
-                              {gaps.map((g, i) => {
-                                const sev = String(g.severity || 'MEDIUM').toUpperCase();
-                                const sevCls = sev === 'HIGH' ? 'high' : sev === 'LOW' ? 'low' : 'medium';
-                                const actionHint = String(g.remediation_step || g.impact || '').replace(/\s+/g, ' ').trim();
-                                const reqIds = (g.affected_req_ids || []).slice(0, 3);
-                                return (
-                                  <li key={i}>
-                                    <div className="wf-blocker-head">
-                                      <span className={`wf-sev-dot ${sevCls}`} title={`${sev.toLowerCase()} severity`} />
-                                      <strong>{g.gap_title}</strong>
-                                      {reqIds.length > 0 && <span className="wf-blocker-reqs">{reqIds.join(', ')}</span>}
-                                    </div>
-                                    {actionHint && (
-                                      <p className="wf-blocker-hint" title={actionHint}>{renderTextWithLinks(actionHint)}</p>
-                                    )}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-                        )}
-                      </section>
-                    )}
-
-                    {verdictRationale && (
-                      <section className="wf-rationale-card">
-                        <div className="wf-scope-panel-head">
-                          <div className="wf-scope-panel-title-wrap">
-                            <span className="wf-scope-col-title">Qualification rationale</span>
-                          </div>
-                        </div>
-                        <p className="wf-rationale-text">{renderTextWithLinks(verdictRationale)}</p>
-                      </section>
-                    )}
-
-                    {/* Action & Governance Controls Card */}
-                    <section className="wf-command-card">
+                const gateControls = (
+                  <div className="wf-gate-controls">
 
                 {/* Compact Pipeline Stage Strip (Module 2 stages appear after Gate 1 qualification) */}
                 {currentStage !== 'QUALIFICATION' && (
@@ -1097,19 +922,6 @@ export function WorkflowView({
                     onChange={(e) => setHumanNotes(e.target.value)}
                   />
 
-                  {currentStage === 'QUALIFICATION' && (
-                    <button
-                      type="button"
-                      className="wf-btn approve"
-                      onClick={() => void handleStartProposal()}
-                      disabled={isBusy || Boolean(proposalLockReason)}
-                      title={proposalLockReason || 'Mark the bid qualified, lock the RFP text and start the proposal'}
-                    >
-                      {proposalLockReason ? <FiLock size={13} /> : <FiFileText size={13} />}
-                      <span>{decision === 'NO-GO' && auditDone ? 'Proposal Locked (NO-GO)' : 'Start Proposal Generation'}</span>
-                    </button>
-                  )}
-
                   {isGateStage && currentStage !== 'QUALIFICATION' && (
                     <button
                       type="button"
@@ -1139,48 +951,129 @@ export function WorkflowView({
                     <FiLock size={12} /><span>{proposalLockReason}</span>
                   </div>
                 )}
-              </section>
+                  </div>
+                );
+
+                return (
+                  <>
+                    {facts?.historical_archive_warning && (
+                      <div className="wf-archive-notice" role="status">
+                        <strong>Archive Notice:</strong> {facts.historical_archive_warning}
+                      </div>
+                    )}
+
+                    {currentStage === 'QUALIFICATION' && <section className="wf-gate-bar">{gateControls}</section>}
+
+                    <nav className="wf-dtabs" role="tablist" aria-label="Workspace views">
+                      {(
+                        [
+                          ['overview', 'Overview', 0],
+                          ['requirements', 'Requirements', requirements.length],
+                          ['report', 'Full report', 0],
+                        ] as const
+                      ).map(([id, label, count]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={detailTab === id}
+                          className={`wf-dtab ${detailTab === id ? 'active' : ''}`}
+                          onClick={() => setDetailTab(id)}
+                        >
+                          {label}
+                          {count > 0 && <span className="wf-dtab-count">{count}</span>}
+                        </button>
+                      ))}
+                    </nav>
+
+                    {detailTab === 'overview' && (
+                      <div className="wf-dpanel">
+                        {factRows.length > 0 && (
+                          <section className="wf-dsection">
+                            <h3 className="wf-dsection-title">Key facts</h3>
+                            <dl className="wf-facts">
+                              {factRows.map((row) => {
+                                const evalBreakdown = row.label === 'Evaluation' ? parseEvaluationBreakdown(row.value) : null;
+                                return (
+                                  <div key={row.label} className="wf-fact">
+                                    <dt>{row.label}</dt>
+                                    <dd>
+                                      {evalBreakdown ? (
+                                        <>
+                                          {evalBreakdown.lead && <div>{evalBreakdown.lead}</div>}
+                                          <ul className="wf-fact-list">
+                                            {evalBreakdown.bullets.map((b, i) => (
+                                              <li key={i}>{b}</li>
+                                            ))}
+                                          </ul>
+                                        </>
+                                      ) : (
+                                        renderTextWithLinks(row.value)
+                                      )}
+                                    </dd>
+                                  </div>
+                                );
+                              })}
+                            </dl>
+                          </section>
+                        )}
+
+                        {verdictRationale && (
+                          <section className="wf-dsection">
+                            <h3 className="wf-dsection-title">Why {decision}</h3>
+                            <p className={`wf-rationale ${showFullRationale ? 'is-open' : ''}`}>
+                              {renderTextWithLinks(verdictRationale)}
+                            </p>
+                            {verdictRationale.length > 360 && (
+                              <button type="button" className="wf-quiet-more" onClick={() => setShowFullRationale((v) => !v)}>
+                                {showFullRationale ? 'Show less' : 'Show more'}
+                              </button>
+                            )}
+                          </section>
+                        )}
+
+                        {gaps.length > 0 && (
+                          <section className="wf-dsection">
+                            <h3 className="wf-dsection-title">
+                              Blockers <span className="wf-dtab-count">{gaps.length}</span>
+                            </h3>
+                            <ul className="wf-quiet-list wf-blockers">
+                              {gaps.map((g, i) => {
+                                const sev = String(g.severity || 'MEDIUM').toUpperCase();
+                                const sevCls = sev === 'HIGH' ? 'high' : sev === 'LOW' ? 'low' : 'medium';
+                                const actionHint = String(g.remediation_step || g.impact || '').replace(/\s+/g, ' ').trim();
+                                const reqIds = (g.affected_req_ids || []).slice(0, 3);
+                                return (
+                                  <li key={i}>
+                                    <div className="wf-blocker-head">
+                                      <span className={`wf-sev-dot ${sevCls}`} title={`${sev.toLowerCase()} severity`} />
+                                      <strong>{g.gap_title}</strong>
+                                      {reqIds.length > 0 && <span className="wf-blocker-reqs">{reqIds.join(', ')}</span>}
+                                    </div>
+                                    {actionHint && (
+                                      <p className="wf-blocker-hint" title={actionHint}>{renderTextWithLinks(actionHint)}</p>
+                                    )}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </section>
+                        )}
+
+                        {currentStage !== 'QUALIFICATION' && (
+                          <details className="wf-pipeline-details">
+                            <summary>Pipeline controls</summary>
+                            {gateControls}
+                          </details>
+                        )}
+                      </div>
+                    )}
                   </>
                 );
               })()}
 
-              {currentStage !== 'QUALIFICATION' && selectedBidId && onOpenProposal && (
-                <section className="wf-pane wf-proposal-banner">
-                  <FiFileText size={18} />
-                  <div>
-                    <strong>This bid passed Gate 1. Its proposal is in progress.</strong>
-                    <div className="wf-proposal-banner-sub">
-                      Requirements, plan and prices, writing, review and export are done step by step in the proposal workspace.
-                    </div>
-                  </div>
-                  <button type="button" className="wf-btn primary" onClick={() => onOpenProposal(selectedBidId)}>
-                    <span>Open proposal</span><FiArrowRight size={13} />
-                  </button>
-                </section>
-              )}
-
-              {/* Balanced Two-Column Workbench */}
-              <div className="wf-split">
-                {/* Left Column: Compliance Matrix */}
-                <section className="wf-pane">
-                  <div className="wf-pane-head">
-                    <span className="wf-pane-title">
-                      Compliance Matrix ({requirements.length})
-                    </span>
-                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                      {(() => {
-                        if (requirements.length === 0) {
-                          return `${candidateCounts.pages} pgs · ${candidateCounts.tables} tables`;
-                        }
-                        const mCnt = requirements.filter(
-                          (r) => String(r.priority || '').toUpperCase() !== 'DESIRABLE'
-                        ).length;
-                        const dCnt = requirements.length - mCnt;
-                        return `${mCnt} Mandatory · ${dCnt} Desirable`;
-                      })()}
-                    </span>
-                  </div>
-
+              {detailTab === 'requirements' && (
+                <section className="wf-dpanel">
                   <TrafficLightMatrix
                     key={selectedBidId || 'none'}
                     requirements={requirements}
@@ -1192,9 +1085,10 @@ export function WorkflowView({
                     evidenceCount={qualData?.evidence?.length || 0}
                   />
                 </section>
+              )}
 
-                {/* Right Column: Overview & Gaps Deliverable */}
-                <section className="wf-pane">
+              {detailTab === 'report' && (
+                <section className="wf-dpanel wf-report">
                   {(() => {
                     const overviewContent = (qualData?.overview_markdown || '')
                       .split(/\r?\n/)
@@ -1209,12 +1103,7 @@ export function WorkflowView({
 
                     return (
                       <>
-                        <div className="wf-pane-head">
-                          <span className="wf-pane-title">
-                            <FiFileText size={14} />
-                            <span>Overview, Strategy &amp; Gaps</span>
-                          </span>
-
+                        <div className="wf-report-actions">
                           {overviewContent && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <button
@@ -1269,7 +1158,7 @@ export function WorkflowView({
                           </div>
                         ) : (
                           <div className="wf-matrix-empty">
-                            Overview &amp; Gaps report not generated yet. Click <strong>Run {currentStageMeta.shortLabel}</strong> above to generate it.
+                            No report yet. Run the compliance audit to generate it.
                           </div>
                         )}
 
@@ -1347,7 +1236,7 @@ export function WorkflowView({
                     );
                   })()}
                 </section>
-              </div>
+              )}
             </>
           )}
         </div>
