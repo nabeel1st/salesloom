@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiCheckCircle, FiFileText, FiInbox, FiRefreshCw, FiZap } from 'react-icons/fi';
+import { FiAlertCircle, FiArrowRight, FiCheckCircle, FiFileText, FiInbox, FiRefreshCw, FiSearch, FiZap } from 'react-icons/fi';
 import { fetchProposals, type ProposalSummary } from '../../api/proposalApi';
 import { PageHeader } from '../../shared/ui/PageHeader';
 import { StatCard } from '../../shared/ui/StatCard';
@@ -101,9 +101,7 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
       <div className="wf-body">
         <div className="wf-inner">
           <PageHeader
-            icon={<FiFileText size={20} />}
             title="Proposals"
-            subtitle="Every bid that passed Gate 1. Open one to continue its proposal step by step."
             actions={
               <button type="button" className="wf-btn secondary" onClick={() => void load()}>
                 <FiRefreshCw size={13} /><span>Refresh</span>
@@ -111,7 +109,7 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
             }
           />
 
-          <div className="pr-kpis">
+          <div className="wf-kpi-grid">
             <StatCard icon={<FiFileText size={16} />} value={counts.all} label="All proposals" active={filter === 'all'} onClick={() => setFilter('all')} />
             <StatCard icon={<FiAlertCircle size={16} />} value={counts.action} label="Need your action" active={filter === 'action'} onClick={() => setFilter('action')} />
             <StatCard icon={<FiZap size={16} />} value={counts.running} label="Working now" active={filter === 'running'} onClick={() => setFilter('running')} />
@@ -120,11 +118,15 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
 
           {error && <div className="disc-alert error"><FiAlertCircle size={14} /><span>{error}</span></div>}
 
-          <section className="wf-pane">
-            <div className="pp-row pr-toolbar">
-              <input className="pp-input pp-search" placeholder="Search by title, client or ID…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <section className="wf-workspace-panel">
+            <div className="wf-workspace-filterbar">
+              <div className="wf-dir-search">
+                <FiSearch size={14} />
+                <input type="text" placeholder="Search proposals" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </div>
               <span className="pp-muted">{shown.length} shown</span>
             </div>
+            <div className="pr-list-body">
 
             {proposals === null ? (
               <div className="pp-empty">Loading…</div>
@@ -170,6 +172,7 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
                 })}
               </ul>
             )}
+            </div>
           </section>
         </div>
       </div>

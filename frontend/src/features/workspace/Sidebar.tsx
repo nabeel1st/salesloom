@@ -62,7 +62,7 @@ export function Sidebar({
   const navItems: Array<{ id: SidebarPage; label: string; icon: typeof FiActivity; badge?: string }> = [
     { id: 'discovery', label: 'Tender Discovery', icon: FiCompass },
     { id: 'workflow', label: 'Qualification & Review', icon: FiActivity, badge: bidCount },
-    ...(isAdmin ? [{ id: 'proposals' as SidebarPage, label: 'Proposals', icon: FiFileText }] : []),
+    { id: 'proposals', label: 'Proposals', icon: FiFileText },
     { id: 'portals', label: 'Procurement Portals', icon: FiGlobe },
     ...(isAdmin ? [{ id: 'knowledge' as SidebarPage, label: 'Company Knowledge', icon: FiBookOpen }] : []),
     { id: 'team', label: 'Bid Pipeline', icon: FiUsers },

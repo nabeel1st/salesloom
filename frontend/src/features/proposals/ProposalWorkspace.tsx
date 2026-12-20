@@ -182,14 +182,14 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
             <FiRefreshCw className="spin-icon" size={18} />
             <div>
               <strong>{working}…</strong>
-              <div className="pp-muted">This can take a few minutes. You can leave this page; the work continues.</div>
+              <div className="pp-muted">This can take a few minutes; you can leave this page.</div>
             </div>
           </div>
         ) : stage === 'ANALYSIS' || stage === 'DRAFTING' ? (
           <NextStep step="Step 1 of 3" title={overview.job?.status === 'failed' || error ? 'Generation stopped' : 'Starting generation'}
             text={overview.job?.status === 'failed'
               ? `The last run failed: ${overview.job.error || 'unknown error'}. Fix the cause, then try again.`
-              : 'The proposal is generated automatically: the RFP is read, every requirement is matched to the company knowledge and the full proposal is written. Missing company details are left as [placeholders]; proofs are listed as annexures.'}>
+              : 'Each requirement is matched to company knowledge and the full proposal is written. Missing details become [placeholders].'}>
             <button type="button" className="wf-btn primary" onClick={() => void generate()}>
               <FiPlay size={13} /><span>{overview.job?.status === 'failed' || error ? 'Try again' : 'Generate now'}</span>
             </button>
@@ -203,12 +203,12 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
             <button type="button" className="pp-link" onClick={() => setTab('plan')}>Change the plan first</button>
           </NextStep>
         ) : stage === 'FINAL_REVIEW' ? (
-          <NextStep step="Step 2 of 3" title="Review the proposal and ask for changes"
-            text="The proposal is written. Read it and change anything you want: edit a section or use Rewrite with an instruction; fill in [placeholders] and enter prices in Plan & inputs. Nothing has to be approved: you can export at any time.">
+          <NextStep step="Step 2 of 3" title="Review the proposal"
+            text="Edit sections or Rewrite them with an instruction. Fill [placeholders] and prices in Plan & inputs. You can export at any time.">
             <ul className="pr-checklist">
               <Check ok={!counts?.blocking} warn
-                text={counts?.blocking ? `${counts.blocking} blocking issue(s) to look at before submission (they do not stop the export)` : 'No blocking issues'} />
-              {counts?.warning ? <Check ok={false} warn text={`${counts.warning} warning(s) to look at`} /> : null}
+                text={counts?.blocking ? `${counts.blocking} blocking issue(s) to review before submission` : 'No blocking issues'} />
+              {counts?.warning ? <Check ok={false} warn text={`${counts.warning} warning(s)`} /> : null}
             </ul>
             <button type="button" className="wf-btn secondary" onClick={() => setTab('sections')}>Review sections</button>
             {counts?.blocking ? (
@@ -272,11 +272,11 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
   );
 }
 
-function NextStep({ step, title, text, children }: { step: string; title: string; text: string; children: ReactNode }) {
+/** step is kept for readability at call sites; the stepper above already shows it. */
+function NextStep({ title, text, children }: { step: string; title: string; text: string; children: ReactNode }) {
   return (
     <div className="pr-next-body">
       <div>
-        {step && <div className="pr-next-step">{step}</div>}
         <h3 className="pr-next-title">{title}</h3>
         <p className="pp-help">{text}</p>
       </div>

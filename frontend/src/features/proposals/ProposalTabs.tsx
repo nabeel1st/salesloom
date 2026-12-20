@@ -64,10 +64,7 @@ export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; ref
 
   return (
     <div className="pp-body">
-      <p className="pp-help">
-        Every requirement the RFP states, with its exact quote and page. <strong>Gap</strong> means the company
-        knowledge has no evidence for it: the proposal will ask you for it or use recommended text.
-      </p>
+      <p className="pp-help"><strong>Gap</strong>: no company evidence yet, so the proposal asks you or uses recommended text.</p>
       <div className="pp-row">
         {(['all', 'gap', 'partial', 'supported', 'bid_action'] as SupportFilter[]).map((s) => (
           <button key={s} type="button" className={`pp-filter ${support === s ? 'active' : ''}`} onClick={() => setSupport(s)}>
@@ -158,7 +155,7 @@ export function PlanTab({ rfpId, overview, editable, act }: { rfpId: string; ove
 
       <div className="pp-card">
         <h4 className="pp-h">Prices</h4>
-        <p className="pp-help">Only you enter prices. The system calculates totals and tax and builds the price schedule; the AI never writes prices.</p>
+        <p className="pp-help">Totals and tax are calculated for you. The AI never writes prices.</p>
         <div className="pp-row">
           <label className="pp-muted" htmlFor="pp-currency">Currency</label>
           <input id="pp-currency" className="pp-input pp-narrow" value={pricing.currency} onChange={(e) => setPricing({ currency: e.target.value })} />
@@ -463,11 +460,7 @@ export function ChecksTab({ rfpId, overview, act }: { rfpId: string; overview: O
 
   return (
     <div className="pp-body">
-      <p className="pp-help">
-        <strong>Blocking</strong> issues are the ones to fix before submission (credentials the company does not hold, prices
-        typed by the AI, [INPUT NEEDED] gaps). They do not stop the export: [INPUT NEEDED] items print in red in the document.
-        <strong> Warnings</strong> are worth a look.
-      </p>
+      <p className="pp-help"><strong>Blocking</strong> issues should be fixed before submission; they do not stop the export.</p>
       {checks ? (
         <>
           <div className="pp-row">
@@ -475,7 +468,7 @@ export function ChecksTab({ rfpId, overview, act }: { rfpId: string; overview: O
             <span className="pp-chip warning">{checks.counts.warning} warnings</span>
             <span className="pp-chip info">{checks.counts.info} info</span>
             <span className="pp-muted">
-              Mandatory requirements answered: {checks.coverage.covered}/{checks.coverage.mandatory_assigned} · checked {checks.checked_at}
+              Mandatory answered {checks.coverage.covered}/{checks.coverage.mandatory_assigned} · checked {checks.checked_at ? new Date(checks.checked_at).toLocaleString() : ''}
             </span>
           </div>
           <IssueList issues={sorted} />

@@ -17,11 +17,12 @@ _CONFIG = Path(__file__).with_name("permissions.yaml")
 
 
 def is_allowed(role: Optional[str], action: str, config_path: Path = _CONFIG) -> bool:
-    """True when `role` holds a pattern matching `action`. Unknown roles and actions are denied."""
+    """True when `role` holds a pattern matching `action`. No role means the `default` role;
+    unknown roles and actions are denied."""
     cfg = load_yaml_safe(config_path)
     if action not in (cfg.get("actions") or {}):
         return False
-    patterns = (cfg.get("roles") or {}).get(role or "") or []
+    patterns = (cfg.get("roles") or {}).get(role or "default") or []
     return any(fnmatchcase(action, str(p)) for p in patterns)
 
 
