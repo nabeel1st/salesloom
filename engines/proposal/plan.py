@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from engines.proposal.citations import requirement_citations
 from engines.proposal.retrieval import PROFILE
 from engines.proposal.store import Ai, Store, config, normalize, now_iso, overlap, prompt
 
@@ -61,7 +62,9 @@ def _outline(package: Dict[str, Any], documents: List[Dict[str, str]], cfg: Dict
 
 def _plan_prompt(package: Dict[str, Any], matrix: Dict[str, Any], sections: List[Dict[str, Any]], company: str) -> str:
     support = {r["requirement_id"]: r["support"] for r in matrix["rows"]}
-    reqs = [{"id": r["id"], "type": r["type"], "priority": r["priority"], "text": r["text"][:300], "support": support.get(r["id"])}
+    cites = requirement_citations(package)
+    reqs = [{"id": r["id"], "type": r["type"], "priority": r["priority"], "text": r["text"][:300], "support": support.get(r["id"]),
+             "rfp_reference": cites.get(r["id"])}
             for r in package["requirements"] if support.get(r["id"]) not in ("n/a", "bid_action")]
     outline = [{"id": s["id"], "document": s["document"], "title": s["title"], "kind": s["kind"], "goal": s["goal"]}
                for s in sections]

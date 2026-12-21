@@ -379,7 +379,24 @@ WORKSPACE_FILE_DESCRIPTIONS: Dict[str, str] = {
     "events.jsonl": "Append-only JSONL audit trail of workspace creation, stage runs, evidence uploads, gate transitions, and exports.",
     "messages.jsonl": "Append-only JSONL log of structured inter-agent questions and escalations.",
     "manifest.json": "SHA-256 manifest of exported proposal files (or of uploaded evidence files per requirement ID).",
-    "Technical_Proposal.docx": "Client-ready Technical Proposal (approved sections, no internal markers).",
-    "Financial_Proposal.docx": "Client-ready Commercial & Financial Proposal (scope, delivery and terms framework; price schedule built from bid inputs).",
-    "Proposal.docx": "Client-ready proposal (single document).",
 }
+
+# Exported proposals are named after the RFP: "TP - <RFP name>.docx" (technical), "FP - <RFP name>.docx" (financial),
+# "Proposal - <RFP name>.docx" (single document). Older exports used fixed names.
+_PROPOSAL_FILE_DESCRIPTIONS = {
+    "TP - ": "Client-ready Technical Proposal (approved sections, no internal markers).",
+    "FP - ": "Client-ready Commercial & Financial Proposal (scope, delivery and terms framework; price schedule built from bid inputs).",
+    "Proposal - ": "Client-ready proposal (single document).",
+    "Technical_Proposal.": "Client-ready Technical Proposal (older export name).",
+    "Financial_Proposal.": "Client-ready Financial Proposal (older export name).",
+}
+
+
+def describe_workspace_file(name: str, default: str) -> str:
+    if name in WORKSPACE_FILE_DESCRIPTIONS:
+        return WORKSPACE_FILE_DESCRIPTIONS[name]
+    if name.lower().endswith((".docx", ".pdf")):
+        for prefix, text in _PROPOSAL_FILE_DESCRIPTIONS.items():
+            if name.startswith(prefix):
+                return text
+    return default

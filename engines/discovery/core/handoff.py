@@ -53,14 +53,19 @@ def resolve_listing_context_hint(archive_dir: Path, raw_title: str) -> str:
         if att_urls_path.is_file():
             try:
                 urls = json.loads(att_urls_path.read_text(encoding="utf-8"))
+                from engines.discovery.agent.fetcher import filename_from_url
+
                 for u in urls[:3]:
-                    fname = unquote(Path(urlparse(str(u)).path).stem).replace("-", " ").replace("_", " ").strip()
+                    own = filename_from_url(str(u)) or unquote(Path(urlparse(str(u)).path).name)
+                    fname = Path(own).stem.replace("-", " ").replace("_", " ").strip()
                     if fname and len(fname) >= 4:
                         parts.append(fname)
             except Exception:
                 pass
         for lp in local_pdfs[:2]:
             fname = re.sub(r"^v\d+_", "", lp.stem).replace("-", " ").replace("_", " ").strip()
+            if fname.lower() in ("force download", "download", "attachment"):
+                continue
             if fname and fname not in parts:
                 parts.append(fname)
 
@@ -80,6 +85,31 @@ def resolve_listing_context_hint(archive_dir: Path, raw_title: str) -> str:
                 pass
 
     return " | ".join(dict.fromkeys(p for p in parts if p))
+
+
+def _with_exact_names(files: List[Path], rec: TenderArchiveRecord, stage_dir: Path) -> List[Path]:
+    """The bid receives each document under its own name ("Bidding Document.pdf"), never the archive's "v1_" prefix or
+    a portal script name ("force_download.pdf"). Renamed copies are staged beside the archive; originals are untouched."""
+    from engines.discovery.agent.fetcher import exact_attachment_name
+
+    urls = {a.filename: a.source_url for a in rec.attachments or []}
+    named: List[Path] = []
+    taken: set = set()
+    for path in files:
+        name = exact_attachment_name(path.name, urls.get(path.name, ""))
+        base, n = name, 2
+        while name.lower() in taken:
+            name = f"{Path(base).stem} - {n}{Path(base).suffix}"
+            n += 1
+        taken.add(name.lower())
+        if name == path.name:
+            named.append(path)
+            continue
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        target = stage_dir / name
+        shutil.copy2(path, target)
+        named.append(target)
+    return named
 
 
 def _make_rfp_slug(portal_id: str, title: str, dedup_key: str) -> str:
@@ -161,6 +191,7 @@ def promote_tender_to_workspace(
 
     rec_path = arch_dir / "tender_record.json"
     rec = TenderArchiveRecord.model_validate_json(rec_path.read_text(encoding="utf-8"))
+    clean_files = _with_exact_names(clean_files, rec, arch_dir / "named")
     raw_slug = rfp_id or _make_rfp_slug(rec.portal_id, rec.title, rec.dedup_key)
     target_rfp_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_slug).strip("-")[:64] or _make_rfp_slug(rec.portal_id, rec.title, rec.dedup_key)
 

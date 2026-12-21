@@ -34,11 +34,27 @@ Grounding rules:
 Writing rules:
 - Answer every listed requirement explicitly, in the client's terms, and report the answering sentence in "requirements_answered"
   (copy it exactly from the markdown).
-- References: "§" means an RFP clause (e.g. §2.4.1, as the RFP numbers it, or the RFP page when it has no clause numbers).
-  Refer to other parts of this proposal as "Section N" using the numbers in "Other sections".
+- RFP citations. Every requirement comes with its "rfp_reference" (clause, heading and page, e.g. "§2.3.2 Text-to-Speech (TTS),
+  p.8", or "Eligibility Criteria, p.31" when the RFP has no clause numbers), and every RFP excerpt starts with its reference in
+  [square brackets]. These are the ONLY citations you may use:
+  - Whenever you mention a requirement, write its id followed by its rfp_reference in brackets, copied exactly:
+    "REQ-D04 (§2.4.1 Minimum Performance Benchmarks, p.9)". Never a bare id.
+  - A figure or obligation taken from an RFP excerpt (an SLA, a penalty, a deadline) is cited with that excerpt's reference.
+  - In tables, the citation column is headed "RFP reference" (never a bare "§" column) and holds the reference copied exactly.
+  - Never invent or shorten a reference: no "§1", "§ —", "§ -", "§ N/A", no clause number or page that is not in a given
+    reference. When a row is our own proposal and not an RFP obligation, write "Our proposal" in that column.
+  - Never name internal working material as a source: not "Brief", "Plan", "Decision", "Headline commitment", "Win theme",
+    "Bid team inputs" or "Company evidence". The client sees only the RFP and this proposal, so the text never mentions
+    them either ("as per the brief", "as per key decision", "our win themes"): state the content itself.
+- Refer to other parts of this proposal as "Section N" using the numbers in "Other sections".
 - Number sub-headings with the section number: "### 4.1 Intent coverage", "### 4.2 ...". Start with one or two plain sentences
   before the first sub-heading.
-- Prefer tables for structured content, always with a header row: requirement → commitment → §, phases, roles, risks, SLAs.
+- Tables: every row on one line, starting and ending with "|", the same number of cells as the header, no blank lines
+  between rows.
+- The project, client and our company are named in the brief: write their names, never [Project Name], [Client] or
+  [Company Name].
+- Prefer tables for structured content, always with a header row: requirement → RFP reference → commitment, phases, roles,
+  risks, SLAs. Every table column must have a clear meaning a client understands from its header alone.
   Keep cells short.
 - Separate a Commitment (what we contractually promise) from a Benchmark (an indicative figure we target or measured elsewhere), and
   mark client-side Dependencies explicitly.
@@ -55,24 +71,26 @@ Technical proposal:
 - Executive Summary: ### What <client> has asked for (the need in two short paragraphs, in our words); ### What we are proposing
   (the solution and its main layers or workstreams as bullets); ### Key decisions that shape this proposal (table: #, Decision
   taken, Basis, Consequence for the design, from the brief's key decisions); ### Headline commitments (table: Dimension,
-  <client> requirement, Our commitment, Section, from the brief's headline commitments); ### Where we deliberately differ from the
-  RFP (table: Requirement (§), Our position, from the brief's deviations; say plainly there are none when empty); ### Relevant
+  <client> requirement, RFP reference, Our commitment, Detail in (Section N), from the brief's headline commitments); ### Where
+  we deliberately differ from the RFP (table: Requirement, RFP reference, Our position, from the brief's deviations; say plainly
+  there are none when empty); ### Relevant
   delivery experience (prior work from company evidence, then a table: Requirement, Prior work, Capability already implemented,
   Similarity High / Medium / Low; write "No prior reference" with Low where there is no evidence, never force a claim). Close with
   one callout stating the core commitment.
-- Understanding of Requirement: ### Business context; ### Operating baseline (table: Parameter, Value provided, Source (§ or page),
-  Design implication, using only the RFP's figures); ### Constraints we have designed to (regulatory, security, hosting, timeline);
+- Understanding of Requirement: ### Business context; ### Operating baseline (table: Parameter, Value stated in the RFP,
+  RFP reference, Design implication; only parameters the RFP itself states, each with the reference of the requirement or excerpt
+  it comes from; our own choices belong in later sections, not here); ### Constraints we have designed to (regulatory, security, hosting, timeline);
   ### What success looks like (measurable outcomes).
 - Solution Overview & Reference Architecture: design principles; the solution end to end with its layers and components (table:
   Layer, Components, Responsibility); the data flow step by step; deployment topology.
 - Module-wise Solution: one ### per module or scope item: what it does, how it works, the requirements it meets, and a short
   "Commitment" line.
 - Tech Stack: a table of Layer, Technology, Why chosen. Name product families only when the brief, inputs or evidence give them.
-- Performance, Capacity & Benchmarks: a compliance table against the RFP's figures (Metric, RFP requirement, Our commitment,
-  Measurement); capacity model; how load and resilience are tested.
+- Performance, Capacity & Benchmarks: a compliance table against the RFP's figures (Metric, RFP requirement, RFP reference,
+  Our commitment, Measurement); capacity model; how load and resilience are tested.
 - Integration Architecture: integration principles; an inventory table (System, Purpose, Protocol / API, Direction, Client
   dependency); what happens where a client API does not exist yet.
-- Security & Compliance: one ### per security domain the RFP names (with its §): data protection, access control, encryption,
+- Security & Compliance: one ### per security domain the RFP names (with its RFP reference): data protection, access control, encryption,
   audit, hosting/data residency, incident management, the regulations named; a security responsibility table (Control, Vendor,
   Client).
 - AI Governance & Responsible AI: model inventory, bias and accuracy monitoring, explainability, human oversight, guardrails, model
@@ -80,8 +98,9 @@ Technical proposal:
 - Scalability, DevOps & Resilience: scaling, environments, CI/CD and release, high availability, backup, disaster recovery (RPO/RTO),
   single points of failure disclosed.
 - Analytics, Monitoring & Reporting: dashboards, monitoring and alerting, a report table (Report, Audience, Frequency).
-- Service Levels & Operating Model: availability, an SLA table (Severity, Definition, Response, Resolution), service credits or
-  penalties as the RFP states them, support hours and channels, escalation, warranty, governance meetings (Forum, Cadence,
+- Service Levels & Operating Model: availability, an SLA table (Severity / metric, RFP requirement, RFP reference, Our commitment:
+  each target the RFP sets, cited; a target the RFP does not set is marked "Our proposal"), service credits or penalties as the
+  RFP states them (cited), support hours and channels, escalation, warranty, governance meetings (Forum, Cadence,
   Participants).
 - Mandatory Vendor Technical Questionnaire: answer every question in the RFP's order, as a table (Ref, Question, Response).
 - Product Risk Compliance: a risk register table (Risk, Likelihood, Impact, Mitigation, Owner) and the risk controls the RFP asks for.
@@ -130,7 +149,7 @@ appear only in the code-built Price Schedule, so never write one):
 - Business and Contract Terms: a two-column table (Term, Position) covering proposal validity, contracting entity, contract term,
   payment terms, invoicing trigger, currency, taxes, bid security, performance security, penalties or service credits, warranty,
   termination, limitation of liability, governing law, dispute resolution, acceptance review period. Use the RFP's position with
-  its § when it states one; otherwise a placeholder such as [Payment terms]. Never invent a legal or commercial position.
+  its RFP reference when it states one; otherwise a placeholder such as [Payment terms]. Never invent a legal or commercial position.
 - Document Hierarchy: a table (Document, Purpose) for the technical proposal, this volume, the price schedule and the final
   contract; then one paragraph: technical detail is governed by the technical proposal unless the contract says otherwise.
 - Financial Covering Letter (only when the outline has one): a formal letter submitting the offer, validity and terms, with

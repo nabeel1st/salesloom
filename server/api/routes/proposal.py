@@ -97,9 +97,12 @@ def get_requirements(rfp_id: str, user=Depends(require_permission("proposal.read
     for section in plan["sections"]:
         for rid in section.get("requirement_ids") or []:
             where.setdefault(rid, []).append(section["id"])
+    from engines.proposal.citations import requirement_citations
+
+    cites = requirement_citations(package)
     return {"stats": package["stats"], "tender": package["tender"], "evaluation": package["evaluation"],
             "submission": package["submission"],
-            "requirements": [{**r, "support": rows.get(r["id"], {}).get("support"),
+            "requirements": [{**r, "cite": cites.get(r["id"]), "support": rows.get(r["id"], {}).get("support"),
                               "cards": rows.get(r["id"], {}).get("cards", []), "sections": where.get(r["id"], [])}
                              for r in package["requirements"]]}
 

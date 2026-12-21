@@ -105,6 +105,7 @@ export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; ref
                     <td colSpan={5}>
                       {r.quote && <blockquote className="pp-ledger-quote">{r.quote}{pageNums(r.pages).length ? <span className="pp-muted"> · p. {pageNums(r.pages).join(', ')}</span> : null}</blockquote>}
                       <div className="pp-ledger-facts">
+                        {r.cite && <span><span className="pp-muted">RFP reference</span> {r.cite}</span>}
                         <span><span className="pp-muted">Answered in</span> {r.sections.join(', ') || '—'}</span>
                         <span><span className="pp-muted">Source</span> {r.source === 'gate1' ? 'Gate 1' : r.source || '—'}</span>
                         {r.not_applicable && <span><span className="pp-muted">Not applicable</span> {r.reason}</span>}

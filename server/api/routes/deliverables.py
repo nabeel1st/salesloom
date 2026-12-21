@@ -17,7 +17,7 @@ from server.api.deps import (
     verify_internal_token,
 )
 from server.core.pipeline import BidPipeline
-from server.core.schemas import WORKSPACE_FILE_DESCRIPTIONS
+from server.core.schemas import describe_workspace_file
 from server.core.state import StateManager
 
 router = APIRouter(
@@ -50,7 +50,7 @@ def list_deliverables(rfp_id: str) -> dict:
             "rfp_id": rfp_id,
             "artifacts": artifacts,
             "file_descriptions": {
-                name: WORKSPACE_FILE_DESCRIPTIONS.get(name, f"Workspace artifact: {name}")
+                name: describe_workspace_file(name, f"Workspace artifact: {name}")
                 for name in artifacts
             },
             "human_edit_diffs": diffs,

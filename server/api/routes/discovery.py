@@ -301,33 +301,9 @@ def _parse_json_list_safe(raw: Optional[str]) -> List[str]:
 
 def _derive_filename_from_url(url: str) -> str:
     """Derives an exact, human-readable document name from a remote portal attachment URL."""
-    import base64
-    from urllib.parse import parse_qs, unquote, urlparse
+    from engines.discovery.agent.fetcher import filename_from_url
 
-    try:
-        parsed = urlparse(url or "")
-        qs = parse_qs(parsed.query)
-        for qkey in ("file", "filename", "doc", "document", "path"):
-            vals = qs.get(qkey)
-            if vals and str(vals[0]).strip():
-                raw_v = unquote(str(vals[0]).strip())
-                if "." not in raw_v and len(raw_v) >= 8:
-                    try:
-                        padded = raw_v + "=" * (-len(raw_v) % 4)
-                        decoded = base64.b64decode(padded, validate=False).decode("utf-8", errors="ignore").strip()
-                        if "." in decoded and any(c.isalnum() for c in decoded):
-                            raw_v = decoded
-                    except Exception:
-                        pass
-                cand = Path(raw_v.replace("\\", "/")).name.strip()
-                if cand:
-                    return cand
-        name = unquote(Path(parsed.path).name).strip()
-        if name:
-            return name
-    except Exception:
-        pass
-    return "tender_document.pdf"
+    return filename_from_url(url) or "tender_document.pdf"
 
 
 def _serialize_tender(row: TenderRow) -> Dict[str, Any]:

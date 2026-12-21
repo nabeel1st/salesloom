@@ -14,6 +14,7 @@ export interface Requirement {
   priority: 'mandatory' | 'desirable' | 'disqualifier';
   text: string;
   quote?: string;
+  cite?: string;  // exact RFP citation: "§2.3.2 Text-to-Speech (TTS), p.8"
   pages?: string[];
   source: 'gate1' | 'extracted' | 'user';
   not_applicable?: boolean;

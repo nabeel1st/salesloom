@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from engines.proposal.citations import citation_problems, known_clause_numbers, requirement_citations
 from engines.proposal.retrieval import PROFILE, card_text
 from engines.proposal.store import Ai, Store, config, normalize, now_iso, prompt
 from engines.proposal.writer import refresh_code_sections
@@ -57,6 +58,9 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
     company_norm = normalize("\n".join(card_text(knowledge, c["id"]) or "" for c in knowledge.cards(PROFILE))) if knowledge else ""
     cert_patterns = [re.compile(p, re.I) for p in cfg["checks"]["certification_patterns"]]
     claim_patterns = [re.compile(r"^\W*" + p, re.I) for p in cfg["checks"].get("claim_patterns") or []]
+    all_cites = requirement_citations(package)
+    clause_numbers = known_clause_numbers(package, all_cites)
+    cites_text = "\n".join(all_cites.values()) + "\n" + "\n".join(p["label"] for p in package["pages"])
     issues: List[Dict[str, Any]] = []
 
     def issue(rule: str, message: str, section_id: Optional[str] = None, requirement_id: Optional[str] = None,
@@ -85,7 +89,7 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
         covered |= {a["id"] for a in section.get("requirements_answered") or []
                     if _sentence_in(str(a.get("sentence") or ""), text_norm)}
 
-        sources = [inputs_text, brief_text, rfp_text]
+        sources = [inputs_text, brief_text, rfp_text, cites_text]
         for claim in section.get("claims") or []:
             for card_id in claim.get("cards") or []:
                 text = card_text(knowledge, card_id)
@@ -125,6 +129,15 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
         if unsupported:
             issue("unsupported_number", "Numbers not found in the company evidence, brief, inputs or RFP: "
                   + ", ".join(unsupported[:12]), sid)
+        problems = citation_problems(markdown, clause_numbers)
+        if problems["empty"]:
+            issue("empty_citation", "An RFP reference is empty (" + ", ".join(problems["empty"][:5]) + "): cite the clause, "
+                  "heading and page, or write \"Our proposal\".", sid)
+        if problems["unknown"]:
+            issue("unknown_citation", "Cites clause(s) that are not in the RFP: " + ", ".join(problems["unknown"][:8]), sid)
+        if problems["internal"]:
+            issue("internal_source", "Names internal working material as a source (" + ", ".join(problems["internal"][:5])
+                  + "): cite the RFP, or write \"Our proposal\".", sid)
         for phrase in cfg["checks"]["banned_phrases"]:
             if phrase.lower() in markdown.lower():
                 issue("banned_phrase", f"Avoid '{phrase}'.", sid)

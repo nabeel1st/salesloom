@@ -641,6 +641,49 @@ def web_search_tenders(
 # ===========================================================================
 
 
+def filename_from_url(url: str) -> str:
+    """The document's own name from a portal link. Download scripts carry it in the query
+    (".../force_download.php?file=dept/upload/Bidding Document.pdf"); plain links in the path. "" when neither has one."""
+    import base64
+    from urllib.parse import parse_qs, unquote
+
+    try:
+        parsed = urlparse(url or "")
+        query = parse_qs(parsed.query)
+        for key in ("file", "filename", "fname", "name", "doc", "document", "path", "f"):
+            values = query.get(key)
+            if not values or not str(values[0]).strip():
+                continue
+            raw = unquote(str(values[0]).strip())
+            if "." not in raw and len(raw) >= 8:  # some portals base64-encode the path
+                try:
+                    decoded = base64.b64decode(raw + "=" * (-len(raw) % 4), validate=False).decode("utf-8", "ignore").strip()
+                    if "." in decoded and any(c.isalnum() for c in decoded):
+                        raw = decoded
+                except Exception:
+                    pass
+            name = Path(raw.replace("\\", "/")).name.strip()
+            if name and "." in name:
+                return name
+        name = unquote(Path(parsed.path).name).strip()
+        script = Path(name).suffix.lower() in (".php", ".aspx", ".asp", ".jsp", ".cgi", "")
+        return "" if script and parsed.query else name
+    except Exception:
+        return ""
+
+
+def exact_attachment_name(stored_name: str, source_url: str = "") -> str:
+    """The name a stored attachment should carry in a bid: its own document name, without the archive's "v1_" prefix,
+    and recovered from the link when an older download was saved under the portal's script name ("force_download")."""
+    stripped = re.sub(r"^v\d+_", "", stored_name or "")
+    from_url = filename_from_url(source_url) if source_url else ""
+    script_stem = Path(urlparse(source_url or "").path).stem.lower()
+    if from_url and script_stem and Path(stripped).stem.lower() == script_stem:
+        ext = Path(stripped).suffix or Path(from_url).suffix
+        return sanitize_filename(Path(from_url).stem + ext)
+    return stripped or stored_name
+
+
 def download_tender_attachment(
     attachment_url: str,
     *,
@@ -656,7 +699,7 @@ def download_tender_attachment(
     """Streams attachments in 64 KB chunks, enforces size/magic/ZIP/PDF caps, and tracks corrigenda."""
     files_dir = archive_dir / "files"
     files_dir.mkdir(parents=True, exist_ok=True)
-    safe_base = sanitize_filename(Path(urlparse(attachment_url).path).name or "attachment")
+    safe_base = sanitize_filename(filename_from_url(attachment_url) or "attachment")
     client = http_client or httpx.Client(timeout=timeout_seconds, headers={"User-Agent": "RFP-Bid-Engine/2.0"})
     tmp_path = files_dir / f".dl_{int(time.time() * 1000)}_{safe_base}.tmp"
     try:
@@ -712,7 +755,10 @@ def download_tender_attachment(
             tmp_path.unlink(missing_ok=True)
             return None, False
         ver_num = len(record.attachments) + 1
-        versioned_name = f"v{ver_num}_{safe_base}"
+        # The document keeps its own name; a different file under the same name (a corrigendum) gets " - v2"
+        versioned_name = safe_base
+        if (files_dir / versioned_name).exists():
+            versioned_name = f"{Path(safe_base).stem} - v{ver_num}{Path(safe_base).suffix}"
         os.replace(tmp_path, files_dir / versioned_name)
         entry = AttachmentVersion(version=ver_num, filename=versioned_name, relative_path=f"files/{versioned_name}", source_url=attachment_url, sha256=sha256, size_bytes=total)
         record.attachments.append(entry)

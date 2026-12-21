@@ -18,8 +18,8 @@ from server.api.deps import (
 )
 from server.core.pipeline import BidPipeline
 from server.core.schemas import (
-    WORKSPACE_FILE_DESCRIPTIONS,
     WorkspaceState,
+    describe_workspace_file,
     normalize_pipeline_stage,
 )
 from server.core.state import StateManager
@@ -453,7 +453,7 @@ def collect_project_artifacts(root_dir: Path, project_id: str) -> List[Dict[str,
                     "id": rel,
                     "filename": rel,
                     "title": meta["title"],
-                    "description": WORKSPACE_FILE_DESCRIPTIONS.get(
+                    "description": describe_workspace_file(
                         f.name,
                         f"Source document ({f.name})" if sub == "input" else f"Workspace artifact: {f.name}",
                     ),

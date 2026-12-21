@@ -30,7 +30,7 @@ retrieval:
   cards_per_requirement: 3     # Allowed: 1-10 company cards searched per requirement
   cards_per_section: 4         # Allowed: 0-10 extra cards searched for the section goal
   evidence_tokens: 3000        # Allowed: 500-12000. Budget for company evidence in one section prompt
-  rfp_excerpts: 3              # Allowed: 0-8 RFP passages added to a section prompt
+  rfp_excerpts: 5              # Allowed: 0-8 RFP passages added to a section prompt (each labelled with its clause/heading/page)
   rfp_chunk_chars: 1600        # Allowed: 400-6000 characters per RFP index passage
 
 # Requirement types that need the bid team (prices, forms, submission logistics), not company evidence.
@@ -106,6 +106,9 @@ checks:
     uncovered_mandatory: warning      # a mandatory requirement no section answers
     unsupported_number: warning       # a number that is in none of the sources
     recommended_text: info            # text the AI wrote without company data, for review
+    empty_citation: warning           # an RFP reference with no clause, heading or page ("§ —")
+    unknown_citation: warning         # a "§" clause number that does not exist in the RFP ("§1")
+    internal_source: warning          # a table naming internal material ("Brief", "Headline commitment") as its source
     word_limit: warning
     banned_phrase: warning
   certification_patterns:      # Allowed: regular expressions. Mentions must be held per company knowledge

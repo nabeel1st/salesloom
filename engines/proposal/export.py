@@ -20,12 +20,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from engines.proposal.checks import run_checks
+from engines.proposal.tidy import Tidy
 from engines.proposal.retrieval import PROFILE
 from engines.proposal.store import REPO_ROOT, Store, config, now_iso
 from server.shared.io import load_yaml_safe
 
 CARD_ID = re.compile(r"\s?\[(?:[a-z_]+(?:\.[a-z_]+)*):[A-Za-z0-9_.\-]+(?:\s*,\s*(?:[a-z_]+(?:\.[a-z_]+)*):[A-Za-z0-9_.\-]+)*\]")
-INLINE = re.compile(r"(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[INPUT NEEDED[^\]]*\])")
+PLACEHOLDER = re.compile(r"\[(?!INPUT NEEDED)[^\[\]\n]{1,80}\]")
+INLINE = re.compile(r"(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[INPUT NEEDED[^\]]*\]|\[(?!INPUT NEEDED)[^\[\]\n]{1,80}\](?!\())")
+INPUT_NEEDED_RED = "C00000"
+PLACEHOLDER_FILL = "E1AD01"   # mustard yellow: a value the bid team must complete before issue
+PLACEHOLDER_TEXT = "1F1A00"
 CALLOUT = re.compile(r"^\*\*(.{2,60}?)\*\*\s*:?\s*(.*)$")
 MUTED = "6B7280"
 TABLE_PT = 9.5
@@ -158,20 +163,35 @@ def _style_runs(paragraph, size: Optional[float] = None, color: Optional[str] = 
 
 # ---------------------------------------------------------------- markdown to Word
 
-def _add_inline(paragraph, text: str, rgb=None) -> None:
+def _highlight(run, fill: str) -> None:
+    """Shades the run's background (Word's own highlight palette has no mustard)."""
+    r_pr = run._r.get_or_add_rPr()
+    r_pr.insert_element_before(_el("w:shd", val="clear", color="auto", fill=fill), "w:fitText", "w:vertAlign", "w:rtl",
+                               "w:cs", "w:em", "w:lang", "w:eastAsianLayout", "w:specVanish", "w:oMath")
+
+
+def _add_inline(paragraph, text: str, rgb=None, bold: bool = False) -> None:
+    """Markdown bold/italic to runs. [INPUT NEEDED: ...] prints red; any other [Placeholder] on mustard yellow, so the bid
+    team sees every value still to be completed before the proposal is issued."""
     for part in INLINE.split(text):
         if not part:
             continue
         if part.startswith("[INPUT NEEDED"):
             run = paragraph.add_run(part)
             run.bold = True
-            run.font.color.rgb = Colors.rgb("C00000")
-        elif part.startswith("**"):
-            paragraph.add_run(part[2:-2]).bold = True
-        elif part.startswith("*") and part.endswith("*"):
+            run.font.color.rgb = Colors.rgb(INPUT_NEEDED_RED)
+        elif PLACEHOLDER.fullmatch(part):
+            run = paragraph.add_run(part)
+            run.bold = True
+            run.font.color.rgb = Colors.rgb(PLACEHOLDER_TEXT)
+            _highlight(run, PLACEHOLDER_FILL)
+        elif part.startswith("**") and part.endswith("**") and len(part) > 4:
+            _add_inline(paragraph, part[2:-2], rgb, bold=True)
+        elif part.startswith("*") and part.endswith("*") and len(part) > 2:
             paragraph.add_run(part[1:-1]).italic = True
+            paragraph.runs[-1].bold = bold or None
         else:
-            paragraph.add_run(part)
+            paragraph.add_run(part).bold = bold or None
 
 
 def _table(doc, rows: List[List[str]], colors: Colors, label_column: bool = False) -> None:
@@ -264,7 +284,7 @@ def _render_markdown(doc, markdown: str, colors: Colors) -> None:
     quote: List[str] = []
     for raw in markdown.splitlines() + [""]:
         line = raw.strip()
-        if line.startswith("|") and line.endswith("|"):
+        if line.startswith("|") and line.count("|") >= 2:  # a row, even when its closing "|" is missing
             table.append([c.strip() for c in line.strip("|").split("|")])
             continue
         if table:
@@ -379,17 +399,20 @@ def _reading_guide(doc, info: Dict[str, str], sections: List[Dict[str, Any]], co
     doc.add_paragraph("Reading conventions used in this document.")
     _table(doc, [
         ["Convention", "Meaning"],
-        ["§ references", f"References marked § are to clause numbers (or pages) of the {client} RFP"
-                         f"{' ' + info['tender_no'] if info['tender_no'] else ''}. \"Section N\" refers to a section of "
-                         "this proposal."],
+        ["RFP references", f"Each requirement is cited where it appears in the {client} RFP"
+                           f"{' ' + info['tender_no'] if info['tender_no'] else ''}: clause number (§), heading and page, "
+                           "e.g. \"REQ-M02 (§2.3.2 Text-to-Speech, p.8)\". Where the RFP has no clause numbers, the heading "
+                           "and page are given. \"Our proposal\" marks a commitment the RFP does not itself set."],
+        ["Section N", "A section of this proposal."],
         ["Commitment", "Offered as a contractual undertaking, capable of being written into the service-level schedule "
                        "of the resulting agreement."],
         ["Benchmark", "An indicative figure we target or have measured elsewhere. It is not by itself a contractual "
                       "commitment until validated at acceptance."],
         ["Dependency", f"An item requiring action, data or access from {client}."
                        + (f" Dependencies are consolidated in Section {plan_section}." if plan_section else "")],
-        ["[Bracketed text]", f"Details to be completed from {info['company']} records before issue. Placeholders do not "
-                             "change any commitment in this document."],
+        ["[Bracketed text]", f"Highlighted in yellow: details to be completed from {info['company']} records before "
+                             "issue. Placeholders do not change any commitment in this document."],
+        ["[INPUT NEEDED: ...]", "Printed in red: a decision or document the bid team must supply before issue."],
     ], colors)
 
 
@@ -501,6 +524,19 @@ def render_docx(path: Path, title: str, plan: Dict[str, Any], sections: List[Dic
     doc.save(str(path))
 
 
+FILE_TAGS = {"technical": "TP", "financial": "FP"}
+
+
+def proposal_file_name(document_id: str, tender: Dict[str, Any], plan: Dict[str, Any]) -> str:
+    """The RFP's own name, tagged by volume: "TP - <name>.docx" (technical), "FP - <name>.docx" (financial),
+    "Proposal - <name>.docx" (single document). Only characters Windows forbids in file names are removed."""
+    name = str(tender.get("title") or (plan.get("brief") or {}).get("project_name") or "Proposal")
+    stem = f"{FILE_TAGS.get(document_id, 'Proposal')} - {name}"
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", stem)
+    stem = re.sub(r"\s+", " ", stem).strip(" .")[:150].rstrip(" .")
+    return stem + ".docx"
+
+
 def _to_pdf(docx_path: Path) -> Optional[Path]:
     office = shutil.which("soffice") or shutil.which("libreoffice")
     if not office:
@@ -516,7 +552,8 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
     cfg = cfg or config()
     store = Store(workspace)
     plan = store.need("plan.json", "Export")
-    tender = (store.read("rfp_package.json") or {}).get("tender") or {}
+    package = store.read("rfp_package.json") or {}
+    tender = package.get("tender") or {}
     checks = run_checks(workspace, knowledge, cfg=cfg)
     blocking = [i for i in checks["issues"] if i["severity"] == "blocking"]
     if blocking and cfg["export"].get("require_clean") and not override_reason.strip():
@@ -524,15 +561,19 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
 
     branding = _branding()
     company = _company_name(knowledge, branding)
+    tidy = Tidy(package, plan, company) if package.get("requirements") is not None else None
     formats = formats or cfg["export"]["formats"]
     files, versions, warnings = [], {}, []
     for doc in plan["documents"]:
         sections = [s for s in store.sections(plan) if s.get("document") == doc["id"]]
         if not sections:
             continue
+        # the same clean-up as at writing time, so hand-edited text and older drafts follow the same rules
+        sections = [{**s, "markdown": tidy.section(clean(s.get("markdown") or ""))}
+                    if s.get("kind") == "written" and tidy else s for s in sections]
         versions.update({s["id"]: s.get("version") for s in sections})
         annex = _annexures(knowledge, sections) if cfg["export"]["include_annexure_list"] and doc["id"] != "financial" else []
-        name = re.sub(r"[^A-Za-z0-9]+", "_", doc["title"]).strip("_") + ".docx"
+        name = proposal_file_name(doc["id"], tender, plan)
         target = store.output / name
         layout = {k: v for k, v in (cfg["templates"].get(doc["id"]) or {}).items() if k != "sections"}
         render_docx(target, doc["title"], plan, sections, company, annex, branding, document_id=doc["id"], tender=tender,
@@ -550,5 +591,20 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
                 "override_reason": override_reason.strip() or None, "blocking_open": len(blocking),
                 "knowledge_build": knowledge.manifest["signature"] if knowledge else None, "warnings": sorted(set(warnings))}
     store.output.mkdir(parents=True, exist_ok=True)
+    _remove_superseded(store.output, {f["file"] for f in files})
     (store.output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
+
+
+def _remove_superseded(output: Path, current: set) -> None:
+    """One file per proposal volume: files an earlier export wrote (listed in its manifest, or the older fixed names)
+    are removed when this export names them differently, so the output folder holds only the current proposals."""
+    previous = (json.loads((output / "manifest.json").read_text(encoding="utf-8")).get("files") or []
+                if (output / "manifest.json").is_file() else [])
+    legacy = [f"{stem}.{ext}" for stem in ("Technical_Proposal", "Financial_Proposal", "Proposal") for ext in ("docx", "pdf")]
+    for name in {str(f.get("file") or "") for f in previous} | set(legacy):
+        if name and name not in current and (output / name).is_file() and Path(name).name == name:
+            try:
+                (output / name).unlink()
+            except OSError:  # open in Word: leave it; the manifest lists only the current files
+                pass
