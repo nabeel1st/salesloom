@@ -1878,7 +1878,6 @@
 .wf-proposal-banner strong { color: var(--text-primary); font-size: 13.5px; }
 .wf-proposal-banner > div { flex: 1; }
 .wf-proposal-banner-sub { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
-.wf-proposal-lock { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--text-secondary); }
 .wf-detail-header-actions { flex: none; display: flex; align-items: center; gap: 8px; }
 .wf-btn.wf-btn-lg { height: 38px; padding: 0 16px; font-size: 13.5px; font-weight: 600; }
 .wf-btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -2195,14 +2194,6 @@
   font-size: 11.5px;
 }
 
-.wf-gate-bar {
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-}
-
 .wf-gate-controls {
   display: flex;
   flex-direction: column;
@@ -2366,3 +2357,94 @@
 .wf-report .wf-md-reader > h1:first-child {
   display: none;
 }
+
+/* ---------------------------------------------------------------
+   Qualification progress (QualifyProgress.tsx): a qualification
+   started from Tender Discovery is followed on the bid's own page.
+   --------------------------------------------------------------- */
+.wf-qp { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; padding: 16px 18px;
+  border: 1px solid var(--accent-border); border-radius: var(--radius-lg); background: var(--bg-card); }
+.wf-qp.failed { flex-direction: row; align-items: flex-start; gap: 12px; border-color: var(--danger-border); }
+.wf-qp-head { display: flex; align-items: flex-start; gap: 12px; }
+.wf-qp-icon { flex: none; width: 34px; height: 34px; border-radius: 999px; display: inline-flex; align-items: center;
+  justify-content: center; background: var(--accent-soft); color: var(--accent-text); }
+.wf-qp-icon.danger { background: var(--danger-bg); color: var(--danger); }
+.wf-qp-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.wf-qp-body strong { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.wf-qp-sub { font-size: 13px; line-height: 1.45; color: var(--text-secondary); }
+.wf-qp-side { flex: none; display: flex; align-items: center; gap: 10px; }
+.wf-qp-pct { font-size: 15px; font-weight: 650; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.wf-qp-time { padding: 3px 8px; border-radius: var(--radius-md); background: var(--bg-subtle); color: var(--text-secondary);
+  font-size: 12px; font-family: var(--font-mono, ui-monospace, Consolas, monospace); font-variant-numeric: tabular-nums; }
+.wf-qp-bar { height: 6px; border-radius: 999px; background: var(--accent-soft); overflow: hidden; }
+.wf-qp-fill { height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.6s ease; }
+.wf-qp-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.wf-qp-step { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); min-width: 0; }
+.wf-qp-dot { flex: none; width: 20px; height: 20px; border-radius: 999px; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 11px; font-weight: 600; background: var(--bg-muted); color: var(--text-secondary); }
+.wf-qp-step.done { color: var(--text-secondary); }
+.wf-qp-step.done .wf-qp-dot { background: var(--success-bg); color: var(--success); }
+.wf-qp-step.active { color: var(--accent-text); font-weight: 600; }
+.wf-qp-step.active .wf-qp-dot { background: var(--accent); color: var(--text-on-accent); }
+@media (max-width: 760px) {
+  .wf-qp-head { flex-wrap: wrap; }
+  .wf-qp-side { width: 100%; padding-left: 46px; }
+  .wf-qp-steps { grid-template-columns: repeat(2, 1fr); }
+}
+/* ---------------------------------------------------------------
+   Exact RFP sources (SourceCite.tsx): "Citation" opens the reference,
+   page and the RFP's own words for a requirement, clause or fact.
+   --------------------------------------------------------------- */
+.wf-cite { margin-top: 8px; }
+.wf-fact dd .wf-cite { margin-top: 6px; }
+.wf-cite-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; font: inherit;
+  font-size: 12px; font-weight: 500; color: var(--accent-text); background: var(--accent-soft);
+  border: 1px solid var(--accent-border); border-radius: 999px; cursor: pointer; }
+.wf-cite-btn:hover { border-color: var(--accent); }
+.wf-cite-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+.wf-cite-ref { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-weight: 400; }
+.wf-cite-chev { flex: none; transition: transform 0.15s ease; }
+.wf-cite.is-open .wf-cite-chev { transform: rotate(180deg); }
+.wf-cite-panel { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+  background: var(--bg-subtle); display: flex; flex-direction: column; gap: 10px; }
+.wf-cite-meta { margin: 0; display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: 12.5px; }
+.wf-cite-meta > div { display: contents; }
+.wf-cite-meta dt { color: var(--text-muted); }
+.wf-cite-meta dd { margin: 0; color: var(--text-primary); }
+.wf-cite-match { display: inline-flex; align-items: center; gap: 5px; }
+.wf-cite-match.verified { color: var(--success); }
+.wf-cite-match.closest { color: var(--warning); }
+.wf-cite-match.none { color: var(--text-secondary); }
+.wf-cite-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--bg-card);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0; font-size: 13px; line-height: 1.55; color: var(--text-primary);
+  white-space: pre-wrap; }
+.wf-cite-none { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+
+/* plain-English description of a requirement */
+.tlm-desc { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--text-primary); }
+.tlm-desc-label { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--text-muted); }
+
+/* Gate 1 gaps by kind: only a blocker stops the bid */
+.wf-kind { display: inline-flex; align-items: center; flex: none; padding: 1px 8px; border-radius: 999px; font-size: 11px;
+  font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+.wf-kind.blocker { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
+.wf-kind.action { background: var(--warning-bg); color: var(--warning); border-color: var(--warning-border); }
+.wf-kind.decision { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); }
+.wf-kind.risk { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
+.wf-gap-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
+.wf-gap-legend-note { font-size: 12px; color: var(--text-muted); margin-left: 4px; }
+
+/* Clauses tab */
+.wf-clauses { display: flex; flex-direction: column; gap: 12px; }
+.wf-clause-search { min-width: 220px; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary);
+  background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.wf-clause-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg); overflow: hidden; }
+.wf-clause { padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-card); }
+.wf-clause:last-child { border-bottom: 0; }
+.wf-clause-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-clause-head strong { font-size: 14px; color: var(--text-primary); }
+.wf-clause-cat { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--bg-subtle);
+  color: var(--text-secondary); border: 1px solid var(--border-subtle); }
+.wf-clause-desc { margin: 6px 0 0; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }

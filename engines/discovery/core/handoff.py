@@ -118,6 +118,32 @@ def _make_rfp_slug(portal_id: str, title: str, dedup_key: str) -> str:
     return f"{base[:44]}-{dedup_key[:6]}"
 
 
+def _target_rfp_id(rec: TenderArchiveRecord, rfp_id: Optional[str] = None) -> str:
+    """The bid workspace id a tender is (or will be) promoted to."""
+    raw_slug = rfp_id or _make_rfp_slug(rec.portal_id, rec.title, rec.dedup_key)
+    return re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_slug).strip("-")[:64] or _make_rfp_slug(rec.portal_id, rec.title, rec.dedup_key)
+
+
+def planned_rfp_id(root_dir: Path | str, dedup_key: str, rfp_id: Optional[str] = None) -> Optional[str]:
+    """The bid workspace id a tender will be promoted to, known before promotion starts (so the UI can open the bid's
+    qualification page and follow its progress there). None when the tender is unknown."""
+    base = Path(root_dir).resolve()
+    cfg = load_discovery_settings(base)
+    stor_cfg = cfg.get("storage") or {}
+    tenders_root = base / str(stor_cfg.get("tenders_dir", "engines/discovery/data"))
+    db_url = resolve_database_url(base, f"{tenders_root}/{stor_cfg.get('database_filename', 'discovery.db')}")
+    try:
+        with session_scope(base, database_url=db_url) as session:
+            row = session.execute(select(TenderRow).where(TenderRow.dedup_key == dedup_key)).scalar_one_or_none()
+            archive_dir = Path(row.archive_dir) if row is not None and row.archive_dir else None
+        if archive_dir is None or not (archive_dir / "tender_record.json").is_file():
+            return None
+        rec = TenderArchiveRecord.model_validate_json((archive_dir / "tender_record.json").read_text(encoding="utf-8"))
+        return _target_rfp_id(rec, rfp_id)
+    except Exception:
+        return None
+
+
 def select_batch_for_promotion(root_dir: Path | str, *, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     """Queries `discovery.db` for unpromoted `CANDIDATE_IN_DOMAIN` tenders capped by `max_auto_qualify_per_run`."""
     base = Path(root_dir).resolve()
@@ -140,8 +166,10 @@ def promote_tender_to_workspace(
     rfp_id: Optional[str] = None,
     download_if_missing: bool = False,
     cancel_event: Optional[threading.Event] = None,
+    on_reading: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
-    """Promotes a qualified discovery tender cleanly into `workspaces/<rfp_id>/` for Dept 2 -> Dept 4."""
+    """Promotes a qualified discovery tender cleanly into `workspaces/<rfp_id>/` for Dept 2 -> Dept 4.
+    `on_reading` is called when the documents are ready and reading them starts (for progress reporting)."""
     base = Path(root_dir).resolve()
     cfg = load_discovery_settings(base)
     handoff_cfg = cfg.get("handoff") or {}
@@ -192,8 +220,7 @@ def promote_tender_to_workspace(
     rec_path = arch_dir / "tender_record.json"
     rec = TenderArchiveRecord.model_validate_json(rec_path.read_text(encoding="utf-8"))
     clean_files = _with_exact_names(clean_files, rec, arch_dir / "named")
-    raw_slug = rfp_id or _make_rfp_slug(rec.portal_id, rec.title, rec.dedup_key)
-    target_rfp_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_slug).strip("-")[:64] or _make_rfp_slug(rec.portal_id, rec.title, rec.dedup_key)
+    target_rfp_id = _target_rfp_id(rec, rfp_id)
 
     pipeline = BidPipeline(root_dir=base)
     ws_dir = (pipeline.workspaces_dir / target_rfp_id).resolve()
@@ -241,6 +268,8 @@ def promote_tender_to_workspace(
             "requires_requalify": bool(synced_corrigenda and meta_dirty),
         }
 
+    if on_reading is not None:
+        on_reading()  # the documents are in hand; reading them (the long part) starts now
     try:
         state = pipeline.create_workspace(rfp_id=target_rfp_id, input_files=clean_files, cancel_event=cancel_event)
     except InterruptedError:
@@ -360,22 +389,24 @@ def promote_and_qualify(
             continue
         clean_title = re.sub(r"^(?:[>»•|]+|\-\s+)+", "", str(item.get("title") or "")).strip() or "Selected tender"
         step_pct_start = round((idx / max(1, total_targets)) * 100)
-        if progress_cb:
-            progress_cb({
-                "items_done": idx,
-                "items_total": total_targets,
-                "step_index": 1,
-                "steps_total": 4,
-                "progress_pct": max(12, step_pct_start + round(15 / max(1, total_targets))),
-                "current_title": clean_title,
-                "current_step": "Checking attachments, downloading missing files & unpacking archives...",
-            })
+        item_rfp = planned_rfp_id(base, dk, rfp_id if dedup_key else None)
+
+        def report(step: int, pct: int, text: str) -> None:
+            # every update names the bid, so its qualification page can follow the progress
+            if progress_cb:
+                progress_cb({"items_done": idx, "items_total": total_targets, "step_index": step, "steps_total": 4,
+                             "progress_pct": pct, "current_title": clean_title, "current_step": text, "rfp_id": item_rfp})
+
+        report(1, max(8, step_pct_start + round(8 / max(1, total_targets))),
+               "Checking attachments, downloading missing files and unpacking archives...")
         promo = promote_tender_to_workspace(
             base,
             dedup_key=dk,
             rfp_id=rfp_id if dedup_key else None,
             download_if_missing=download_if_missing,
             cancel_event=cancel_event,
+            on_reading=lambda: report(2, max(20, step_pct_start + round(20 / max(1, total_targets))),
+                                      "Reading the tender documents, page by page..."),
         )
         p_status = promo.get("status")
         if p_status == "STOPPED" or (cancel_event is not None and cancel_event.is_set()):
@@ -385,18 +416,8 @@ def promote_and_qualify(
             skipped.append(promo)
             continue
 
-        if progress_cb:
-            progress_cb({
-                "items_done": idx,
-                "items_total": total_targets,
-                "step_index": 2,
-                "steps_total": 4,
-                "progress_pct": max(38, step_pct_start + round(40 / max(1, total_targets))),
-                "current_title": clean_title,
-                "current_step": "Reading solicitation pages & tables...",
-            })
-
         target_rfp = str(promo["rfp_id"])
+        item_rfp = target_rfp
         ws_dir = Path(promo["workspace"])
         qual_json = ws_dir / "artifacts" / "01_qualification.json"
         if p_status == "ALREADY_PROMOTED" and qual_json.is_file() and not force_rerun and not promo.get("requires_requalify"):
@@ -404,16 +425,7 @@ def promote_and_qualify(
             continue
 
         if p_status == "ALREADY_PROMOTED" and (force_rerun or promo.get("requires_requalify")):
-            if progress_cb:
-                progress_cb({
-                    "items_done": idx,
-                    "items_total": total_targets,
-                    "step_index": 2,
-                    "steps_total": 4,
-                    "progress_pct": max(42, step_pct_start + round(45 / max(1, total_targets))),
-                    "current_title": clean_title,
-                    "current_step": "Re-reading solicitation documents...",
-                })
+            report(2, max(20, step_pct_start + round(20 / max(1, total_targets))), "Re-reading the tender documents...")
             try:
                 from server.core.pipeline import BidPipeline
 
@@ -444,28 +456,12 @@ def promote_and_qualify(
             stopped = True
             break
 
-        if progress_cb:
-            progress_cb({
-                "items_done": idx,
-                "items_total": total_targets,
-                "step_index": 3,
-                "steps_total": 4,
-                "progress_pct": max(65, step_pct_start + round(68 / max(1, total_targets))),
-                "current_title": clean_title,
-                "current_step": "Checking company knowledge & synthesizing Overview...",
-            })
+        report(3, max(65, step_pct_start + round(65 / max(1, total_targets))),
+               "Checking the requirements against company knowledge...")
 
         try:
-            if progress_cb:
-                progress_cb({
-                    "items_done": idx,
-                    "items_total": total_targets,
-                    "step_index": 4,
-                    "steps_total": 4,
-                    "progress_pct": max(86, step_pct_start + round(88 / max(1, total_targets))),
-                    "current_title": clean_title,
-                    "current_step": "Generating Compliance Matrix & Overview...",
-                })
+            report(4, max(80, step_pct_start + round(80 / max(1, total_targets))),
+                   "Writing the qualification report (overview, gaps and compliance matrix)...")
             stage_res = runner.run_stage(target_rfp, stage=PipelineStage.QUALIFICATION.value, auto_advance=False)
             st = StateManager(ws_dir).load()
             gate_rec = st.stage_runs.get(PipelineStage.QUALIFICATION.value)

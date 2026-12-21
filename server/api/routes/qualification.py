@@ -87,6 +87,12 @@ def get_qualification(rfp_id: str) -> dict:
     qual_path = artifacts_dir / "01_qualification.json"
     if qual_path.is_file():
         qual_json = json.loads(qual_path.read_text(encoding="utf-8"))
+        try:  # exact RFP quotes and citations for the page; never fatal to showing the report
+            from engines.qualifier.core.sources import enrich
+
+            qual_json = enrich(qual_json, ws_dir)
+        except Exception:
+            pass
 
     state = StateManager(ws_dir).load()
     return {

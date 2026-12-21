@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from engines.proposal import progress
 from engines.proposal.citations import citation_problems, known_clause_numbers, requirement_citations
 from engines.proposal.retrieval import PROFILE, card_text
 from engines.proposal.store import Ai, Store, config, normalize, now_iso, prompt
@@ -45,6 +46,7 @@ def recheck_coverage(section: Dict[str, Any], reqs: List[Dict[str, Any]], ai: Ai
 def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     cfg = cfg or config()
     store = Store(workspace)
+    progress.step(workspace, "check", 0, 1)
     plan = store.need("plan.json", "Checks")
     package = store.need("rfp_package.json", "Checks")
     inputs = store.read("bid_inputs.json") or {}

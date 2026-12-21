@@ -9,7 +9,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from engines.proposal.citations import requirement_citations
+from engines.proposal import progress
+from engines.proposal.citations import Citations, clean_brief, requirement_citations
 from engines.proposal.retrieval import PROFILE
 from engines.proposal.store import Ai, Store, config, normalize, now_iso, overlap, prompt
 
@@ -130,7 +131,9 @@ def make_plan(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optional
     company = knowledge.summary(PROFILE) if knowledge else "(company knowledge not built)"
 
     ai = ai or Ai(cfg=cfg)
+    progress.step(workspace, "plan", 0, 1)
     proposal = ai.json("plan", prompt("plan"), _plan_prompt(package, matrix, sections, company))
+    progress.step(workspace, "plan", 1, 1)
     valid_ids = {r["id"] for r in package["requirements"]}
     proposed = {s.get("id"): s for s in proposal.get("sections") or [] if isinstance(s, dict)}
     for section in sections:
@@ -141,6 +144,8 @@ def make_plan(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optional
     _assign_leftovers(package, matrix, sections)
 
     brief = proposal.get("brief") if isinstance(proposal.get("brief"), dict) else {}
+    # citations in the brief are resolved by code; the AI's own wording of them is never kept
+    brief = clean_brief(brief, requirement_citations(package), Citations(package).best_match)
     plan = {
         "built_at": now_iso(), "approved": False, "prescribed": prescribed, "documents": documents, "sections": sections,
         "win_themes": [str(t) for t in proposal.get("win_themes") or []][:6],

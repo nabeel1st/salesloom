@@ -117,10 +117,20 @@ export interface SectionSummary {
   issues: number;
 }
 
+/** Live progress of a running job: percent across all its phases, and the phase now running. */
+export interface JobProgress {
+  percent: number;
+  phase: string | null;
+  label: string;
+  done: number;
+  total: number;
+}
+
 export interface Job {
   status: 'idle' | 'running' | 'done' | 'failed';
   stage?: string;
   error?: string | null;
+  progress?: JobProgress | null;
 }
 
 export interface Overview {

@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { FiCheckCircle, FiDownload, FiEdit2, FiPlus, FiRefreshCw, FiSave, FiTrash2 } from 'react-icons/fi';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { FiCheckCircle, FiDownload, FiEdit2, FiFileText, FiPlus, FiRefreshCw, FiSave, FiTrash2 } from 'react-icons/fi';
 import {
   addRequirement,
   approveSection,
@@ -17,12 +17,14 @@ import {
   type BidInputs,
   type CheckIssue,
   type Checks,
+  type SectionSummary,
   type Overview,
   type PlanSection,
   type PriceLine,
   type Requirement,
   type Section,
 } from '../../api/proposalApi';
+import { askText } from '../../shared/ui/Dialog';
 import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
 import { readableDate } from '../../shared/utils/formatting';
 
@@ -46,37 +48,118 @@ const money = (value: number, currency: string) =>
 
 // ------------------------------------------------------------------ requirements
 
-type SupportFilter = 'all' | 'gap' | 'partial' | 'supported' | 'bid_action';
+type SupportFilter = 'all' | 'gap' | 'partial' | 'supported' | 'bid_action' | 'blocking';
 
-export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; refreshKey: number; act: Act }) {
+const RULE_LABEL: Record<string, string> = {
+  input_needed: 'Input needed', uncovered: 'Not answered', unsupported_claim: 'Unsupported claim', stale: 'Out of date',
+  empty_citation: 'Empty citation', unknown_citation: 'Unknown clause', internal_source: 'Internal wording',
+};
+const ruleLabel = (rule: string) => RULE_LABEL[rule] || rule.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+const ATTACHMENT = /\b(attach|annex|annexure|certificate|statements?|licen[cs]e|proof|copy of|registration|affidavit|undertaking|letter|cv|resume|diagram)\b/i;
+
+/** How an action item reads in the list: a missing input is a to-do ("Attachment" to add or "Input" to fill in), not a
+ *  fault; anything else keeps its rule label and the stronger tone. */
+function actionItem(issue: CheckIssue): { label: string; tone: 'todo' | 'blocking'; text: string } {
+  if (issue.rule !== 'input_needed') return { label: ruleLabel(issue.rule), tone: 'blocking', text: issue.message };
+  const text = issue.message.replace(/^unresolved input:\s*/i, '').trim();
+  const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+  return ATTACHMENT.test(text)
+    ? { label: 'Attachment', tone: 'todo', text: sentence }
+    : { label: 'Input', tone: 'todo', text: sentence };
+}
+
+/** "Technical proposal · Section 4 Solution Overview" for a section id. */
+function sectionPlace(sections: SectionSummary[], id: string | null): string {
+  if (!id) return 'Whole proposal';
+  const section = sections.find((s) => s.id === id);
+  if (!section) return id;
+  const number = sections.filter((s) => s.document === section.document).findIndex((s) => s.id === id) + 1;
+  const doc = section.document === 'technical' ? 'Technical proposal' : section.document === 'financial' ? 'Financial proposal' : 'Proposal';
+  return `${doc} · Section ${number} ${section.title}`;
+}
+
+export function RequirementsTab({ rfpId, refreshKey, act, sections = [], focusBlocking = 0 }: {
+  rfpId: string; refreshKey: number; act: Act; sections?: SectionSummary[]; focusBlocking?: number;
+}) {
   const [reqs, setReqs] = useState<Requirement[]>([]);
+  const [checks, setChecks] = useState<Checks | null>(null);
   const [search, setSearch] = useState('');
   const [support, setSupport] = useState<SupportFilter>('all');
   const [newText, setNewText] = useState('');
   const [version, setVersion] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     fetchRequirements(rfpId).then((r) => setReqs(r.requirements)).catch(() => setReqs([]));
+    fetchChecks(rfpId).then(setChecks).catch(() => setChecks(null));
   }, [rfpId, refreshKey, version]);
 
-  const count = (s: SupportFilter) => (s === 'all' ? reqs.length : reqs.filter((r) => r.support === s).length);
+  // "Review issues" elsewhere on the page opens the blocking view here
+  useEffect(() => {
+    if (!focusBlocking) return;
+    setSupport('blocking');
+    rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [focusBlocking]);
+
+  const blocking = useMemo(() => (checks?.issues || []).filter((i) => i.severity === 'blocking'), [checks]);
+  const reqText = useMemo(() => Object.fromEntries(reqs.map((r) => [r.id, r.text])), [reqs]);
+  const count = (s: SupportFilter) => (s === 'all' ? reqs.length : s === 'blocking' ? blocking.length : reqs.filter((r) => r.support === s).length);
+  const needle = search.toLowerCase();
   const shown = reqs.filter((r) =>
     (support === 'all' || r.support === support)
-    && (!search || `${r.id} ${r.type} ${r.text}`.toLowerCase().includes(search.toLowerCase())));
+    && (!search || `${r.id} ${r.type} ${r.text}`.toLowerCase().includes(needle)));
+  const shownIssues = blocking.filter((i) => !search
+    || `${i.message} ${ruleLabel(i.rule)} ${sectionPlace(sections, i.section_id)} ${reqText[i.requirement_id || ''] || ''}`.toLowerCase().includes(needle));
   const run = (work: () => Promise<unknown>, done: string) => act(work, done).then(() => setVersion((v) => v + 1));
 
   return (
-    <div className="pp-body">
-      <p className="pp-help"><strong>Gap</strong>: no company evidence yet, so the proposal asks you or uses recommended text.</p>
+    <div className="pp-body" ref={rootRef}>
+      <p className="pp-help">
+        {support === 'blocking'
+          ? <><strong>Action required</strong>: attachments to add and details to fill in. Complete them before you submit; they do not stop the export.</>
+          : <><strong>Gap</strong>: no company evidence yet, so the proposal asks you or uses recommended text.</>}
+      </p>
       <div className="pp-row">
-        {(['all', 'gap', 'partial', 'supported', 'bid_action'] as SupportFilter[]).map((s) => (
-          <button key={s} type="button" className={`pp-filter ${support === s ? 'active' : ''}`} onClick={() => setSupport(s)}>
-            {s === 'all' ? 'All' : SUPPORT_LABEL[s]} <span className="pp-muted">{count(s)}</span>
+        {(['all', 'gap', 'partial', 'supported', 'bid_action', 'blocking'] as SupportFilter[]).map((s) => (
+          <button key={s} type="button" className={`pp-filter ${s === 'blocking' ? 'todo' : ''} ${support === s ? 'active' : ''}`}
+            onClick={() => setSupport(s)}>
+            {s === 'all' ? 'All' : s === 'blocking' ? 'Action required' : SUPPORT_LABEL[s]} <span className="pp-muted">{count(s)}</span>
           </button>
         ))}
-        <input className="pp-input pp-search" placeholder="Search requirements" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="pp-input pp-search" placeholder={support === 'blocking' ? 'Search actions' : 'Search requirements'}
+          value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
+      {support === 'blocking' ? (
+        <table className="pp-table pp-ledger pp-issue-table">
+          <thead>
+            <tr><th className="pp-col-page">#</th><th>What to do</th><th className="pp-col-where">Where</th><th className="pp-col-cat">Type</th></tr>
+          </thead>
+          <tbody>
+            {shownIssues.map((i, n) => {
+              const item = actionItem(i);
+              return (
+                <tr key={i.id} className="pp-ledger-row">
+                  <td className="pp-col-page">{n + 1}</td>
+                  <td className="pp-ledger-text">
+                    {item.text}
+                    {i.requirement_id && reqText[i.requirement_id] && (
+                      <div className="pp-issue-req"><span className="pp-muted">Requirement</span> {reqText[i.requirement_id]}</div>
+                    )}
+                  </td>
+                  <td className="pp-col-where">{sectionPlace(sections, i.section_id)}</td>
+                  <td className="pp-col-cat"><span className={`pp-chip ${item.tone}`}>{item.label}</span></td>
+                </tr>
+              );
+            })}
+            {shownIssues.length === 0 && (
+              <tr><td colSpan={4} className="pp-muted">{blocking.length ? 'Nothing matches.' : 'Nothing left to do. The proposal is ready to submit.'}</td></tr>
+            )}
+          </tbody>
+        </table>
+      ) : (
+      <>
       {/* Ledger: one quiet row per requirement; the quote, sections and actions open on click. */}
       <table className="pp-table pp-ledger">
         <thead>
@@ -109,10 +192,21 @@ export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; ref
                         <span><span className="pp-muted">Answered in</span> {r.sections.join(', ') || '—'}</span>
                         <span><span className="pp-muted">Source</span> {r.source === 'gate1' ? 'Gate 1' : r.source || '—'}</span>
                         {r.not_applicable && <span><span className="pp-muted">Not applicable</span> {r.reason}</span>}
-                        <button type="button" className="pp-link" onClick={(e) => {
+                        <button type="button" className="pp-link" onClick={async (e) => {
                           e.stopPropagation();
-                          const reason = r.not_applicable ? '' : window.prompt(`Why is ${r.id} not applicable?`) || '';
-                          if (!r.not_applicable && !reason) return;
+                          let reason = '';
+                          if (!r.not_applicable) {
+                            const answer = await askText({
+                              title: `Mark ${r.id} not applicable?`,
+                              message: 'It is left out of the compliance matrix and the checks. You can count it again at any time.',
+                              label: 'Reason',
+                              placeholder: 'e.g. Applies to lot 2 only; we bid for lot 1',
+                              required: true,
+                              confirmLabel: 'Mark not applicable',
+                            });
+                            if (answer === null) return;
+                            reason = answer;
+                          }
                           void run(() => updateRequirement(rfpId, r.id, { not_applicable: !r.not_applicable, reason }), `${r.id} updated.`);
                         }}>{r.not_applicable ? 'Count it again' : 'Mark not applicable'}</button>
                       </div>
@@ -133,6 +227,8 @@ export function RequirementsTab({ rfpId, refreshKey, act }: { rfpId: string; ref
           <FiPlus size={13} /><span>Add</span>
         </button>
       </div>
+      </>
+      )}
     </div>
   );
 }
@@ -533,24 +629,51 @@ export function ChecksTab({ rfpId, overview, act }: { rfpId: string; overview: O
   );
 }
 
-export function ExportFiles({ rfpId, overview, onError }: { rfpId: string; overview: Overview; onError: (text: string) => void }) {
+/** "Technical proposal" / "Financial proposal" from the document id or the file name ("TP - …", "FP - …"). */
+function volumeLabel(file: { document: string; file: string }): string {
+  const key = `${file.document} ${file.file}`.toLowerCase();
+  if (file.document === 'technical' || file.file.startsWith('TP - ') || key.includes('technical')) return 'Technical proposal';
+  if (file.document === 'financial' || file.file.startsWith('FP - ') || key.includes('financial')) return 'Financial proposal';
+  return 'Proposal';
+}
+
+function fileSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export function ExportFiles({ rfpId, overview, onError, hideMeta = false }: {
+  rfpId: string; overview: Overview; onError: (text: string) => void; hideMeta?: boolean;
+}) {
   const exports = overview.exports;
   if (!exports) return null;
   return (
-    <div>
-      <div className="pp-muted">
-        Exported {readableDate(exports.exported_at)}{exports.actor ? ` by ${exports.actor}` : ''}
-        {exports.blocking_open ? ` · exported with ${exports.blocking_open} blocking issue(s) open` : ''}
-        {exports.override_reason ? ` · override: ${exports.override_reason}` : ''}
-      </div>
-      <div className="pp-row pp-files">
-        {exports.files.map((f) => (
-          <button key={f.file} type="button" className="wf-btn secondary"
-            onClick={() => void downloadExport(rfpId, f.file).catch((err) => onError(errorText(err)))}>
-            <FiDownload size={13} /><span>{f.file}</span><span className="pp-muted">{(f.size_bytes / 1024).toFixed(0)} KB</span>
-          </button>
-        ))}
-      </div>
+    <div className="pp-export">
+      {!hideMeta && (
+        <div className="pp-muted">
+          Exported {readableDate(exports.exported_at)}{exports.actor ? ` by ${exports.actor}` : ''}
+          {exports.blocking_open ? ` · exported with ${exports.blocking_open} blocking issue(s) open` : ''}
+          {exports.override_reason ? ` · override: ${exports.override_reason}` : ''}
+        </div>
+      )}
+      <ul className="pp-files">
+        {exports.files.map((f) => {
+          const ext = (f.format || f.file.split('.').pop() || '').toUpperCase();
+          return (
+            <li key={f.file} className="pp-file">
+              <span className={`pp-file-icon ${ext.toLowerCase()}`} aria-hidden="true"><FiFileText size={18} /></span>
+              <div className="pp-file-info">
+                <span className="pp-file-kind">{volumeLabel(f)}</span>
+                <span className="pp-file-name" title={f.file}>{f.file}</span>
+                <span className="pp-file-meta">{ext} · {fileSize(f.size_bytes)}</span>
+              </div>
+              <button type="button" className="wf-btn secondary pp-file-download" aria-label={`Download ${f.file}`}
+                onClick={() => void downloadExport(rfpId, f.file).catch((err) => onError(errorText(err)))}>
+                <FiDownload size={13} /><span>Download</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

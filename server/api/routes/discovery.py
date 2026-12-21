@@ -25,7 +25,7 @@ from engines.discovery.core.auth import (
     save_user_assisted_session,
 )
 from engines.discovery.core.filters import parse_tender_date
-from engines.discovery.core.handoff import promote_and_qualify
+from engines.discovery.core.handoff import planned_rfp_id, promote_and_qualify
 from engines.discovery.core.repository import (
     AttachmentRow,
     CrawlRunRow,
@@ -1316,6 +1316,8 @@ def promote_discovered_tender(body: PromoteRequest):
         job_id = f"promote-{uuid.uuid4().hex[:8]}"
         cancel_ev = threading.Event()
         _CANCEL_EVENTS["promote"] = cancel_ev
+        # the bid this job qualifies, known up front: the UI opens its qualification page and shows the progress there
+        planned_rfp = planned_rfp_id(ROOT_DIR, clean_key, body.rfp_id) if clean_key else None
         initial_title = "Top fit candidates"
         if clean_key:
             try:
@@ -1331,6 +1333,7 @@ def promote_discovered_tender(body: PromoteRequest):
                 "status": "running",
                 "stop_requested": False,
                 "dedup_key": clean_key,
+                "rfp_id": planned_rfp,
                 "auto_batch": body.auto_batch,
                 "started_at": _utc_now_iso(),
                 "finished_at": None,
@@ -1339,9 +1342,10 @@ def promote_discovered_tender(body: PromoteRequest):
                     "items_total": 1 if clean_key else int(body.limit or 5),
                     "step_index": 1,
                     "steps_total": 4,
-                    "progress_pct": 12,
+                    "progress_pct": 5,
                     "current_title": initial_title,
                     "current_step": "Fetching tender documents...",
+                    "rfp_id": planned_rfp,
                 },
                 "result": None,
                 "error": None,

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 NUMBERED = re.compile(r"^(?:#{1,6}\s*)?(?:\*\*)?(?:section|clause|article)?\s*(\d{1,2}(?:\.\d{1,3}){0,4})\.?\)?\s+(.{2,90}?)(?:\*\*)?$", re.I)
 MARKDOWN = re.compile(r"^#{1,6}\s+(.{2,90})$")
@@ -224,7 +224,8 @@ class Citations:
         return {r["id"]: self.for_requirement(r) for r in requirements}
 
 
-REQ_ID = re.compile(r"\b((?:REQ-[A-Z]|RQ-)\d+)\b(?!\s*\()")
+REQ_ID = re.compile(r"\b((?:REQ-[A-Z]?|RQ-)\d+)\b(?!\s*\()")
+REQ_ID_ANY = re.compile(r"\b(?:REQ-[A-Z]?|RQ-)\d+\b")  # internal requirement ids: REQ-M01, REQ-D04, REQ-12, RQ-3
 SECTION_REF = re.compile(r"§\s*(\d+(?:\.\d+)*)?")
 INTERNAL_PROSE = re.compile(r"\b(?:(?:as )?(?:per|in|from) (?:the |our )?(?:brief|key decisions?|win themes?|bid team inputs?)"
                             r"|headline commitments in the brief|our win themes?)\b", re.I)
@@ -232,16 +233,112 @@ INTERNAL_SOURCES = {"brief", "the brief", "plan", "decision", "headline commitme
                     "win themes", "bid team inputs", "bid team input", "company evidence", "inputs"}
 
 
+_DASH = "-\u2010\u2011\u2012\u2013\u2014"
+# a requirement id and the bracket right after it (one level of nested brackets: "§2.3.2 Text-to-Speech (TTS), p.8")
+_ID_AND_NOTE = re.compile(r"\b((?:REQ-[A-Z]?|RQ-)\d+)\b(\s*\((?:[^()\n]|\([^()\n]*\))*\))?")
+# bracket text that is a citation (a clause sign or a page), as opposed to a note such as "(mandatory)"
+_CITE_LIKE = re.compile(rf"§|\bpp?\.\s*(?:\d|[{_DASH}?]|$)|\bpages?\s+\d", re.I)
+# a citation the AI made up: "§" followed by words instead of a clause number, or a page with no number ("p.-")
+_BROKEN_NOTE = re.compile(rf"\s*\((?:§\s*[^\d\s()][^()\n]*|[^()\n]*,\s*pp?\.\s*[{_DASH}?]?\s*)\)")
+
+
+def is_broken_cite(text: str) -> bool:
+    """True for an empty or made-up citation: "§Technical Requirement – ..., p.-", "§ —", "p.?"."""
+    value = (text or "").strip()
+    if not value or value.lower() in {"-", "—", "n/a", "tbd"}:
+        return True
+    if re.match(r"§\s*(?!\d)", value):
+        return True
+    return bool(re.search(rf"\bpp?\.\s*[{_DASH}?]?\s*$", value))
+
+
 def cite_requirement_ids(markdown: str, cites: Dict[str, str]) -> str:
-    """Appends the exact RFP citation after every requirement id that has none: "REQ-D04" -> "REQ-D04 (§2.4.1 ..., p.9)".
-    Lines that already carry the citation (e.g. a table row with an RFP reference column) are left alone."""
+    """Every requirement id carries its exact RFP citation, resolved by code from the RFP, never the AI's wording:
+    "REQ-D04" -> "REQ-D04 (§2.4.1 ..., p.9)"; a citation the AI wrote after an id ("REQ-D02 (§Technical Requirement – ...,
+    p.-)") is replaced by the resolved one; made-up citations left elsewhere are removed. Lines that already carry the
+    citation (e.g. a table row with an RFP reference column) get no second copy; other notes ("(mandatory)") are kept."""
     out = []
     for line in (markdown or "").splitlines():
-        def add(match: "re.Match[str]") -> str:
-            cite = cites.get(match.group(1))
-            return f"{match.group(1)} ({cite})" if cite and cite not in line else match.group(0)
-        out.append(REQ_ID.sub(add, line))
+        def fix(match: "re.Match[str]") -> str:
+            rid, note = match.group(1), match.group(2)
+            cite = cites.get(rid)
+            if note:
+                inner = note.strip()[1:-1]
+                if not _CITE_LIKE.search(inner):
+                    return match.group(0)  # a note, not a citation
+                if cite:
+                    return f"{rid} ({cite})"
+                return rid if is_broken_cite(inner) else match.group(0)
+            return f"{rid} ({cite})" if cite and cite not in line else rid
+        out.append(_BROKEN_NOTE.sub("", _ID_AND_NOTE.sub(fix, line)))
     return "\n".join(out)
+
+
+_ID = r"(?:REQ-[A-Z]?|RQ-)\d+"
+_NOTE = r"(?:\s*\((?:[^()\n]|\([^()\n]*\))*\))"
+_JOIN = r"(?:\s*(?:,|;|/|&|\band\b|\bor\b)\s*)"
+# a run of requirement ids, each with an optional bracket ("REQ-D02 (…) and REQ-D09 (…)"), with any "the requirement"
+# words in front of it
+_ID_RUN = re.compile(rf"(?P<lead>\b(?:the\s+)?(?:RFP\s+)?requirements?\s+)?\b(?P<run>{_ID}\b{_NOTE}?(?:{_JOIN}{_ID}\b{_NOTE}?)*)",
+                     re.I)
+_SENTENCE_START = re.compile(r"(?:^\s*|[.!?:]\s*|^\s*(?:[-*+]|\d+[.)]|#+|>)\s*|\|\s*)$")
+
+
+def requirement_ids_to_references(markdown: str, cites: Dict[str, str]) -> str:
+    """Client-facing text never shows internal requirement ids (REQ-D02): each run of ids becomes the RFP's own reference,
+    resolved by code. Prose: "satisfying REQ-D02 (…) and REQ-D09 (…)" -> "satisfying the RFP requirement (Scope of Work,
+    p.1)"; a table cell: "REQ-D02" -> "RFP Scope of Work, p.1", or nothing when the row already shows that reference.
+    Made-up citations left in the text ("(§Technical Requirement – …, p.-)") are removed."""
+    out = []
+    for line in (markdown or "").splitlines():
+        is_row = line.lstrip().startswith("|")
+
+        def swap(match: "re.Match[str]") -> str:
+            ids = re.findall(_ID, match.group("run"), re.I)
+            refs = list(dict.fromkeys(cites[i.upper()] for i in ids if cites.get(i.upper())))
+            rest = line[:match.start()] + line[match.end():]
+            if is_row:
+                if not refs or all(r in rest for r in refs):
+                    return ""
+                return "RFP " + "; ".join(refs)
+            if not refs:
+                return "the requirement" if match.group("lead") else ""
+            phrase = f"the RFP requirement{'s' if len(refs) > 1 else ''} ({'; '.join(refs)})"
+            return phrase[0].upper() + phrase[1:] if _SENTENCE_START.search(line[:match.start()]) else phrase
+
+        text = _BROKEN_NOTE.sub("", _ID_RUN.sub(swap, line))
+        if text != line:
+            text = re.sub(r"(the RFP requirements? \([^()]*\))(?:\s*(?:,|;|and)\s*\1)+", r"\1", text)  # repeated
+            text = re.sub(r"\(\s*\)|\[\s*\]", "", text)
+            text = re.sub(r"[ \t]{2,}", " ", text)
+            text = re.sub(r"\s+([,.;:)])", r"\1", text)
+            if is_row:
+                text = re.sub(r"\|\s*[\u2013\u2014:-]\s+", "| ", text)  # "| – Integration hub" after the id went
+        out.append(text)
+    return "\n".join(out)
+
+
+def clean_brief(value: Any, cites: Dict[str, str], resolve: Optional[Callable[[str], Optional[str]]] = None) -> Any:
+    """The plan's brief with code-resolved citations: every requirement id in its text carries its exact citation, and
+    a headline commitment's "rfp_reference" comes from its requirement ids, else from the RFP line that matches its
+    requirement (`resolve`), else "Our proposal". A reference the AI wrote is kept only when it is one this RFP has."""
+    if isinstance(value, str):
+        return cite_requirement_ids(value, cites)
+    if isinstance(value, list):
+        return [clean_brief(v, cites, resolve) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: clean_brief(v, cites, resolve) for k, v in value.items()}
+    if "rfp_reference" in value:
+        given = str(value.get("rfp_reference") or "")
+        ids = [i for i in dict.fromkeys(list(value.get("requirement_ids") or []) + REQ_ID_ANY.findall(given)) if cites.get(i)]
+        if ids:
+            out["rfp_reference"] = "; ".join(dict.fromkeys(cites[i] for i in ids))
+        elif given.strip() in set(cites.values()) or given.strip().lower() == "our proposal":
+            out["rfp_reference"] = given.strip()
+        else:
+            out["rfp_reference"] = (resolve(str(value.get("requirement") or "")) if resolve else None) or "Our proposal"
+    return out
 
 
 def citation_problems(markdown: str, known_numbers: set) -> Dict[str, List[str]]:

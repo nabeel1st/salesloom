@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from engines.proposal import progress
 from engines.proposal.store import Ai, ProposalNotReady, Store, config, normalize, now_iso, overlap, prompt
 
 ADDENDUM_MARK = "## Gate 1 Human Clarifications & Verified Proofs"
@@ -150,7 +151,16 @@ def build_package(workspace: Path, ai: Optional[Ai] = None, cfg: Optional[Dict[s
         page["_norm"] = normalize(page["text"])
     ai = ai or Ai(cfg=cfg)
     ex = cfg["extract"]
-    results = ai.map(lambda chunk: _extract(ai, chunk, store.path("cache")), chunk_pages(pages, int(ex["chunk_tokens"])))
+    chunks = chunk_pages(pages, int(ex["chunk_tokens"]))
+    tracker = progress.Tracker(workspace, "read", len(chunks))
+
+    def extract(chunk: List[Dict[str, Any]]) -> Dict[str, Any]:
+        try:
+            return _extract(ai, chunk, store.path("cache"))
+        finally:
+            tracker.tick()
+
+    results = ai.map(extract, chunks)
 
     allowed_types = set(cfg["requirement_types"])
     gate1 = _gate1_requirements(qualification)

@@ -16,8 +16,10 @@ import {
   FiExternalLink,
   FiEye,
   FiFileText,
+  FiGlobe,
   FiHome,
   FiLayers,
+  FiLock,
   FiPlay,
   FiPlus,
   FiRefreshCw,
@@ -277,7 +279,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   const [newPortalLabel, setNewPortalLabel] = useState('');
   const [newPortalUrl, setNewPortalUrl] = useState('');
   const [newPortalProvince, setNewPortalProvince] = useState('Federal');
-  const [newPortalMethod, setNewPortalMethod] = useState<'playwright' | 'httpx'>('playwright');
+  const [newPortalCategory, setNewPortalCategory] = useState<'public' | 'private'>('public');
   const [isSavingPortal, setIsSavingPortal] = useState(false);
 
   // Governance, Snapshots & Recipe Proposals State
@@ -762,7 +764,6 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   const handlePromote = async (tender: DiscoveredTender, forceRerun = false) => {
     setBusyAction((prev) => ({ ...prev, [tender.dedup_key]: 'promoting' }));
     setError(null);
-    setShowMonitorAfterFinish(true);
     setPromoteJob({
       job_id: 'starting',
       status: 'running',
@@ -782,7 +783,15 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
         background: true,
       });
       if (res.promote_job) {
-        setPromoteJob(res.promote_job);
+        const job = res.promote_job as DiscoveryJobState;
+        setPromoteJob(job);
+        if (job.dedup_key && job.dedup_key !== tender.dedup_key) {
+          setError(`Another tender is being qualified ("${job.progress?.current_title || 'in progress'}"). Qualify this one when it finishes.`);
+        } else {
+          // the progress is followed on the bid's own Qualification & Review page
+          const rfpId = job.rfp_id || job.progress?.rfp_id || tender.promoted_rfp_id;
+          if (rfpId) onOpenBid(rfpId, 'workflow');
+        }
       } else {
         await loadOverview('silent', 0);
         onBidsUpdated();
@@ -829,10 +838,12 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
         label: newPortalLabel.trim(),
         source_url: newPortalUrl.trim(),
         province: newPortalProvince.trim() || 'Federal',
-        fetch_method: newPortalMethod,
+        fetch_method: 'playwright',
+        portal_category: newPortalCategory,
         enabled: true,
       });
       setNewPortalId('');
+      setNewPortalCategory('public');
       setPortalIdEdited(false);
       setNewPortalLabel('');
       setNewPortalUrl('');
@@ -1271,10 +1282,10 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
             </div>
           )}
 
-          {/* Live Engaged Sweep & Stage Progress Monitor */}
-          {(anyJobRunning || (showMonitorAfterFinish && crawlJob?.status !== 'idle' && (liveEvents.length > 0 || Object.keys(portalStates).length > 0))) && (
+          {/* Portal sweep monitor. Qualification progress shows on the bid's own Qualification & Review page. */}
+          {(crawlJob?.status === 'running' || (showMonitorAfterFinish && crawlJob?.status !== 'idle' && (liveEvents.length > 0 || Object.keys(portalStates).length > 0))) && (
             <section className="disc-monitor" aria-label="Live pipeline telemetry">
-              {crawlJob?.status !== 'idle' && (crawlJob?.status === 'running' || Object.keys(portalStates).length > 0) && (
+              {(crawlJob?.status === 'running' || Object.keys(portalStates).length > 0) && (
                 <>
                   <div className="disc-monitor-top">
                     <div className="disc-monitor-title">
@@ -1373,77 +1384,6 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                   )}
                 </>
               )}
-
-              {promoteJob?.status === 'running' && (() => {
-                const pStep = Math.max(1, Math.min(4, promoteJob.progress?.step_index ?? 1));
-                const pStepsTotal = promoteJob.progress?.steps_total ?? 4;
-                const pPct = Math.max(8, Math.min(100, promoteJob.progress?.progress_pct ?? Math.round((pStep / pStepsTotal) * 100)));
-                const rawTitle = promoteJob.progress?.current_title && !/^[a-f0-9]{8,}$/i.test(promoteJob.progress.current_title.trim())
-                  ? promoteJob.progress.current_title
-                  : 'Selected Tender';
-                const stepLabels = [
-                  '1. Fetch Docs',
-                  '2. Read RFP',
-                  '3. Company knowledge',
-                  '4. Compliance Matrix',
-                ];
-                return (
-                  <div className="disc-promote-monitor">
-                    <div className="disc-promote-head">
-                      <div className="disc-promote-title-wrap">
-                        <FiShield size={14} className="spin-icon" style={{ flexShrink: 0, color: 'var(--accent)' }} />
-                        <span className="disc-promote-title" title={rawTitle}>
-                          Qualifying: {rawTitle}
-                        </span>
-                        {(promoteJob.progress?.items_total ?? 1) > 1 && (
-                          <span className="disc-promote-item-pill">
-                            Item {Math.min((promoteJob.progress?.items_done ?? 0) + 1, promoteJob.progress?.items_total ?? 1)} / {promoteJob.progress?.items_total}
-                          </span>
-                        )}
-                      </div>
-                      <div className="disc-monitor-stats" style={{ flexShrink: 0 }}>
-                        <span className="disc-promote-step-badge">
-                          Step {pStep}/{pStepsTotal} · {pPct}%
-                        </span>
-                        {promoteJob.started_at && (
-                          <span className="disc-timer">
-                            {formatElapsed(promoteJob.started_at, tickNow)}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          className="disc-btn danger sm"
-                          disabled={Boolean(promoteJob.stop_requested)}
-                          onClick={() => void handleStopJob('promote')}
-                        >
-                          <FiSquare size={11} />
-                          <span>{promoteJob.stop_requested ? 'Stopping…' : 'Stop'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="disc-progress-bar">
-                      <div className="disc-progress-fill" style={{ width: `${pPct}%` }} />
-                    </div>
-
-                    <div className="disc-promote-steps-row">
-                      {stepLabels.map((lbl, i) => {
-                        const n = i + 1;
-                        const cls = n < pStep ? 'done' : n === pStep ? 'active' : 'pending';
-                        return (
-                          <span key={lbl} className={`disc-promote-step-chip ${cls}`}>
-                            {n < pStep && <FiCheck size={11} />}
-                            <span>{lbl}</span>
-                          </span>
-                        );
-                      })}
-                      <span className="disc-promote-step-copy">
-                        {promoteJob.progress?.current_step || 'Preparing qualification analysis…'}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
             </section>
           )}
 
@@ -1740,6 +1680,18 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                                     <FiChevronRight size={13} />
                                   </button>
                                 </>
+                              ) : promoteJob?.status === 'running' && promoteJob.dedup_key === t.dedup_key
+                                  && (promoteJob.rfp_id || promoteJob.progress?.rfp_id) ? (
+                                <button
+                                  type="button"
+                                  className="disc-btn primary disc-gc-cta"
+                                  onClick={() => onOpenBid((promoteJob.rfp_id || promoteJob.progress?.rfp_id)!, 'workflow')}
+                                  title="Open this tender's Qualification & Review page to follow the progress"
+                                >
+                                  <FiRefreshCw size={11} className="spin-icon" />
+                                  <span>Qualifying · View progress</span>
+                                  <FiChevronRight size={13} />
+                                </button>
                               ) : (
                                 <button
                                   type="button"
@@ -2133,14 +2085,14 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                       />
                     </div>
                     <div className="disc-field">
-                      <label>Driver</label>
+                      <label>Type</label>
                       <select
                         className="disc-select"
-                        value={newPortalMethod}
-                        onChange={(e) => setNewPortalMethod(e.target.value as 'playwright' | 'httpx')}
+                        value={newPortalCategory}
+                        onChange={(e) => setNewPortalCategory(e.target.value as 'public' | 'private')}
                       >
-                        <option value="playwright">Playwright</option>
-                        <option value="httpx">HTTPX</option>
+                        <option value="public">Public (open to everyone)</option>
+                        <option value="private">Private (login required)</option>
                       </select>
                     </div>
                   </div>
@@ -2162,8 +2114,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                       <tr>
                         <th>Portal</th>
                         <th>Region</th>
-                        <th>Driver</th>
-                        <th>Last checked</th>
+                        <th>Type</th>
                         <th>Status</th>
                         <th>Active</th>
                         <th style={{ textAlign: 'right' }}>Actions</th>
@@ -2183,8 +2134,17 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                               </div>
                             </td>
                             <td className="disc-cell-muted">{s.province}</td>
-                            <td className="disc-cell-muted" style={{ fontFamily: 'var(--font-mono)' }}>{s.fetch_method}</td>
-                            <td className="disc-cell-muted">{formatShortTime(s.last_checked_at)}</td>
+                            <td>
+                              {(s.portal_category || (s.auth_mode && s.auth_mode !== 'public' ? 'private' : 'public')) === 'private' ? (
+                                <span className="disc-type-chip private" title="Tenders are behind a login on this portal">
+                                  <FiLock size={11} /><span>Private</span>
+                                </span>
+                              ) : (
+                                <span className="disc-type-chip public" title="Tenders are open to everyone on this portal">
+                                  <FiGlobe size={11} /><span>Public</span>
+                                </span>
+                              )}
+                            </td>
                             <td>
                               <span
                                 className={`disc-fit-chip ${s.last_status === 'ok' ? 'strong' : s.last_status === 'blocked' || s.last_status === 'fetch_failed' ? 'review' : ''}`}

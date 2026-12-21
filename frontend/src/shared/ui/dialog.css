@@ -1,0 +1,114 @@
+/* In-app dialogs (shared/ui/Dialog.tsx): replace the browser's prompt / confirm boxes. */
+
+.app-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--overlay);
+  backdrop-filter: blur(2px);
+  animation: app-dialog-fade 0.14s ease-out;
+}
+
+.app-dialog {
+  width: min(480px, 100%);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+  animation: app-dialog-rise 0.16s ease-out;
+}
+
+.app-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 16px 0 20px;
+}
+
+.app-dialog-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.app-dialog-icon.danger { color: var(--danger); background: var(--danger-bg); }
+
+.app-dialog-title { flex: 1; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+
+.app-dialog-close {
+  flex: none;
+  display: inline-flex;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.app-dialog-close:hover { background: var(--bg-subtle); color: var(--text-primary); }
+
+.app-dialog-body { display: flex; flex-direction: column; gap: 14px; padding: 12px 20px 18px 60px; }
+
+.app-dialog-message { font-size: 13.5px; line-height: 1.55; color: var(--text-secondary); }
+.app-dialog-message p { margin: 0 0 6px; }
+.app-dialog-message p:last-child { margin-bottom: 0; }
+
+.app-dialog-field { display: flex; flex-direction: column; gap: 6px; }
+.app-dialog-label { font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
+.app-dialog-optional { font-weight: 400; color: var(--text-muted); }
+
+.app-dialog-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  outline: none;
+  resize: vertical;
+}
+.app-dialog-input.mono { font-family: var(--font-mono, ui-monospace, Consolas, monospace); font-size: 12.5px; }
+.app-dialog-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.app-dialog-input.invalid { border-color: var(--danger); }
+.app-dialog-hint { font-size: 12px; color: var(--text-muted); }
+.app-dialog-error { font-size: 12px; color: var(--danger); }
+
+.app-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+.app-dialog-btn {
+  height: 34px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.app-dialog-btn.secondary { color: var(--text-primary); background: transparent; border-color: var(--border-strong); }
+.app-dialog-btn.secondary:hover { background: var(--bg-subtle); }
+.app-dialog-btn.primary { color: var(--text-on-accent); background: var(--accent); }
+.app-dialog-btn.primary:hover { background: var(--accent-hover); }
+.app-dialog-btn.danger { color: #fff; background: var(--danger); }
+.app-dialog-btn.danger:hover { filter: brightness(0.94); }
+.app-dialog-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+
+@keyframes app-dialog-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes app-dialog-rise { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 520px) {
+  .app-dialog-body { padding-left: 20px; }
+}

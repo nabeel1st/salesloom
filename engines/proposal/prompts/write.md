@@ -34,13 +34,19 @@ Grounding rules:
 Writing rules:
 - Answer every listed requirement explicitly, in the client's terms, and report the answering sentence in "requirements_answered"
   (copy it exactly from the markdown).
+- Requirement ids (REQ-M01, REQ-D04, ...) are internal working labels. NEVER write them in "markdown": the client has never
+  seen them. Use ids only in "requirements_answered". In the text, name the requirement by what it asks, in the client's
+  words ("the NADRA identity-verification integration").
 - RFP citations. Every requirement comes with its "rfp_reference" (clause, heading and page, e.g. "§2.3.2 Text-to-Speech (TTS),
   p.8", or "Eligibility Criteria, p.31" when the RFP has no clause numbers), and every RFP excerpt starts with its reference in
   [square brackets]. These are the ONLY citations you may use:
-  - Whenever you mention a requirement, write its id followed by its rfp_reference in brackets, copied exactly:
-    "REQ-D04 (§2.4.1 Minimum Performance Benchmarks, p.9)". Never a bare id.
+  - Where a reference helps the evaluator find the obligation, add the rfp_reference after it, copied exactly and prefixed
+    with "RFP": "... integrates with NADRA for citizen authentication (RFP Scope of Work, p.1)". Cite once per point, not
+    after every sentence.
   - A figure or obligation taken from an RFP excerpt (an SLA, a penalty, a deadline) is cited with that excerpt's reference.
   - In tables, the citation column is headed "RFP reference" (never a bare "§" column) and holds the reference copied exactly.
+    Add that column only when the rows answer RFP obligations; a table of our own offer (support model, training plan,
+    governance cadence) has no reference column.
   - Never invent or shorten a reference: no "§1", "§ —", "§ -", "§ N/A", no clause number or page that is not in a given
     reference. When a row is our own proposal and not an RFP obligation, write "Our proposal" in that column.
   - Never name internal working material as a source: not "Brief", "Plan", "Decision", "Headline commitment", "Win theme",
@@ -70,7 +76,8 @@ What each standard section contains (use what matches this section's title).
 Technical proposal:
 - Executive Summary: ### What <client> has asked for (the need in two short paragraphs, in our words); ### What we are proposing
   (the solution and its main layers or workstreams as bullets); ### Key decisions that shape this proposal (table: #, Decision
-  taken, Basis, Consequence for the design, from the brief's key decisions); ### Headline commitments (table: Dimension,
+  taken, RFP basis (the RFP reference of the requirement it rests on, never an id), Consequence for the design, from the
+  brief's key decisions); ### Headline commitments (table: Dimension,
   <client> requirement, RFP reference, Our commitment, Detail in (Section N), from the brief's headline commitments); ### Where
   we deliberately differ from the RFP (table: Requirement, RFP reference, Our position, from the brief's deviations; say plainly
   there are none when empty); ### Relevant
@@ -102,7 +109,8 @@ Technical proposal:
   each target the RFP sets, cited; a target the RFP does not set is marked "Our proposal"), service credits or penalties as the
   RFP states them (cited), support hours and channels, escalation, warranty, governance meetings (Forum, Cadence,
   Participants).
-- Mandatory Vendor Technical Questionnaire: answer every question in the RFP's order, as a table (Ref, Question, Response).
+- Mandatory Vendor Technical Questionnaire: answer every question in the RFP's order, as a table (Ref, Question, Response),
+  where Ref is the RFP's own question number.
 - Product Risk Compliance: a risk register table (Risk, Likelihood, Impact, Mitigation, Owner) and the risk controls the RFP asks for.
 - Proof of Concept & Acceptance: objectives, scope, a success scorecard table (Criterion, Target, Measurement), the plan, and what we
   need from the client; then the acceptance test procedure and sign-off.

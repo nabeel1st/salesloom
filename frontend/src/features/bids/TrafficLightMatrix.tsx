@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiCheck, FiCheckSquare, FiChevronDown, FiRefreshCw, FiUpload } from 'react-icons/fi';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
-import type { GapResolutionInput } from '../../api/bidsApi';
+import type { GapResolutionInput, RfpSource } from '../../api/bidsApi';
+import { SourceCite } from './SourceCite';
 
 export type TrafficLightStatus = 'GREEN' | 'YELLOW' | 'RED';
 export type RequirementPriorityTag = 'MANDATORY' | 'DESIRABLE';
@@ -15,6 +16,10 @@ export interface TrafficLightRequirement {
   status: TrafficLightStatus;
   citation_badge?: string;
   gap_reason?: string;
+  /** plain-English explanation (AI) */
+  description?: string;
+  /** the RFP's own words and where they are (code-checked) */
+  source?: RfpSource;
 }
 
 interface TrafficLightMatrixProps {
@@ -215,11 +220,14 @@ export function TrafficLightMatrix({
 
                 {isOpen && (
                   <div className="tlm-detail">
+                    {item.description && (
+                      <p className="tlm-desc"><span className="tlm-desc-label">In plain words</span>{item.description}</p>
+                    )}
                     <dl className="tlm-facts">
                       <div><dt>Status</dt><dd className={`tlm-status ${tone}`}>{STATUS_LABEL[tone]}</dd></div>
                       {item.category && <div><dt>Category</dt><dd>{item.category}</dd></div>}
-                      {item.rfp_citation && <div><dt>Source</dt><dd>{item.rfp_citation.replace(/^\[|\]$/g, '')}</dd></div>}
                     </dl>
+                    <SourceCite source={item.source} fallback={item.rfp_citation} />
 
                     {isGreen && item.citation_badge && <p className="tlm-note">{item.citation_badge}</p>}
                     {!isGreen && (

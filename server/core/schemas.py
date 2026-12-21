@@ -155,6 +155,8 @@ class RequirementItem(BaseModel):
     category: str = "General"
     priority: RequirementPriority = RequirementPriority.MANDATORY
     requirement_text: str
+    rfp_quote: Optional[str] = None      # the RFP's own words (checked against the RFP when shown)
+    description: Optional[str] = None    # plain-English explanation of what is asked
     rfp_citation: str
     status: TrafficLight = TrafficLight.YELLOW
     company_evidence: List[CitedEvidence] = Field(default_factory=list)

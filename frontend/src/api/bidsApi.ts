@@ -34,6 +34,25 @@ export interface EvidenceEntry {
   uploaded_at?: string;
 }
 
+/** Where a requirement, clause or fact sits in the RFP. `quote` is RFP text: "verified" = the AI's quote was found word
+ *  for word; "closest" = the RFP line that best matches; "none" = no line found (the reference may still be known). */
+export interface RfpSource {
+  quote: string | null;
+  match: 'verified' | 'closest' | 'none';
+  reference: string;
+  page: string | null;
+  value?: string;
+}
+
+export interface RfpClause {
+  title: string;
+  category?: string;
+  rfp_quote?: string;
+  rfp_citation?: string;
+  description?: string;
+  source?: RfpSource;
+}
+
 export interface QualificationData {
   rfp_id: string;
   overview_markdown: string;
@@ -67,9 +86,18 @@ export interface QualificationData {
         evaluation_method?: string;
         passing_score?: string;
         performance_guarantee?: string;
+        bid_security_form?: string;
+        bid_security_in_favor_of?: string;
+        bid_security_submission?: string;
+        pre_bid_meeting?: string;
+        joint_venture?: string;
       };
+      /** where each snapshot fact above was read from in the RFP (code-found, verbatim) */
+      snapshot_sources?: Record<string, RfpSource>;
+      clauses?: RfpClause[];
       critical_gaps_and_remediation?: Array<{
         gap_title?: string;
+        kind?: 'blocker' | 'action' | 'risk' | 'decision';
         severity?: string;
         affected_req_ids?: string[];
         impact?: string;

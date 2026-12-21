@@ -107,6 +107,8 @@ export interface DiscoveryJobProgress {
   progress_pct?: number;
   current_title?: string;
   current_step?: string;
+  /** qualify job: the bid workspace being qualified right now */
+  rfp_id?: string | null;
 }
 
 export interface DiscoveryJobState {
@@ -114,6 +116,8 @@ export interface DiscoveryJobState {
   status: 'idle' | 'running' | 'completed' | 'stopped' | 'failed';
   stop_requested?: boolean;
   dedup_key?: string | null;
+  /** qualify job: the bid workspace it was started for */
+  rfp_id?: string | null;
   auto_batch?: boolean;
   started_at?: string | null;
   finished_at?: string | null;

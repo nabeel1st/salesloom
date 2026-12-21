@@ -47,6 +47,20 @@ import { runProposalStage } from '../../api/proposalApi';
 import { TrafficLightMatrix, type TrafficLightRequirement } from './TrafficLightMatrix';
 import { ArtifactsView } from './ArtifactsView';
 import { ImportProjectModal } from '../workspace/ImportProjectModal';
+import { QualifyProgress, useQualifyJob } from './QualifyProgress';
+import { SourceCite } from './SourceCite';
+import { ClausesPanel } from './ClausesPanel';
+import type { RfpSource } from '../../api/bidsApi';
+
+/** Gate 1 gaps by kind: only a blocker stops the bid. */
+const GAP_KINDS = ['blocker', 'action', 'decision', 'risk'] as const;
+const GAP_KIND_LABEL: Record<string, string> = { blocker: 'Blocker', action: 'Action', decision: 'Decision', risk: 'Risk' };
+const GAP_KIND_HELP: Record<string, string> = {
+  blocker: 'The bid would be rejected unless this is fixed',
+  action: 'A task to complete before submission',
+  decision: 'A choice the bid team must make',
+  risk: 'Could cost marks or cause trouble later',
+};
 import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
 import './workflow.css';
@@ -101,7 +115,7 @@ export function WorkflowView({
   const [humanNotes, setHumanNotes] = useState('');
   const [gapResolutions, setGapResolutions] = useState<Record<string, GapResolutionInput>>({});
   const [copiedBrief, setCopiedBrief] = useState(false);
-  const [detailTab, setDetailTab] = useState<'overview' | 'requirements' | 'report'>('overview');
+  const [detailTab, setDetailTab] = useState<'overview' | 'requirements' | 'clauses' | 'report'>('overview');
   const [showFullRationale, setShowFullRationale] = useState(false);
   const [activeTab, setActiveTab] = useState<'gate1' | 'deliverables'>(defaultTab);
   const [viewMode, setViewMode] = useState<'directory' | 'detail'>(initialViewMode);
@@ -275,6 +289,15 @@ export function WorkflowView({
     [bids, selectedBidId],
   );
 
+  // A qualification started from Tender Discovery is followed here, on the bid's own page; the results load when it ends.
+  const qualifyJob = useQualifyJob(selectedBidId, (job) => {
+    void loadBidsAndSelection(selectedBidId);
+    onRefreshProjects?.();
+    if (job.status === 'completed') setFeedback({ type: 'ok', text: 'The qualification is ready to review.' });
+    else if (job.status === 'stopped') setFeedback({ type: 'ok', text: 'The qualification was stopped.' });
+  });
+  const qualifyRunning = qualifyJob?.status === 'running';
+
   const currentStage = normalizeStageId(
     String(statusData?.current_stage || activeBid?.current_stage || 'QUALIFICATION')
   );
@@ -291,13 +314,15 @@ export function WorkflowView({
   ).toUpperCase();
   const riskAcknowledged = Boolean(statusData?.risk_acknowledged ?? activeBid?.risk_acknowledged);
   const isGateStage = Boolean(currentStageMeta?.isGate);
-  // the proposal can start once the compliance audit gave a verdict, and only on GO / CONDITIONAL GO
+  // the proposal starts only on GO: every mandatory requirement met (CONDITIONAL GO and NO-GO stay at Gate 1)
   const auditDone = Boolean(qualData?.qualification_json) && ['GO', 'CONDITIONAL GO', 'NO-GO'].includes(decision);
   const proposalLockReason = !auditDone
-    ? 'Run the compliance audit first: the proposal starts after a GO or CONDITIONAL GO verdict.'
+    ? 'The qualification has not finished yet: the proposal starts after a GO verdict.'
     : decision === 'NO-GO'
-      ? 'Locked: the qualification verdict is NO-GO. Resolve the gaps and re-assess to unlock.'
-      : '';
+      ? 'Locked: the verdict is NO-GO. A mandatory requirement is not met.'
+      : decision !== 'GO'
+        ? 'Locked until GO: resolve the open mandatory requirements (respond or attach proof), then re-assess.'
+        : '';
 
   const requirements: TrafficLightRequirement[] = useMemo(() => {
     const q = qualData?.qualification_json;
@@ -713,10 +738,13 @@ export function WorkflowView({
                 <span>All workspaces</span>
               </button>
               <h2 className="wf-dh-title">
-                {projectTitle || selectedBidSummary?.project_title || selectedBidId || 'Qualification & Review'}
+                {qualData?.qualification_json?.project_title || selectedBidSummary?.project_title
+                  || qualifyJob?.progress?.current_title || projectTitle || 'Qualification & Review'}
               </h2>
               <div className="wf-dh-meta">
-                <span className={`wf-verdict-badge ${verdictClass}`}>{decision}</span>
+                <span className={`wf-verdict-badge ${qualifyRunning ? 'warn' : verdictClass}`}>
+                  {qualifyRunning ? 'QUALIFYING' : decision}
+                </span>
                 {riskAcknowledged && <span>Risk acknowledged</span>}
                 {requirements.length > 0 && (
                   <span>
@@ -738,7 +766,7 @@ export function WorkflowView({
                     title={proposalLockReason || 'Mark the bid qualified, lock the RFP text and start the proposal'}
                   >
                     {proposalLockReason ? <FiLock size={14} /> : <FiFileText size={14} />}
-                    <span>{decision === 'NO-GO' && auditDone ? 'Proposal Locked (NO-GO)' : 'Start Proposal Generation'}</span>
+                    <span>{auditDone && decision !== 'GO' ? `Proposal locked (${decision})` : 'Start Proposal Generation'}</span>
                   </button>
                 ) : onOpenProposal ? (
                   <button type="button" className="wf-btn primary wf-btn-lg" onClick={() => onOpenProposal(selectedBidId)}>
@@ -758,7 +786,9 @@ export function WorkflowView({
             </div>
           )}
 
-          {!selectedBidId ? (
+          {qualifyJob && <QualifyProgress job={qualifyJob} onError={(text) => setFeedback({ type: 'err', text })} />}
+
+          {qualifyRunning && !qualData?.qualification_json ? null : !selectedBidId ? (
             <div className="wf-command-card" style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
               No active RFP bid workspaces yet. Promote a tender from <strong>Tender Discovery</strong> or upload a document in <strong>Bid Workspace</strong>.
             </div>
@@ -857,10 +887,18 @@ export function WorkflowView({
                 const verdictRationale = cleanVal(facts?.verdict_rationale);
                 const gaps = facts?.critical_gaps_and_remediation || [];
                 // Only the facts a bid lead decides on; the full narrative lives in the "Full report" tab.
-                const factRows: Array<{ label: string; value: string }> = [
+                const notStated = 'Not stated in the tender documents';
+                const stated = (v?: string | null) => (/^not (stated|specified|mentioned)/i.test(String(v || '').trim()) ? '' : cleanVal(v));
+                const snapSources = facts?.snapshot_sources || {};
+                const factRows: Array<{ label: string; value: string; source?: RfpSource }> = [
                   { label: 'Deadline', value: cleanVal(snap?.submission_deadline) || cleanVal(qualData?.qualification_json?.submission_deadline) },
                   { label: 'Bid opening', value: cleanVal(snap?.bid_opening) },
-                  { label: 'Bid security', value: cleanVal(snap?.bid_security) },
+                  { label: 'Pre-bid meeting', value: stated(snap?.pre_bid_meeting) || notStated, source: snapSources.pre_bid_meeting },
+                  { label: 'Bid security (earnest money)', value: stated(snap?.bid_security) },
+                  { label: 'In the form of', value: stated(snap?.bid_security_form), source: snapSources.bid_security_form },
+                  { label: 'In favour of', value: stated(snap?.bid_security_in_favor_of), source: snapSources.bid_security_in_favor_of },
+                  { label: 'Bid security submission', value: stated(snap?.bid_security_submission), source: snapSources.bid_security_submission },
+                  { label: 'Joint venture / consortium', value: stated(snap?.joint_venture) || notStated, source: snapSources.joint_venture },
                   { label: 'Procuring agency', value: cleanVal(snap?.procuring_agency) || clientName || '' },
                   { label: 'Submission', value: cleanVal(snap?.submission_method) },
                   { label: 'Evaluation', value: cleanVal(snap?.evaluation_method) },
@@ -871,8 +909,7 @@ export function WorkflowView({
                 const gateControls = (
                   <div className="wf-gate-controls">
 
-                {/* Compact Pipeline Stage Strip (Module 2 stages appear after Gate 1 qualification) */}
-                {currentStage !== 'QUALIFICATION' && (
+                {/* Compact Pipeline Stage Strip (Module 2 stages; these controls only show after Gate 1) */}
                   <div className="wf-stage-strip">
                     {WORKFLOW_STAGES.map((step, idx) => {
                       const runInfo = stageRuns[step.id];
@@ -892,7 +929,6 @@ export function WorkflowView({
                       );
                     })}
                   </div>
-                )}
 
                 {stageRuns[currentStage]?.error && (
                   <div className="disc-alert error">
@@ -911,7 +947,7 @@ export function WorkflowView({
                     disabled={isBusy}
                   >
                     <FiPlay size={13} />
-                    <span>{isBusy ? 'Working…' : currentStage === 'QUALIFICATION' ? 'Run Compliance Audit' : `Run ${currentStageMeta.shortLabel}`}</span>
+                    <span>{isBusy ? 'Working…' : `Run ${currentStageMeta.shortLabel}`}</span>
                   </button>
 
                   <input
@@ -922,7 +958,7 @@ export function WorkflowView({
                     onChange={(e) => setHumanNotes(e.target.value)}
                   />
 
-                  {isGateStage && currentStage !== 'QUALIFICATION' && (
+                  {isGateStage && (
                     <button
                       type="button"
                       className="wf-btn approve"
@@ -934,7 +970,7 @@ export function WorkflowView({
                     </button>
                   )}
 
-                  {isGateStage && !(currentStage === 'QUALIFICATION' && decision === 'NO-GO') && (
+                  {isGateStage && (
                     <button
                       type="button"
                       className="wf-btn override"
@@ -946,11 +982,6 @@ export function WorkflowView({
                     </button>
                   )}
                 </div>
-                {currentStage === 'QUALIFICATION' && proposalLockReason && (
-                  <div className="wf-proposal-lock">
-                    <FiLock size={12} /><span>{proposalLockReason}</span>
-                  </div>
-                )}
                   </div>
                 );
 
@@ -962,13 +993,12 @@ export function WorkflowView({
                       </div>
                     )}
 
-                    {currentStage === 'QUALIFICATION' && <section className="wf-gate-bar">{gateControls}</section>}
-
                     <nav className="wf-dtabs" role="tablist" aria-label="Workspace views">
                       {(
                         [
                           ['overview', 'Overview', 0],
                           ['requirements', 'Requirements', requirements.length],
+                          ['clauses', 'Clauses', (facts?.clauses || []).length],
                           ['report', 'Full report', 0],
                         ] as const
                       ).map(([id, label, count]) => (
@@ -1010,6 +1040,7 @@ export function WorkflowView({
                                       ) : (
                                         renderTextWithLinks(row.value)
                                       )}
+                                      {row.source && <SourceCite source={row.source} />}
                                     </dd>
                                   </div>
                                 );
@@ -1035,20 +1066,28 @@ export function WorkflowView({
                         {gaps.length > 0 && (
                           <section className="wf-dsection">
                             <h3 className="wf-dsection-title">
-                              Blockers <span className="wf-dtab-count">{gaps.length}</span>
+                              Gaps &amp; actions <span className="wf-dtab-count">{gaps.length}</span>
                             </h3>
+                            <p className="wf-gap-legend">
+                              {GAP_KINDS.filter((k) => gaps.some((g) => (g.kind || 'action') === k)).map((k) => (
+                                <span key={k} className={`wf-kind ${k}`} title={GAP_KIND_HELP[k]}>
+                                  {gaps.filter((g) => (g.kind || 'action') === k).length} {GAP_KIND_LABEL[k].toLowerCase()}
+                                  {gaps.filter((g) => (g.kind || 'action') === k).length === 1 ? '' : 's'}
+                                </span>
+                              ))}
+                              <span className="wf-gap-legend-note">Only a blocker stops the bid; the rest are to-dos, risks and decisions.</span>
+                            </p>
                             <ul className="wf-quiet-list wf-blockers">
-                              {gaps.map((g, i) => {
-                                const sev = String(g.severity || 'MEDIUM').toUpperCase();
-                                const sevCls = sev === 'HIGH' ? 'high' : sev === 'LOW' ? 'low' : 'medium';
+                              {[...gaps].sort((a, b) => GAP_KINDS.indexOf(a.kind || 'action') - GAP_KINDS.indexOf(b.kind || 'action')).map((g, i) => {
+                                const kind = g.kind || 'action';
                                 const actionHint = String(g.remediation_step || g.impact || '').replace(/\s+/g, ' ').trim();
                                 const reqIds = (g.affected_req_ids || []).slice(0, 3);
                                 return (
                                   <li key={i}>
                                     <div className="wf-blocker-head">
-                                      <span className={`wf-sev-dot ${sevCls}`} title={`${sev.toLowerCase()} severity`} />
+                                      <span className={`wf-kind ${kind}`} title={GAP_KIND_HELP[kind]}>{GAP_KIND_LABEL[kind]}</span>
                                       <strong>{g.gap_title}</strong>
-                                      {reqIds.length > 0 && <span className="wf-blocker-reqs">{reqIds.join(', ')}</span>}
+                                      {reqIds.length > 0 && <span className="wf-blocker-reqs">{reqIds.join(', ')}{(g.affected_req_ids || []).length > 3 ? ' …' : ''}</span>}
                                     </div>
                                     {actionHint && (
                                       <p className="wf-blocker-hint" title={actionHint}>{renderTextWithLinks(actionHint)}</p>
@@ -1084,6 +1123,13 @@ export function WorkflowView({
                     isBusy={isBusy}
                     evidenceCount={qualData?.evidence?.length || 0}
                   />
+                </section>
+              )}
+
+              {detailTab === 'clauses' && (
+                <section className="wf-dpanel">
+                  <ClausesPanel clauses={qualData?.qualification_json?.key_facts_and_figures?.clauses || []}
+                    onRerun={() => void handleRunStage()} busy={isBusy || qualifyRunning} />
                 </section>
               )}
 

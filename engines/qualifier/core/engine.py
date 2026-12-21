@@ -65,6 +65,8 @@ REQUIREMENT_SCHEMA = {
     "priority": "MANDATORY | DESIRABLE",
     "category": "Statutory | Financial | Technical | Experience | Security | Submission | Commercial",
     "requirement_text": "1-2 clean sentences stating the exact obligation, threshold, quantity, or qualification rule",
+    "rfp_quote": "the RFP's own words for this requirement, copied character for character (one or two sentences); never reworded",
+    "description": "plain-English explanation in 1-2 sentences: what the RFP asks and what the bid team must do or provide",
     "rfp_citation": "[Page N / Section]",
     "status": "GREEN | YELLOW | RED",
     "criteria": [{"fact": "registration:fbr_ntn", "test": "held"}],
@@ -348,7 +350,16 @@ class QualificationEngine:
                 "2. Extract & consolidate EVERY distinct MANDATORY (`MUST`/`SHALL`/eligibility/tax/financial/experience/OEM cert/SLA/security/submission/evaluation) and DESIRABLE requirement into `requirements[]` — extract 8 to 24 crisp non-overlapping clauses on full solicitations (never stop at 1-3 items).\n"
                 "3. Ensure EVERY `req_id` cited inside `critical_gaps_and_remediation[].affected_req_ids` is present in `requirements[]`.\n"
                 + CRITERIA_RULES +
-                "6. When Human Review Remarks / Resolved Gap Responses or Attached EvidenceVault proofs verify a requirement, mark it `GREEN` and cite the proof as `evidence/<file name>`.",
+                "6. When Human Review Remarks / Resolved Gap Responses or Attached EvidenceVault proofs verify a requirement, mark it `GREEN` and cite the proof as `evidence/<file name>`.\n"
+                "7. `rfp_quote` (requirements and clauses) is copied word for word from the RFP: no rewording, no merging of "
+                "separate sentences, no added words. Code checks every quote against the RFP and discards any it cannot find.\n"
+                "8. `clauses[]` lists the contractual and commercial terms the bidder is bound by (bid and performance security, "
+                "payment, penalties / liquidated damages, warranty, termination, liability, disputes and governing law, "
+                "confidentiality / IP, bid validity, taxes, insurance): 5 to 15 clauses, only those the RFP actually states.\n"
+                "9. Gap `kind`: `blocker` ONLY when the bid would be rejected or disqualified unless it is fixed; `action` for a "
+                "task to complete before submission (obtain, attach, confirm a document or figure); `risk` for something that "
+                "could cost marks or cause trouble later; `decision` for a choice the team must make. Do not call an action, "
+                "risk or decision a blocker.",
             )
             if p
         )
@@ -364,6 +375,7 @@ class QualificationEngine:
             "critical_gaps_and_remediation": [
                 {
                     "gap_title": "concise gap or risk name",
+                    "kind": "blocker | action | risk | decision",
                     "severity": "HIGH | MEDIUM | LOW",
                     "affected_req_ids": ["REQ-M01"],
                     "impact": "why this gap matters or could cause disqualification/mark loss",
@@ -376,11 +388,34 @@ class QualificationEngine:
                 "submission_method": "string",
                 "submission_deadline": "string",
                 "bid_opening": "string",
-                "bid_security": "string",
+                "bid_security": "amount of the bid security (also called earnest money), as stated",
                 "evaluation_method": "string",
                 "passing_score": "string",
                 "performance_guarantee": "string",
+                "bid_security_form": "the forms the RFP accepts for bid security / earnest money (pay order, banker's cheque, "
+                                     "call deposit receipt, demand / bank draft, bank guarantee, bid securing declaration …), "
+                                     "as stated, or 'Not stated in the RFP'",
+                "bid_security_in_favor_of": "who the bid security is made out to, exactly as the RFP names the payee, or "
+                                            "'Not stated in the RFP'",
+                "bid_security_submission": "how the bid security / earnest money is submitted, as the RFP states it: which "
+                                           "envelope, original or scanned copy / upload, validity period, return or "
+                                           "forfeiture; or 'Not stated in the RFP'",
+                "pre_bid_meeting": "date, time and venue of the pre-bid meeting / conference exactly as the RFP states them, "
+                                   "or 'Not stated in the RFP'",
+                "joint_venture": "'Allowed', 'Not allowed' or 'Not stated in the RFP', then the RFP's conditions "
+                                 "(e.g. lead partner, maximum members, joint liability)",
             },
+            "clauses": [
+                {
+                    "title": "short name of the clause, e.g. 'Bid security', 'Liquidated damages', 'Payment terms'",
+                    "category": "Bid security | Performance security | Payment | Penalties | Warranty | Termination | "
+                                "Liability | Disputes & law | Confidentiality & IP | Validity | Taxes | Insurance | Other",
+                    "rfp_quote": "the clause's own words copied character for character from the RFP (the key 1-3 sentences)",
+                    "rfp_citation": "[Page N / Clause]",
+                    "description": "plain-English explanation in 1-3 sentences: what it obliges us to do, what it costs or "
+                                   "risks, and anything to negotiate or clarify",
+                }
+            ],
             "evaluation_criteria": [
                 {
                     "criteria": "string",
@@ -477,6 +512,8 @@ class QualificationEngine:
                     category=str(raw.get("category") or "General").strip(),
                     priority=_normalize_priority(raw.get("priority")),
                     requirement_text=r_text,
+                    rfp_quote=str(raw.get("rfp_quote") or "").strip() or None,
+                    description=str(raw.get("description") or "").strip() or None,
                     rfp_citation=str(raw.get("rfp_citation") or "Doc").strip() or "Doc",
                     status=status,
                     company_evidence=citations,
@@ -550,6 +587,10 @@ class QualificationEngine:
             ],
             "opportunity_snapshot": snap,
             "evaluation_criteria": [c for c in (payload.get("evaluation_criteria") or []) if isinstance(c, dict)],
+            "clauses": [
+                {k: str(c.get(k) or "").strip() for k in ("title", "category", "rfp_quote", "rfp_citation", "description")}
+                for c in (payload.get("clauses") or []) if isinstance(c, dict) and (c.get("title") or c.get("rfp_quote"))
+            ],
             "best_experiences": [b for b in (payload.get("best_experiences") or []) if isinstance(b, dict)],
             "bid_preparation_advice": [str(a).strip() for a in (payload.get("bid_preparation_advice") or []) if str(a).strip()],
             "readiness_alerts": list(pack.readiness_alerts),
@@ -649,7 +690,7 @@ class QualificationEngine:
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.0,
-            max_tokens=14000,
+            max_tokens=16384,  # the model's maximum: requirements and clauses now carry their exact quote and a description
             json_mode=True,
             reasoning_effort=None,
             model_override=self.gate1_model,
@@ -858,7 +899,7 @@ class QualificationEngine:
             st.artifact_hashes[fname] = compute_sha256(fp)
 
         rec_norm = validated_report.recommendation.upper()
-        st.qualification_decision = "NO-GO" if rec_norm == "NO-GO" else "GO"
+        st.qualification_decision = rec_norm if rec_norm in ("GO", "CONDITIONAL GO", "NO-GO") else "NO-GO"
         st.intake_status = "READY_FOR_GATE_1"
         st.intake_error = None
         if st.current_stage == PipelineStage.QUALIFICATION:

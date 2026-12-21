@@ -58,4 +58,9 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("PYTHON_API_PORT", "8001"))
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    if os.environ.get("API_RELOAD", "").strip().lower() in ("1", "true", "yes"):
+        # development: restart on code changes, so the API never keeps serving code older than the repository
+        uvicorn.run("server.api.server:app", host="127.0.0.1", port=port, reload=True,
+                    reload_dirs=[str(ROOT_DIR / "server"), str(ROOT_DIR / "engines")])
+    else:
+        uvicorn.run(app, host="127.0.0.1", port=port)

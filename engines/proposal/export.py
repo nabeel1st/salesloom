@@ -401,7 +401,7 @@ def _reading_guide(doc, info: Dict[str, str], sections: List[Dict[str, Any]], co
         ["Convention", "Meaning"],
         ["RFP references", f"Each requirement is cited where it appears in the {client} RFP"
                            f"{' ' + info['tender_no'] if info['tender_no'] else ''}: clause number (§), heading and page, "
-                           "e.g. \"REQ-M02 (§2.3.2 Text-to-Speech, p.8)\". Where the RFP has no clause numbers, the heading "
+                           "e.g. \"RFP §2.3.2 Text-to-Speech, p.8\". Where the RFP has no clause numbers, the heading "
                            "and page are given. \"Our proposal\" marks a commitment the RFP does not itself set."],
         ["Section N", "A section of this proposal."],
         ["Commitment", "Offered as a contractual undertaking, capable of being written into the service-level schedule "

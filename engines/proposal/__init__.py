@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from engines.proposal import progress
 from engines.proposal.checks import run_checks
 from engines.proposal.export import ExportBlocked, export_proposal
 from engines.proposal.mapping import map_requirements
@@ -46,8 +47,10 @@ def prepare(workspace: Path, knowledge=None, ai: Optional[Ai] = None) -> Dict[st
     cfg = config()
     ai = ai or Ai(cfg=cfg)
     package = build_package(workspace, ai, cfg)
+    progress.step(workspace, "map", 0, 1)
     build_rfp_index(workspace, package, int(cfg["retrieval"]["rfp_chunk_chars"]))
     matrix = map_requirements(workspace, knowledge, cfg)
+    progress.step(workspace, "map", 1, 1)
     plan = make_plan(workspace, knowledge, ai, cfg)
     return {"package": package["stats"], "requirements": len(package["requirements"]), "sections": len(plan["sections"]),
             "support": _support_counts(matrix), "usage": ai.usage}

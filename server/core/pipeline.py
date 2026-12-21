@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -275,26 +276,38 @@ class BidPipeline:
         stage: PipelineStage,
         force_override: bool,
     ) -> None:
+        if stage == PipelineStage.QUALIFICATION:
+            if not force_override:
+                overview = sm.artifacts_dir / "01_overview_and_gaps.md"
+                if not overview.is_file():
+                    raise ValueError(
+                        "Cannot approve Gate 1 (QUALIFICATION): 01_overview_and_gaps.md is missing. Run stage first."
+                    )
+                if self.QUALIFICATION_STUB_MARKER in overview.read_text(encoding="utf-8", errors="replace"):
+                    raise ValueError(
+                        "Cannot approve Gate 1 (QUALIFICATION): 01_overview_and_gaps.md is still awaiting rfp-qualifier execution. "
+                        "Run stage first."
+                    )
+            # Proposals start only on GO: every mandatory requirement is met. CONDITIONAL GO (a mandatory requirement
+            # not yet proven) and NO-GO stay at Gate 1 until the gaps are resolved and re-assessed. No override.
+            report = sm.artifacts_dir / "01_qualification.json"
+            verdict = ""
+            if report.is_file():  # the report's verdict is the source of truth (older states stored CONDITIONAL GO as GO)
+                try:
+                    verdict = str(json.loads(report.read_text(encoding="utf-8")).get("recommendation") or "")
+                except (OSError, ValueError):
+                    verdict = ""
+            verdict = (verdict or str(sm.load().qualification_decision or "")).strip().upper()
+            if verdict != "GO":
+                raise ValueError(
+                    f"Cannot start the proposal: the qualification verdict is {verdict or 'not available yet'}. "
+                    "Proposals start only on GO, when the company meets every mandatory requirement. "
+                    "Resolve the open mandatory requirements (respond or attach proof) and re-assess."
+                )
+            return
         if force_override:
             return
-        if stage == PipelineStage.QUALIFICATION:
-            overview = sm.artifacts_dir / "01_overview_and_gaps.md"
-            if not overview.is_file():
-                raise ValueError(
-                    "Cannot approve Gate 1 (QUALIFICATION): 01_overview_and_gaps.md is missing. Run stage first."
-                )
-            text = overview.read_text(encoding="utf-8", errors="replace")
-            if self.QUALIFICATION_STUB_MARKER in text:
-                raise ValueError(
-                    "Cannot approve Gate 1 (QUALIFICATION): 01_overview_and_gaps.md is still awaiting rfp-qualifier execution. "
-                    "Run stage first or pass force_override=True."
-                )
-            if str(sm.load().qualification_decision).upper() == "NO-GO":
-                raise ValueError(
-                    "Cannot approve Gate 1 (QUALIFICATION): the qualification verdict is NO-GO. "
-                    "Resolve the gaps and re-assess, or force an override with a recorded reason."
-                )
-        elif stage in (PipelineStage.MASTER_PLAN, PipelineStage.FINAL_REVIEW):
+        if stage in (PipelineStage.MASTER_PLAN, PipelineStage.FINAL_REVIEW):
             from engines.proposal import gate_problems
 
             problems = gate_problems(sm.workspace_dir, stage.value)

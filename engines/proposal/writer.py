@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from engines.proposal.citations import Citations, requirement_citations
+from engines.proposal import progress
+from engines.proposal.citations import Citations, clean_brief, requirement_citations
 from engines.proposal.tidy import Tidy, company_name
 from engines.proposal.retrieval import (PROFILE, card_text, company_cards, load_rfp_index, pack_evidence, rfp_passages)
 from engines.proposal.store import Ai, ProposalNotReady, Store, config, now_iso, prompt
@@ -54,13 +55,14 @@ def _section_number(section: Dict[str, Any], plan: Dict[str, Any]) -> int:
     return own.index(section["id"]) + 1 if section["id"] in own else 0
 
 
-def _section_prompt(section, plan, reqs, evidence, inputs, excerpts, others, instruction) -> str:
+def _section_prompt(section, plan, reqs, evidence, inputs, excerpts, others, instruction, brief=None) -> str:
+    brief = plan["brief"] if brief is None else brief  # the brief with code-resolved citations (clean_brief)
     safe_inputs = {k: v for k, v in inputs.items() if k not in ("pricing", "deferred")}
     document = next((d["title"] for d in plan["documents"] if d["id"] == section["document"]), section["document"])
     parts = [
         f"## Section\nTitle: {section['title']}\nSection number: {_section_number(section, plan)}\nDocument: {document}"
         f"\nGoal: {section['goal']}" + (f"\nWord limit: {section['word_limit']}" if section.get("word_limit") else ""),
-        "## Brief\n" + json.dumps(plan["brief"], ensure_ascii=False) + "\nWin themes: " + "; ".join(plan["win_themes"]),
+        "## Brief\n" + json.dumps(brief, ensure_ascii=False) + "\nWin themes: " + "; ".join(plan["win_themes"]),
         "## Requirements to answer\n" + (json.dumps([{"id": q["id"], "priority": q["priority"], "text": q["text"],
                                                        "rfp_quote": q.get("quote"), "rfp_reference": q.get("rfp_reference")}
                                                       for q in reqs],
@@ -108,10 +110,12 @@ def compliance_table(package: Dict[str, Any], matrix: Dict[str, Any], plan: Dict
         for item in section.get("requirements_answered") or []:
             answered.setdefault(item["id"], []).append(where_is.get(section["id"], section.get("title") or section["id"]))
     cites = requirement_citations(package)
-    rows = ["| Ref | Requirement | RFP reference | Status | Response at |", "|---|---|---|---|---|"]
+    rows = ["| No. | Requirement | RFP reference | Status | Response at |", "|---|---|---|---|---|"]
+    number = 0
     for req in package["requirements"]:
         if req.get("not_applicable"):
             continue
+        number += 1
         where = answered.get(req["id"])
         if where:
             status, response = "Complied", ", ".join(dict.fromkeys(where))
@@ -120,10 +124,10 @@ def compliance_table(package: Dict[str, Any], matrix: Dict[str, Any], plan: Dict
         elif support.get(req["id"]) == "supported":
             status, response = "Complied", "Annexures (supporting documents)"
         else:
-            status, response = "To be confirmed", f"[INPUT NEEDED: confirm compliance with {req['id']}]"
+            status, response = "To be confirmed", "[INPUT NEEDED: confirm compliance]"
         text = req["text"].replace("|", "/").replace("\n", " ")
         cite = (cites.get(req["id"]) or ", ".join(req.get("pages") or [])).replace("|", "/")
-        rows.append(f"| {req['id']} | {text} | {cite} | {status} | {response} |")
+        rows.append(f"| {number} | {text} | {cite} | {status} | {response} |")
     legend = ("The matrix records our response to every requirement of the RFP. \"Complied\" means unqualified compliance, "
               "answered where shown; \"To be confirmed\" items are completed before submission. Any qualification is stated "
               "where the requirement is answered.\n\n")
@@ -154,19 +158,28 @@ def write_sections(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Opt
     citations = Citations(package)
     cites = requirement_citations(package)
     tidy = Tidy(package, plan, company_name(knowledge))
+    brief = clean_brief(plan["brief"], cites, citations.best_match)  # an older plan may hold made-up citations
     ai = ai or Ai(cfg=cfg)
     system = prompt("write")
+    tracker = progress.Tracker(workspace, "write", sum(1 for s in targets if s["kind"] == "written"))
 
     def write_one(section: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        base = {k: section[k] for k in ("id", "document", "title", "kind")}
         if section["kind"] != "written":
             return None  # price schedule and compliance matrix: built by code in refresh_code_sections
+        try:
+            return _write_one(section)
+        finally:
+            tracker.tick()
+
+    def _write_one(section: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        base = {k: section[k] for k in ("id", "document", "title", "kind")}
         section_reqs = [{**reqs[r], "rfp_reference": cites.get(r)} for r in section["requirement_ids"] if r in reqs]
         evidence = _evidence(section, section_reqs, rows, knowledge, cfg)
         query = " ".join([section["title"], section["goal"]] + [q["text"][:120] for q in section_reqs[:4]])
         excerpts = [{**p, "cite": citations.for_passage(p["page"], p["text"])}
                     for p in rfp_passages(rfp_index, query, int(cfg["retrieval"]["rfp_excerpts"]))]
-        user = _section_prompt(section, plan, section_reqs, evidence, inputs, excerpts, _outline_for(section, plan), instruction)
+        user = _section_prompt(section, plan, section_reqs, evidence, inputs, excerpts, _outline_for(section, plan), instruction,
+                               brief)
         result = ai.json("write", system, user)
         markdown = tidy.section(str(result.get("markdown") or "").strip())
         if knowledge is not None:

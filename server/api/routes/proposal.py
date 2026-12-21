@@ -82,7 +82,7 @@ def list_proposals(user=Depends(require_permission("proposal.read"))) -> dict:
 @router.get("/{rfp_id}")
 def get_overview(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
     ws = _workspace(rfp_id)
-    return {**proposal.overview(ws), "stage": _stage(ws), "job": _JOBS.get(rfp_id)}
+    return {**proposal.overview(ws), "stage": _stage(ws), "job": _job_view(rfp_id)}
 
 
 @router.get("/{rfp_id}/requirements")
@@ -171,6 +171,23 @@ class RunBody(BaseModel):
     stage: Optional[str] = None
 
 
+def _phases(stage: str) -> List[str]:
+    """The progress phases a job runs (see engines/proposal/progress.py), for the UI's progress bar."""
+    if stage == "ANALYSIS":  # with auto_write the analysis goes on to write the proposal in the same job
+        return ["read", "map", "plan"] + (["write", "check"] if proposal.config().get("auto_write", True) else [])
+    return {"MASTER_PLAN": ["plan"], "DRAFTING": ["write", "check"], "FINAL_REVIEW": ["check"],
+            "UPDATE": ["write", "check"]}.get(stage, [])
+
+
+def _job_view(rfp_id: str) -> Optional[Dict[str, Any]]:
+    """The job record plus, while it runs, its live progress ({percent, label, done, total})."""
+    job = _JOBS.get(rfp_id)
+    if job is None:
+        return None
+    running = job.get("status") == "running"
+    return {**job, "progress": proposal.progress.get(ROOT_DIR / "workspaces" / rfp_id) if running else None}
+
+
 def _start_job(rfp_id: str, stage: str, user: Dict[str, Any], fn) -> dict:
     """Runs `fn()` in the background; one job per bid at a time."""
     with _JOBS_LOCK:
@@ -178,6 +195,8 @@ def _start_job(rfp_id: str, stage: str, user: Dict[str, Any], fn) -> dict:
             raise HTTPException(status_code=409, detail="A proposal job is already running for this bid.")
         job = {"status": "running", "stage": stage, "started_by": _actor(user), "error": None, "result": None}
         _JOBS[rfp_id] = job
+    ws = ROOT_DIR / "workspaces" / rfp_id
+    proposal.progress.start(ws, _phases(stage))
 
     def work() -> None:
         try:
@@ -185,6 +204,8 @@ def _start_job(rfp_id: str, stage: str, user: Dict[str, Any], fn) -> dict:
             job["status"] = "done"
         except Exception as exc:  # reported to the UI; the stage record holds it too
             job["status"], job["error"] = "failed", str(exc)
+        finally:
+            proposal.progress.finish(ws)
 
     threading.Thread(target=work, name=f"proposal-{rfp_id}", daemon=True).start()
     return job
@@ -250,7 +271,7 @@ def delete_proposal(rfp_id: str, user=Depends(require_permission("proposal.delet
 @router.get("/{rfp_id}/job")
 def get_job(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
     _workspace(rfp_id)
-    return _JOBS.get(rfp_id) or {"status": "idle"}
+    return _job_view(rfp_id) or {"status": "idle"}
 
 
 # ------------------------------------------------------------------ sections and checks

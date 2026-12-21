@@ -15,6 +15,7 @@ import {
   type PackChange,
   type Suggestion,
 } from '../../api/knowledgeApi';
+import { askText } from '../../shared/ui/Dialog';
 import { IconTile } from '../../shared/ui/IconTile';
 import { formatDateTime } from '../../shared/utils/formatting';
 import { KnowledgeChatPanel, type KbChatMessage } from './KnowledgeChatPanel';
@@ -79,13 +80,20 @@ export function KnowledgeView() {
     });
   };
 
-  const handleApprove = (suggestion: Suggestion) => {
+  const handleApprove = async (suggestion: Suggestion) => {
     let changes: PackChange[] = [];
     if (!suggestion.changes.length && !suggestion.attachments.length) {
-      const raw = window.prompt(
-        'This answer has no structured change yet. Enter the pack change as JSON, e.g.\n' +
-          '{"op": "add", "path": "/registrations/-", "value": {...}}'
-      );
+      const raw = await askText({
+        title: `Approve suggestion ${suggestion.id}`,
+        message: 'This answer has no structured change yet. Enter the change to apply to the company data pack as JSON (one change, or a list of changes).',
+        label: 'Pack change (JSON)',
+        placeholder: '{"op": "add", "path": "/registrations/-", "value": {...}}',
+        multiline: true,
+        monospace: true,
+        required: true,
+        hint: 'Press Ctrl+Enter to approve.',
+        confirmLabel: 'Approve and apply',
+      });
       if (!raw) return;
       try {
         const parsed = JSON.parse(raw) as PackChange | PackChange[];
@@ -103,8 +111,16 @@ export function KnowledgeView() {
     });
   };
 
-  const handleReject = (suggestion: Suggestion) => {
-    const reason = window.prompt('Why is this suggestion rejected?');
+  const handleReject = async (suggestion: Suggestion) => {
+    const reason = await askText({
+      title: `Reject suggestion ${suggestion.id}?`,
+      message: 'The company data pack is not changed. The reason is kept with the suggestion.',
+      label: 'Reason',
+      placeholder: 'e.g. The certificate has expired',
+      required: true,
+      confirmLabel: 'Reject suggestion',
+      tone: 'danger',
+    });
     if (!reason?.trim()) return;
     void run(suggestion.id, async () => {
       await rejectSuggestion(suggestion.id, reason.trim());
@@ -264,11 +280,11 @@ export function KnowledgeView() {
                     </p>
                   ))}
                   <div style={{ display: 'flex', gap: '6px' }}>
-                    <button type="button" className="kb-btn kb-btn-primary" disabled={Boolean(busy)} onClick={() => handleApprove(s)}>
+                    <button type="button" className="kb-btn kb-btn-primary" disabled={Boolean(busy)} onClick={() => void handleApprove(s)}>
                       {busy === s.id ? <FiLoader size={13} className="spin-icon" /> : <FiCheck size={13} />}
                       <span>Approve</span>
                     </button>
-                    <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy)} onClick={() => handleReject(s)}>
+                    <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy)} onClick={() => void handleReject(s)}>
                       <FiX size={13} />
                       <span>Reject</span>
                     </button>
