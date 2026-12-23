@@ -16,7 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
 import type { Project } from './project.types';
 
-export type SidebarPage = 'discovery' | 'portals' | 'chat' | 'workflow' | 'proposals' | 'knowledge' | 'team' | 'settings' | 'profile';
+export type SidebarPage = 'discovery' | 'portals' | 'chat' | 'workflow' | 'proposals' | 'knowledge' | 'settings' | 'profile';
 
 interface SidebarProps {
   projects?: Project[];
@@ -29,6 +29,8 @@ interface SidebarProps {
   onClose: () => void;
   isLoading?: boolean;
   unreadRfpIds?: Set<string>;
+  /** Counters for background work per page (proposals generating, knowledge requests waiting); live = running now. */
+  badges?: Partial<Record<SidebarPage, { count: number; live?: boolean; title?: string }>>;
 }
 
 export function Sidebar({
@@ -42,6 +44,7 @@ export function Sidebar({
   onClose,
   isLoading = false,
   unreadRfpIds,
+  badges = {},
 }: SidebarProps) {
   const { user } = useAuth();
   const [bidsPage, setBidsPage] = useState(1);
@@ -65,8 +68,7 @@ export function Sidebar({
     { id: 'proposals', label: 'Proposals', icon: FiFileText },
     { id: 'portals', label: 'Procurement Portals', icon: FiGlobe },
     ...(isAdmin ? [{ id: 'knowledge' as SidebarPage, label: 'Company Knowledge', icon: FiBookOpen }] : []),
-    { id: 'team', label: 'Bid Pipeline', icon: FiUsers },
-    { id: 'settings', label: 'Company Data & Settings', icon: FiSettings },
+    { id: 'settings', label: 'Settings', icon: FiSettings },
   ];
 
   return (
@@ -106,7 +108,13 @@ export function Sidebar({
                     <Icon size={16} className="rfp-nav-icon" />
                     <span>{item.label}</span>
                   </span>
-                  {item.badge && <span className="rfp-nav-badge d2-nav-badge">{item.badge}</span>}
+                  {badges[item.id]?.count ? (
+                    <span className={`rfp-nav-badge d2-nav-badge ${badges[item.id]?.live ? 'live' : 'alert'}`}
+                      title={badges[item.id]?.title}>
+                      {badges[item.id]?.live && <span className="lp-pulse live" aria-hidden="true" />}
+                      {badges[item.id]?.count}
+                    </span>
+                  ) : item.badge && <span className="rfp-nav-badge d2-nav-badge">{item.badge}</span>}
                 </button>
               );
             })}
@@ -212,7 +220,7 @@ export function Sidebar({
                 type="button"
                 className="d2-user-settings-btn"
                 onClick={() => onNavigate('settings')}
-                title="Company Data & Settings"
+                title="Settings"
                 aria-label="Open Settings"
               >
                 <FiSettings size={15} />

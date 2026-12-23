@@ -1,6 +1,4 @@
 import {
-  FiAlertTriangle,
-  FiCheck,
   FiCpu,
   FiEye,
   FiEyeOff,
@@ -26,7 +24,6 @@ export interface AgentLocalState {
   model: string;
   apiKey: string;
   isSaving: boolean;
-  statusMsg?: string;
 }
 
 interface AgentOverridesSectionProps {
@@ -240,13 +237,6 @@ export function AgentOverridesSection({
                     </button>
                   </div>
                 </form>
-              )}
-
-              {agState.statusMsg && (
-                <div className={`agent-status-msg ${agState.statusMsg.startsWith('Error') ? 'error' : 'success'}`}>
-                  {agState.statusMsg.startsWith('Error') ? <FiAlertTriangle size={13} /> : <FiCheck size={13} />}
-                  <span>{agState.statusMsg}</span>
-                </div>
               )}
             </div>
           );

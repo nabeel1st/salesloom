@@ -17,6 +17,8 @@ interface BaseOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: Tone;
+  /** A link on the left of the buttons (e.g. "View all"): closes the dialog as cancelled, then runs `onSelect`. */
+  link?: { label: string; onSelect: () => void };
 }
 
 export interface TextOptions extends BaseOptions {
@@ -130,6 +132,11 @@ function DialogCard({ request, onClose }: { request: Request; onClose: (value: b
             </div>
           )}
           <div className="app-dialog-actions">
+            {options.link && (
+              <button type="button" className="app-dialog-link" onClick={() => { cancel(); options.link?.onSelect(); }}>
+                {options.link.label}
+              </button>
+            )}
             <button type="button" className="app-dialog-btn secondary" onClick={cancel}>{options.cancelLabel || 'Cancel'}</button>
             <button type="submit" ref={confirmRef} className={`app-dialog-btn ${tone === 'danger' ? 'danger' : 'primary'}`}>
               {options.confirmLabel || (text ? 'Save' : 'Confirm')}

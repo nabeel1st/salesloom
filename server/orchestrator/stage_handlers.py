@@ -20,7 +20,6 @@ class StageExecutionContext:
     artifacts_abs: Path
     sm: StateManager
     state: WorkspaceState
-    use_openclaw: bool
     usage_acc: Dict[str, Any]
 
 
@@ -34,25 +33,8 @@ def _run_qualification(runner: OrchestratorRunner, ctx: StageExecutionContext) -
         if not has_inputs:
             raise ValueError("Cannot run QUALIFICATION: no solicitation files or cached pages found in workspace.")
 
-    has_custom_invoker = (
-        getattr(runner._invoke_openclaw_agent, "__func__", None)
-        is not type(runner)._invoke_openclaw_agent
-    )
-    engine = QualificationEngine(
-        root_dir=runner.root_dir,
-        groq_client=runner.groq_client,
-        driver="openclaw" if ctx.use_openclaw else "groq-direct",
-        openclaw_agent_id=runner.agent_ids["qualifier"],
-        openclaw_invoker=runner._invoke_openclaw_agent if has_custom_invoker else None,
-    )
-    res = engine.run(
-        ctx.rfp_id,
-        state_manager=ctx.sm,
-        state=ctx.state,
-        usage_acc=ctx.usage_acc,
-    )
-    if getattr(res, "model_used", None):
-        ctx.usage_acc["model"] = res.model_used
+    engine = QualificationEngine(root_dir=runner.root_dir, groq_client=runner.groq_client)
+    res = engine.run(ctx.rfp_id, state_manager=ctx.sm, state=ctx.state, usage_acc=ctx.usage_acc)
     return list(res.artifacts_written)
 
 

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional
@@ -23,29 +24,24 @@ _DEVICE_INFO_CACHE: Optional[Dict[str, Any]] = None
 
 
 def detect_compute_device() -> Dict[str, Any]:
-    """Detects CPU core count and whether CUDA GPU acceleration is available (cached)."""
+    """CPU core count and whether this process uses a CUDA GPU. Torch is asked only once something else has loaded it
+    (the search models): importing it just to look takes seconds and hundreds of MB, and a process without torch
+    runs on the CPU anyway. Cached once torch has answered."""
     global _DEVICE_INFO_CACHE
     if _DEVICE_INFO_CACHE is not None:
         return dict(_DEVICE_INFO_CACHE)
 
-    cpu_cores = int(os.cpu_count() or 1)
-    device = "cpu"
-    gpu_name: Optional[str] = None
+    info: Dict[str, Any] = {"device": "cpu", "cpu_cores": int(os.cpu_count() or 1), "gpu_name": None}
+    torch = sys.modules.get("torch")
+    if torch is None:
+        return info
     try:
-        import torch  # type: ignore
-
         if torch.cuda.is_available():
-            device = "cuda"
-            gpu_name = torch.cuda.get_device_name(0)
+            info.update(device="cuda", gpu_name=torch.cuda.get_device_name(0))
     except Exception:
         pass
-
-    _DEVICE_INFO_CACHE = {
-        "device": device,
-        "cpu_cores": cpu_cores,
-        "gpu_name": gpu_name,
-    }
-    return dict(_DEVICE_INFO_CACHE)
+    _DEVICE_INFO_CACHE = info
+    return dict(info)
 
 
 def sample_resource_snapshot() -> Dict[str, Any]:

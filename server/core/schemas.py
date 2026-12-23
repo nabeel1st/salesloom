@@ -154,8 +154,13 @@ class RequirementItem(BaseModel):
     req_id: str
     category: str = "General"
     priority: RequirementPriority = RequirementPriority.MANDATORY
+    # MANDATORY only: True = eligibility gate (pass/fail: the bid is rejected without it), False = mandatory scope
+    # (technical / service requirement). None in reports written before gates existed: every MANDATORY item is a gate.
+    gate: Optional[bool] = None
     requirement_text: str
     rfp_quote: Optional[str] = None      # the RFP's own words (checked against the RFP when shown)
+    quote_match: Optional[str] = None    # verified (found word for word) | closest (the RFP's nearest sentence: check it)
+    found_by: Optional[str] = None       # extraction | completeness_check (added by the second look at uncovered lines)
     description: Optional[str] = None    # plain-English explanation of what is asked
     rfp_citation: str
     status: TrafficLight = TrafficLight.YELLOW

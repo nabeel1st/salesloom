@@ -53,9 +53,25 @@ export interface RfpClause {
   source?: RfpSource;
 }
 
+/** One RFP evaluation criterion and our marks on it from the company profile as it stands. */
+export interface EvaluationCriterion {
+  criteria: string;
+  /** the RFP's marks as written, e.g. '20' or 'Mandatory' */
+  marks?: string;
+  requirement?: string;
+  rfp_citation?: string;
+  fit_status?: 'GREEN' | 'YELLOW' | 'RED';
+  /** newer reports: numeric marks (null = pass/fail), our marks and what decides them */
+  max_marks?: number | null;
+  score?: number | null;
+  score_unsure?: boolean;
+  scored_by?: 'facts' | 'evidence' | 'proposal' | 'pass_fail';
+  basis?: string;
+  action_needed?: string;
+}
+
 export interface QualificationData {
   rfp_id: string;
-  overview_markdown: string;
   human_remarks?: string;
   rechecked?: boolean;
   recommendation?: string;
@@ -76,6 +92,12 @@ export interface QualificationData {
       verdict_rationale?: string;
       historical_archive_warning?: string | null;
       scope_and_commercial_summary?: string;
+      /** older reports only: 2-3 plain sentences on the scope (newer reports use executive_summary) */
+      scope_summary?: string;
+      /** main goods / systems / services with their quantities */
+      major_items?: Array<{ item: string; quantity?: string }>;
+      /** next step per key fact (key = opportunity_snapshot key), with the owning team */
+      fact_actions?: Record<string, { action: string; owner?: string }>;
       opportunity_snapshot?: {
         procuring_agency?: string;
         tender_no?: string;
@@ -91,10 +113,18 @@ export interface QualificationData {
         bid_security_submission?: string;
         pre_bid_meeting?: string;
         joint_venture?: string;
+        clarification_deadline?: string;
+        bid_validity?: string;
+        delivery_timeline?: string;
+        warranty?: string;
+        payment_terms?: string;
+        site_visit?: string;
+        bidding_procedure?: string;
       };
       /** where each snapshot fact above was read from in the RFP (code-found, verbatim) */
       snapshot_sources?: Record<string, RfpSource>;
       clauses?: RfpClause[];
+      evaluation_criteria?: EvaluationCriterion[];
       critical_gaps_and_remediation?: Array<{
         gap_title?: string;
         kind?: 'blocker' | 'action' | 'risk' | 'decision';

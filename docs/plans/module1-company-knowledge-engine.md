@@ -132,7 +132,7 @@ engines/knowledge/
 ├── facts.py                     # typed facts + local evaluation + fact catalog                                 ~175
 ├── build.py                     # atomic versioned build (incl. company profile) + serving                      ~215
 ├── suggestions.py               # Gate 1 suggestions -> admin approval -> new pack version                      ~100
-└── bench.py                     # search benchmark on labeled queries                                           ~70
+└── (bench → benchmarks/knowledge_search.py)  # search benchmark on labeled queries                                           ~70
 server/shared/search.py          # generic hybrid search (company cards now, RFP text in P5)                    ~170
 server/api/routes/company.py     # /api/company routes, permission-guarded                                       ~95
 server/core/permissions.yaml     # role -> actions (+ permissions.py, deps.require_permission)

@@ -14,7 +14,8 @@ from engines.proposal.citations import Citations, clean_brief, requirement_citat
 from engines.proposal.retrieval import PROFILE
 from engines.proposal.store import Ai, Store, config, normalize, now_iso, overlap, prompt
 
-KINDS = ("written", "compliance_table", "price_table")
+KINDS = ("written", "compliance_table", "price_table", "diagrams")
+AI_KINDS = ("written", "diagrams")   # sections the AI writes; the others are built by code from data
 WRITTEN_TYPES = ("eligibility", "technical", "functional", "sla", "deliverable", "staffing", "legal", "evaluation")
 
 EMPTY_INPUTS: Dict[str, Any] = {
@@ -28,6 +29,12 @@ EMPTY_INPUTS: Dict[str, Any] = {
     "answers": {},
     "deferred": {},
 }
+
+
+def section_number(section: Dict[str, Any], plan: Dict[str, Any]) -> int:
+    """The section's number in its document, as the exported file numbers it (0 when it is not in the plan)."""
+    own = [s["id"] for s in plan["sections"] if s["document"] == section["document"]]
+    return own.index(section["id"]) + 1 if section["id"] in own else 0
 
 
 def _document_set(package: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -115,7 +122,15 @@ def _inputs_needed(package: Dict[str, Any], matrix: Dict[str, Any], sections: Li
     reqs = {r["id"]: r for r in package["requirements"]}
     for row in matrix["rows"]:
         req = reqs.get(row["requirement_id"])
-        if req and row["support"] == "gap" and req["priority"] != "desirable":
+        if not req or req["priority"] == "desirable":
+            continue
+        if row.get("needs") == "proof":  # an eligibility requirement about the bidder, not confirmed at Gate 1
+            needed.append({"id": f"proof:{req['id']}", "kind": "proof", "required": False, "requirement_id": req["id"],
+                           "question": f"Attach proof: {req['text'][:200]}"})
+        elif row.get("needs") == "attachment":
+            needed.append({"id": f"attachment:{req['id']}", "kind": "attachment", "required": False,
+                           "requirement_id": req["id"], "question": f"Prepare and attach: {req['text'][:200]}"})
+        elif row["support"] == "gap":
             needed.append({"id": f"answer:{req['id']}", "kind": "answer", "required": False, "requirement_id": req["id"],
                            "question": f"No company evidence found. How will we meet: {req['text'][:200]}"})
     return needed
@@ -210,7 +225,7 @@ def _new_id(document: str, old: Dict[str, Any], new: List[Dict[str, Any]]) -> st
 def _mark_stale(store: Store, plan: Dict[str, Any]) -> None:
     """A changed brief makes written sections out of date."""
     for section in store.sections(plan):
-        if section.get("kind") == "written" and section.get("state") in ("draft", "approved", "edited"):
+        if section.get("kind") in AI_KINDS and section.get("state") in ("draft", "approved", "edited"):
             section["state"] = "stale"
             store.save_section(section, author="system", reason="brief changed")
 

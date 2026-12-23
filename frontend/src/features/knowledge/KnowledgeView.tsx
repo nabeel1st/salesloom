@@ -1,35 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FiAlertCircle, FiBookOpen, FiCheck, FiClock, FiLoader, FiRefreshCw, FiUpload, FiX } from 'react-icons/fi';
+import { FiAlertCircle, FiMessageSquare, FiMoreHorizontal, FiRefreshCw, FiUpload, FiUploadCloud } from 'react-icons/fi';
+import { toast } from '../../shared/ui/Toast';
 import {
-  approveSuggestion,
   askKnowledgeBase,
   fetchBuildStatus,
-  fetchHealth,
-  fetchSuggestions,
+  fetchLibrary,
   knowledgeErrorText,
+  publishChanges,
   rebuildKnowledge,
-  rejectSuggestion,
   uploadPack,
   type BuildStatus,
-  type HealthReport,
-  type PackChange,
-  type Suggestion,
+  type LibraryOverview,
 } from '../../api/knowledgeApi';
-import { askText } from '../../shared/ui/Dialog';
-import { IconTile } from '../../shared/ui/IconTile';
+import { askConfirm } from '../../shared/ui/Dialog';
+import { PageHeader } from '../../shared/ui/PageHeader';
 import { formatDateTime } from '../../shared/utils/formatting';
 import { KnowledgeChatPanel, type KbChatMessage } from './KnowledgeChatPanel';
+import { KnowledgeLibrary } from './KnowledgeLibrary';
+import { KnowledgeReview } from './KnowledgeReview';
 
-const HEALTH_BADGE: Record<string, string> = { ok: 'synced', info: 'synced', warning: 'pending', critical: 'failed' };
+/**
+ * Company Knowledge (admin). Two places:
+ *  - Library: the records by category (certificates, projects, people & CVs, ...), each with its proof files;
+ *    only what can cost a bid is flagged (expired, expiring, before an open tender's deadline).
+ *  - Review: requests from the bid team and the unpublished changes, in one queue that ends with Publish.
+ * Ask (chat over the knowledge) opens beside the page. Every edit is a draft until Publish, which saves one new
+ * version and rebuilds company knowledge once.
+ */
 
-/** Company knowledge (admin): build status, data health, the Gate 1 suggestions queue, pack upload and chat. */
-export function KnowledgeView() {
+type Tab = 'library' | 'review';
+
+export function KnowledgeView({ onRequestsChanged }: { onRequestsChanged?: () => void } = {}) {
+  const [tab, setTab] = useState<Tab>('library');
+  const [category, setCategory] = useState('certificates');
+  const [overview, setOverview] = useState<LibraryOverview | null>(null);
   const [status, setStatus] = useState<BuildStatus | null>(null);
-  const [health, setHealth] = useState<HealthReport | null>(null);
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
   const packInput = useRef<HTMLInputElement | null>(null);
 
   const [chatInput, setChatInput] = useState('');
@@ -37,94 +47,61 @@ export function KnowledgeView() {
   const [chatMessages, setChatMessages] = useState<KbChatMessage[]>([]);
 
   const load = useCallback(async () => {
-    setError(null);
     try {
-      const nextStatus = await fetchBuildStatus();
-      setStatus(nextStatus);
-      setSuggestions(await fetchSuggestions('pending'));
-      setHealth(nextStatus.current ? await fetchHealth() : null);
+      setStatus(await fetchBuildStatus());
+      setOverview(await fetchLibrary());
+      setError(null);
     } catch (err) {
       setError(knowledgeErrorText(err));
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => { void load(); }, [load]);
+
+  // action results are toasts; `error` stays for a page that cannot load
+  const changed = (message: string) => {
+    toast.success(message);
+    setRefreshKey((k) => k + 1);
     void load();
-  }, [load]);
+    onRequestsChanged?.(); // the sidebar's request counter
+  };
 
   const run = async (label: string, action: () => Promise<string>) => {
     setBusy(label);
-    setError(null);
-    setNotice(null);
     try {
-      setNotice(await action());
-      await load();
+      changed(await action());
     } catch (err) {
-      setError(knowledgeErrorText(err));
+      toast.error(knowledgeErrorText(err));
     } finally {
       setBusy(null);
     }
   };
 
-  const handleRebuild = () =>
-    run('rebuild', async () => {
-      const result = await rebuildKnowledge(true);
-      return result.status === 'built' ? 'Company knowledge rebuilt.' : `Build ${String(result.status)}.`;
-    });
-
-  const handleUploadPack = (file: File | undefined) => {
-    if (!file) return;
-    void run('upload', async () => {
-      const result = await uploadPack(file);
-      return `Pack v${result.pack_version} saved and company knowledge rebuilt.`;
-    });
-  };
-
-  const handleApprove = async (suggestion: Suggestion) => {
-    let changes: PackChange[] = [];
-    if (!suggestion.changes.length && !suggestion.attachments.length) {
-      const raw = await askText({
-        title: `Approve suggestion ${suggestion.id}`,
-        message: 'This answer has no structured change yet. Enter the change to apply to the company data pack as JSON (one change, or a list of changes).',
-        label: 'Pack change (JSON)',
-        placeholder: '{"op": "add", "path": "/registrations/-", "value": {...}}',
-        multiline: true,
-        monospace: true,
-        required: true,
-        hint: 'Press Ctrl+Enter to approve.',
-        confirmLabel: 'Approve and apply',
-      });
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw) as PackChange | PackChange[];
-        changes = Array.isArray(parsed) ? parsed : [parsed];
-      } catch {
-        setError('That is not valid JSON.');
-        return;
-      }
-    }
-    void run(suggestion.id, async () => {
-      const result = await approveSuggestion(suggestion.id, changes);
+  const publish = async () => {
+    const count = overview?.draft.length || 0;
+    if (!(await askConfirm({
+      title: `Publish ${count} ${count === 1 ? 'change' : 'changes'}?`,
+      message: 'They are saved as one new version of the company data (the previous version is kept) and company knowledge is rebuilt. Open bids are re-checked.',
+      confirmLabel: 'Publish',
+    }))) return;
+    await run('publish', async () => {
+      const result = await publishChanges();
       const rechecked = (result.build.bids_rechecked || []).filter((b) => b.changed?.length).length;
-      return `Suggestion ${suggestion.id} approved; the pack was updated and knowledge rebuilt` +
+      return `Published ${result.published} change(s) as version ${result.pack_version}` +
         (rechecked ? `; ${rechecked} open bid(s) re-checked with changed results.` : '.');
     });
   };
 
-  const handleReject = async (suggestion: Suggestion) => {
-    const reason = await askText({
-      title: `Reject suggestion ${suggestion.id}?`,
-      message: 'The company data pack is not changed. The reason is kept with the suggestion.',
-      label: 'Reason',
-      placeholder: 'e.g. The certificate has expired',
-      required: true,
-      confirmLabel: 'Reject suggestion',
-      tone: 'danger',
-    });
-    if (!reason?.trim()) return;
-    void run(suggestion.id, async () => {
-      await rejectSuggestion(suggestion.id, reason.trim());
-      return `Suggestion ${suggestion.id} rejected.`;
+  const rebuild = () => run('rebuild', async () => {
+    const result = await rebuildKnowledge(true);
+    return result.status === 'built' ? 'Company knowledge rebuilt.' : `Build ${String(result.status)}.`;
+  });
+
+  const upload = (file: File | undefined) => {
+    if (!file) return;
+    void run('upload', async () => {
+      const result = await uploadPack(file);
+      return `Company data version ${result.pack_version} uploaded and company knowledge rebuilt.`;
     });
   };
 
@@ -137,164 +114,100 @@ export function KnowledgeView() {
     setIsSendingChat(true);
     try {
       const res = await askKnowledgeBase(question, 5, history);
-      setChatMessages((prev) => [
-        ...prev,
-        { id: `kb_a_${Date.now()}`, role: 'assistant', content: res.answer, answerMode: res.answer_mode, citations: res.results },
-      ]);
+      setChatMessages((prev) => [...prev, {
+        id: `kb_a_${Date.now()}`, role: 'assistant', content: res.answer, answerMode: res.answer_mode, citations: res.results,
+      }]);
     } catch (err) {
-      setError(knowledgeErrorText(err));
+      toast.error(knowledgeErrorText(err));
     } finally {
       setIsSendingChat(false);
     }
   };
 
   const current = status?.current;
-  const healthStatus = health?.status || current?.health.status || 'ok';
-  const lastFailure = status?.history.find((h) => h.status === 'failed');
+  const draftCount = overview?.draft.length || 0;
+  const reviewCount = (overview?.requests_pending || 0) + draftCount;
+  const lastFailure = status?.history[0]?.status === 'failed' ? status.history[0] : null;
 
   return (
-    <div className="kb-page-container">
-      <header className="kb-header">
-        <div className="kb-header-left">
-          <IconTile size="lg"><FiBookOpen size={19} /></IconTile>
-          <div>
-            <div className="kb-header-title-row">
-              <h2>Company Knowledge</h2>
-              {current ? (
-                <span className={`kb-status-badge ${HEALTH_BADGE[healthStatus] || 'pending'}`}>Data health: {healthStatus}</span>
-              ) : (
-                <span className="kb-status-badge pending">Not built</span>
-              )}
-              {current && (
-                <span className="kb-last-updated-pill" title="Last build">
-                  <FiClock size={11} />
-                  <span>Built {formatDateTime(current.built_at)}</span>
-                </span>
-              )}
-            </div>
-            <p className="kb-header-sub">
-              {current
-                ? `Pack v${current.pack_version} • ${suggestions.length} pending suggestion${suggestions.length === 1 ? '' : 's'}`
-                  + (current.degraded ? ' • keyword search only (models unavailable)' : '')
-                : 'Upload the company data pack (company_pack.json) to build company knowledge.'}
-            </p>
-          </div>
-        </div>
-
-        <div className="kb-header-actions">
-          <input
-            ref={packInput}
-            type="file"
-            accept=".json,application/json"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              handleUploadPack(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-          <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy)} onClick={() => packInput.current?.click()}>
-            {busy === 'upload' ? <FiLoader size={13} className="spin-icon" /> : <FiUpload size={13} />}
-            <span>Upload Pack</span>
-          </button>
-          <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy) || !current} onClick={() => void handleRebuild()}>
-            {busy === 'rebuild' ? <FiLoader size={13} className="spin-icon" /> : <FiRefreshCw size={13} />}
-            <span>Rebuild</span>
-          </button>
-        </div>
-      </header>
-
-      <div className="kb-scroll-body">
-        <div className="kb-content-inner">
-          {error && (
-            <div className="kb-sync-feedback-bar is-error" role="alert">
-              <FiAlertCircle size={15} /> <span>{error}</span>
-            </div>
-          )}
-          {notice && (
-            <div className="kb-sync-feedback-bar is-success" role="status">
-              <FiCheck size={15} /> <span>{notice}</span>
-            </div>
-          )}
-          {lastFailure && lastFailure === status?.history[0] && (
-            <div className="kb-sync-feedback-bar is-error" role="alert">
-              <FiAlertCircle size={15} />
-              <span>The last build failed; the previous build is still in use. {(lastFailure.errors || []).slice(0, 2).join('; ')}</span>
-            </div>
-          )}
-
-          {health && (
-            <section className="kb-card">
-              <div className="kb-card-header">
-                <div>
-                  <div className="kb-card-title">Data health</div>
-                  <p className="kb-card-sub">
-                    Checked {health.checked_on}: {health.counts.critical} critical, {health.counts.warning} warnings. Requirements that depend
-                    on missing data are shown as YELLOW at Gate 1, never as a false GREEN.
-                  </p>
-                </div>
-              </div>
-              <div className="kb-citations-stack">
-                {health.issues.length === 0 && <p className="kb-card-sub">No issues found.</p>}
-                {health.issues.map((issue) => (
-                  <div key={`${issue.pointer}-${issue.rule}-${issue.message}`} className="kb-hit-card">
-                    <div className="kb-hit-top">
-                      <span className="kb-hit-source">{issue.severity.toUpperCase()} • {issue.pointer}</span>
-                      <span className="surface-row-meta">{issue.rule}</span>
+    <div className="wf-shell">
+      <div className="wf-body">
+        <div className="wf-inner">
+          <PageHeader
+            title="Company Knowledge"
+            subtitle={current
+              ? `Version ${current.pack_version} · updated ${formatDateTime(current.built_at)}${current.degraded ? ' · keyword search only' : ''}`
+              : 'Upload the company data to start.'}
+            actions={
+              <>
+                <button type="button" className="wf-btn secondary" onClick={() => setAskOpen(true)} disabled={!current}>
+                  <FiMessageSquare size={13} /><span>Ask</span>
+                </button>
+                {draftCount > 0 && tab === 'library' && ( // the Review tab has its own Publish under the changes
+                  <button type="button" className="wf-btn primary" disabled={Boolean(busy)} onClick={() => void publish()}>
+                    <FiUploadCloud size={13} /><span>{busy === 'publish' ? 'Publishing…' : `Publish ${draftCount} ${draftCount === 1 ? 'change' : 'changes'}`}</span>
+                  </button>
+                )}
+                <div className="kn-menu">
+                  <button type="button" className="wf-btn secondary kn-icon-only" aria-haspopup="menu" aria-expanded={menuOpen}
+                    aria-label="More actions" title="More actions"
+                    onClick={() => setMenuOpen((v) => !v)} disabled={Boolean(busy)}>
+                    <FiMoreHorizontal size={15} />
+                  </button>
+                  {menuOpen && (
+                    <div className="kn-menu-list" role="menu" onMouseLeave={() => setMenuOpen(false)}>
+                      <button type="button" role="menuitem" disabled={!current} onClick={() => { setMenuOpen(false); void rebuild(); }}>
+                        <FiRefreshCw size={13} /> Rebuild company knowledge
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); packInput.current?.click(); }}>
+                        <FiUpload size={13} /> Upload company data file
+                      </button>
                     </div>
-                    <p className="kb-hit-snippet">{issue.message}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
+                  )}
+                </div>
+                <input ref={packInput} type="file" accept=".json,application/json" hidden
+                  onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
+              </>
+            }
+          />
+
+          <nav className="wf-dtabs" role="tablist" aria-label="Company knowledge views">
+            {([['library', 'Library', 0], ['review', 'Review', reviewCount]] as Array<[Tab, string, number]>).map(([id, label, count]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id}
+                className={`wf-dtab ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
+                {label}
+                {count > 0 && <span className="wf-dtab-count">{count}</span>}
+              </button>
+            ))}
+          </nav>
+
+          {error && <div className="kn-alert error" role="alert"><FiAlertCircle size={14} /><span>{error}</span></div>}
+          {lastFailure && (
+            <div className="kn-alert error" role="alert">
+              <FiAlertCircle size={14} />
+              <span>The last update failed; the previous version is still in use. {(lastFailure.errors || []).slice(0, 2).join('; ')}</span>
+            </div>
           )}
 
-          <section className="kb-card">
-            <div className="kb-card-header">
-              <div>
-                <div className="kb-card-title">Suggested updates ({suggestions.length})</div>
-                <p className="kb-card-sub">
-                  Gate 1 answers that the bid team marked as company knowledge. Nothing changes until you approve; approving saves a new
-                  pack version and rebuilds.
-                </p>
-              </div>
+          {!overview ? (
+            <div className="kn-empty">{error ? '' : 'Loading…'}</div>
+          ) : (
+            <div className="kn-tab-body">
+              {tab === 'library' ? (
+                <KnowledgeLibrary overview={overview} selected={category} onSelect={setCategory}
+                  refreshKey={refreshKey} onChanged={changed} />
+              ) : (
+                <KnowledgeReview overview={overview} busy={Boolean(busy)} onPublish={() => void publish()}
+                  onChanged={changed} />
+              )}
             </div>
-            <div className="kb-citations-stack">
-              {suggestions.length === 0 && <p className="kb-card-sub">No pending suggestions.</p>}
-              {suggestions.map((s) => (
-                <div key={s.id} className="kb-hit-card">
-                  <div className="kb-hit-top">
-                    <span className="kb-hit-source">
-                      {s.id} • {s.rfp_id || 'manual'} {s.requirement ? `• ${s.requirement}` : ''}
-                    </span>
-                    <span className="surface-row-meta">{s.author} • {formatDateTime(s.created_at)}</span>
-                  </div>
-                  {s.note && <p className="kb-hit-snippet">{s.note}</p>}
-                  {s.changes.map((c, i) => (
-                    <pre key={`${s.id}-c${i}`} className="kb-hit-snippet" style={{ whiteSpace: 'pre-wrap' }}>
-                      {`${c.op} ${c.path}\nnow: ${JSON.stringify(s.current_values?.[i] ?? null)}\nnew: ${JSON.stringify(c.value)}`}
-                    </pre>
-                  ))}
-                  {s.attachments.map((a) => (
-                    <p key={`${s.id}-${a.ref}`} className="kb-hit-snippet">
-                      Attached {a.ref}: {a.file_name} ({String(a.record.category ?? 'evidence')}, {String(a.record.sensitivity ?? '')})
-                    </p>
-                  ))}
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button type="button" className="kb-btn kb-btn-primary" disabled={Boolean(busy)} onClick={() => void handleApprove(s)}>
-                      {busy === s.id ? <FiLoader size={13} className="spin-icon" /> : <FiCheck size={13} />}
-                      <span>Approve</span>
-                    </button>
-                    <button type="button" className="kb-btn kb-btn-secondary" disabled={Boolean(busy)} onClick={() => void handleReject(s)}>
-                      <FiX size={13} />
-                      <span>Reject</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
+          )}
+        </div>
+      </div>
 
-          {current && (
+      {askOpen && (
+        <div className="kn-drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setAskOpen(false); }}>
+          <aside className="kn-drawer kn-ask" role="dialog" aria-modal="true" aria-label="Ask company knowledge">
             <KnowledgeChatPanel
               messages={chatMessages}
               chatInput={chatInput}
@@ -302,10 +215,11 @@ export function KnowledgeView() {
               onInputChange={setChatInput}
               onSendQuestion={(q) => void sendChatQuestion(q)}
               onClearChat={() => setChatMessages([])}
+              onClose={() => setAskOpen(false)}
             />
-          )}
+          </aside>
         </div>
-      </div>
+      )}
     </div>
   );
 }

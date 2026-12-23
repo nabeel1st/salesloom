@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import time
@@ -50,11 +51,28 @@ def read_json_safe(path: Path, default: Any = None) -> Any:
         return default
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # libyaml when installed: same result, much faster
+_YAML_CACHE: Dict[str, tuple] = {}
+
+
+def file_stamp(path: Path) -> tuple:
+    """(modified time in ns, size): changes whenever the file is rewritten; the key for the read caches here."""
+    stat = Path(path).stat()
+    return stat.st_mtime_ns, stat.st_size
+
+
 def load_yaml_safe(path: Path) -> Dict[str, Any]:
-    """Loads a YAML mapping from disk, returning {} if absent or empty."""
+    """Loads a YAML mapping from disk, returning {} if absent or empty. Parsed once per version of the file (config
+    files are read on every request); each caller gets its own copy, so changing it never changes the cache."""
+    path = Path(path)
     if not path.is_file():
         return {}
-    return yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
+    key, stamp = str(path.resolve()), file_stamp(path)
+    cached = _YAML_CACHE.get(key)
+    if cached is None or cached[0] != stamp:
+        data = yaml.load(path.read_text(encoding="utf-8-sig"), Loader=_YAML_LOADER) or {}
+        cached = _YAML_CACHE[key] = (stamp, data)
+    return copy.deepcopy(cached[1])
 
 
 def mask_secret(val: str) -> str:

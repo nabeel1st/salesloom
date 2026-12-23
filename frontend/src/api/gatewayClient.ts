@@ -40,6 +40,23 @@ export function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** Downloads a file from the API (signed in) and saves it on the user's computer under `fileName`. */
+export async function downloadFile(path: string, fileName: string): Promise<void> {
+  const res = await fetch(`${config.apiBaseUrl}${path}`, { headers: authHeaders() });
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.json())?.detail || ''; } catch { /* not JSON */ }
+    throw new Error(detail || `Download failed (${res.status}).`);
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(link.href);
+}
+
 export async function gatewayRequest<T = unknown>(
   path: string,
   options: RequestOptions = {},

@@ -1,19 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  FiAlertCircle,
-  FiArrowLeft,
   FiArrowRight,
   FiCheck,
   FiCheckCircle,
   FiClock,
-  FiCopy,
-  FiDownload,
   FiFileText,
   FiFolderPlus,
   FiLayers,
   FiLock,
-  FiMaximize2,
   FiPlay,
   FiRefreshCw,
   FiSearch,
@@ -22,7 +17,9 @@ import {
   FiX,
   FiXCircle,
 } from 'react-icons/fi';
+import { toast } from '../../shared/ui/Toast';
 import type { Project } from '../workspace/project.types';
+import { Modal } from '../../shared/ui/Modal';
 import { PageHeader } from '../../shared/ui/PageHeader';
 import { StatCard } from '../../shared/ui/StatCard';
 import type { ActivityEvent, ChatConversation, ChatMessage } from '../chat/chat.types';
@@ -44,26 +41,19 @@ import {
   type QualificationData,
 } from '../../api/bidsApi';
 import { runProposalStage } from '../../api/proposalApi';
-import { TrafficLightMatrix, type TrafficLightRequirement } from './TrafficLightMatrix';
+import { askConfirm } from '../../shared/ui/Dialog';
+import { ScopeSummary, TrafficLightMatrix, levelOf, type TrafficLightRequirement } from './TrafficLightMatrix';
 import { ArtifactsView } from './ArtifactsView';
 import { ImportProjectModal } from '../workspace/ImportProjectModal';
-import { QualifyProgress, useQualifyJob } from './QualifyProgress';
-import { SourceCite } from './SourceCite';
+import { QualifyProgress, QualifyingCard, QualifyingStrip, jobRfpId, qualifyOutcome, useQualifyJob } from './QualifyProgress';
+import { CitationsToggle, SourceCite, useShowCitations } from './SourceCite';
 import { ClausesPanel } from './ClausesPanel';
+import { EvaluationPanel } from './EvaluationPanel';
 import type { RfpSource } from '../../api/bidsApi';
+import type { RunningProposalJob } from '../../api/proposalApi';
+import { ProposalJobStrip } from '../proposals/ProposalProgress';
 
-/** Gate 1 gaps by kind: only a blocker stops the bid. */
-const GAP_KINDS = ['blocker', 'action', 'decision', 'risk'] as const;
-const GAP_KIND_LABEL: Record<string, string> = { blocker: 'Blocker', action: 'Action', decision: 'Decision', risk: 'Risk' };
-const GAP_KIND_HELP: Record<string, string> = {
-  blocker: 'The bid would be rejected unless this is fixed',
-  action: 'A task to complete before submission',
-  decision: 'A choice the bid team must make',
-  risk: 'Could cost marks or cause trouble later',
-};
-import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
-import './workflow.css';
 
 export interface WorkflowViewProps {
   project: Project | null;
@@ -85,8 +75,57 @@ export interface WorkflowViewProps {
   onViewModeChange?: (mode: 'directory' | 'detail') => void;
   /** Opens the bid's proposal on the Proposals page. */
   onOpenProposal?: (rfpId: string) => void;
+  /** Proposal jobs running in the background (watched app-wide): shown as strips so they stay visible here. */
+  proposalJobs?: RunningProposalJob[];
   approvalCard?: ReactNode;
   isLoading?: boolean;
+}
+
+const SHOWN_OPEN_ITEMS = 4;
+
+/** The Conditional-Go confirmation: the eligibility items (tests of the bidder) still to prove come first; scope,
+ *  submission and commercial items are counted but never block (they are flagged in the proposal). */
+function ConditionalGoSummary({ requirements }: { requirements: TrafficLightRequirement[] }) {
+  const open = requirements.filter((r) => r.priority === 'MANDATORY' && r.status !== 'GREEN');
+  const eligibility = open.filter((r) => levelOf(r) === 'ELIGIBILITY');
+  const scope = open.filter((r) => levelOf(r) === 'SCOPE');
+  const listed = (eligibility.length ? eligibility : scope)
+    .slice()
+    .sort((a, b) => Number(b.status === 'RED') - Number(a.status === 'RED'));
+  const notMet = open.filter((r) => r.status === 'RED').length;
+  const more = listed.length - SHOWN_OPEN_ITEMS;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  if (open.length === 0) {
+    return <p>Every mandatory requirement is confirmed. The proposal can start now.</p>;
+  }
+  return (
+    <>
+      <p>
+        The proposal can be drafted now. Before submission, confirm the items below: answer each one or attach proof,
+        then re-assess the tender.
+      </p>
+      <div className="app-dialog-chips">
+        {notMet > 0 && <span className="app-dialog-chip"><span className="app-dialog-dot red" />{notMet} not met</span>}
+        {eligibility.length > 0 && <span className="app-dialog-chip">{plural(eligibility.length, 'eligibility item')}</span>}
+        {scope.length > 0 && <span className="app-dialog-chip">{plural(scope.length, 'scope item')}</span>}
+      </div>
+      <ul className="app-dialog-list">
+        {listed.slice(0, SHOWN_OPEN_ITEMS).map((r) => (
+          <li key={r.req_id}>
+            <span className="app-dialog-id">{r.req_id}</span>
+            <span className="app-dialog-item">{r.requirement_text}</span>
+            {r.status === 'RED' && <span className="app-dialog-tag">Not met</span>}
+          </li>
+        ))}
+      </ul>
+      <p className="app-dialog-more">
+        {more > 0 && `+${more} more. `}
+        {eligibility.length > 0 && scope.length > 0
+          && 'Scope items are written into the proposal as commitments and flagged for review.'}
+      </p>
+    </>
+  );
 }
 
 export function WorkflowView({
@@ -103,6 +142,7 @@ export function WorkflowView({
   initialViewMode = 'directory',
   onViewModeChange,
   onOpenProposal,
+  proposalJobs = [],
 }: WorkflowViewProps) {
   const [bids, setBids] = useState<BidWorkspaceSummary[]>([]);
   const [selectedBidId, setSelectedBidId] = useState<string>(project?.id || '');
@@ -114,9 +154,7 @@ export function WorkflowView({
   const [isBusy, setIsBusy] = useState(false);
   const [humanNotes, setHumanNotes] = useState('');
   const [gapResolutions, setGapResolutions] = useState<Record<string, GapResolutionInput>>({});
-  const [copiedBrief, setCopiedBrief] = useState(false);
-  const [detailTab, setDetailTab] = useState<'overview' | 'requirements' | 'clauses' | 'report'>('overview');
-  const [showFullRationale, setShowFullRationale] = useState(false);
+  const [detailTab, setDetailTab] = useState<'overview' | 'requirements' | 'clauses'>('overview');
   const [activeTab, setActiveTab] = useState<'gate1' | 'deliverables'>(defaultTab);
   const [viewMode, setViewMode] = useState<'directory' | 'detail'>(initialViewMode);
   const [dirSearch, setDirSearch] = useState('');
@@ -125,17 +163,9 @@ export function WorkflowView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [isOverviewFullscreen, setIsOverviewFullscreen] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-
-  useEffect(() => {
-    if (!isOverviewFullscreen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOverviewFullscreen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOverviewFullscreen]);
+  // action results (ok / error) as site-wide toasts
+  const notifyResult = (result: { type: 'ok' | 'err'; text: string }) =>
+    (result.type === 'ok' ? toast.success : toast.error)(result.text);
 
   useEffect(() => {
     setActiveTab(defaultTab);
@@ -178,7 +208,7 @@ export function WorkflowView({
         setParsedSummary(null);
       }
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to load bid workspaces.' });
+      notifyResult({ type: 'err', text: err instanceof Error ? err.message : 'Failed to load bid workspaces.' });
     } finally {
       setIsLoading(false);
     }
@@ -192,7 +222,6 @@ export function WorkflowView({
   const handleSelectBid = async (id: string) => {
     setSelectedBidId(id);
     onSelectProject?.(id);
-    setFeedback(null);
     await loadBidsAndSelection(id);
   };
 
@@ -206,12 +235,10 @@ export function WorkflowView({
   const handleBackToDirectory = () => {
     setViewMode('directory');
     onViewModeChange?.('directory');
-    setFeedback(null);
   };
 
   const handleDeleteBid = async (rfpId: string) => {
     setDeletingId(rfpId);
-    setFeedback(null);
     try {
       await deleteBidWorkspace(rfpId);
       setConfirmDeleteId(null);
@@ -223,10 +250,10 @@ export function WorkflowView({
         setParsedSummary(null);
       }
       onRefreshProjects?.();
-      setFeedback({ type: 'ok', text: `Deleted workspace "${rfpId}".` });
+      notifyResult({ type: 'ok', text: `Deleted workspace "${rfpId}".` });
       await loadBidsAndSelection();
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to delete workspace.' });
+      notifyResult({ type: 'err', text: err instanceof Error ? err.message : 'Failed to delete workspace.' });
     } finally {
       setDeletingId(null);
     }
@@ -289,14 +316,18 @@ export function WorkflowView({
     [bids, selectedBidId],
   );
 
-  // A qualification started from Tender Discovery is followed here, on the bid's own page; the results load when it ends.
-  const qualifyJob = useQualifyJob(selectedBidId, (job) => {
-    void loadBidsAndSelection(selectedBidId);
+  // A qualification started from Tender Discovery is followed here: a card in the list while it runs, and the progress
+  // panel on the bid's own page. The results load when it ends.
+  const promoteJob = useQualifyJob((job) => {
+    void loadBidsAndSelection(selectedBidId || undefined);
     onRefreshProjects?.();
-    if (job.status === 'completed') setFeedback({ type: 'ok', text: 'The qualification is ready to review.' });
-    else if (job.status === 'stopped') setFeedback({ type: 'ok', text: 'The qualification was stopped.' });
+    notifyResult(qualifyOutcome(job));
   });
+  const qualifyingId = promoteJob?.status === 'running' ? jobRfpId(promoteJob) : '';
+  const qualifyJob = promoteJob && selectedBidId && jobRfpId(promoteJob) === selectedBidId ? promoteJob : null;
   const qualifyRunning = qualifyJob?.status === 'running';
+  const [showCitations] = useShowCitations();  // one setting for key facts, requirements and clauses
+  const qualifyingNewBid = Boolean(qualifyingId) && !bids.some((b) => (b.rfp_id || b.id) === qualifyingId);
 
   const currentStage = normalizeStageId(
     String(statusData?.current_stage || activeBid?.current_stage || 'QUALIFICATION')
@@ -314,15 +345,13 @@ export function WorkflowView({
   ).toUpperCase();
   const riskAcknowledged = Boolean(statusData?.risk_acknowledged ?? activeBid?.risk_acknowledged);
   const isGateStage = Boolean(currentStageMeta?.isGate);
-  // the proposal starts only on GO: every mandatory requirement met (CONDITIONAL GO and NO-GO stay at Gate 1)
+  // GO and CONDITIONAL GO start the proposal (settings verdict.proposal_allowed_on); NO-GO stays at Gate 1
   const auditDone = Boolean(qualData?.qualification_json) && ['GO', 'CONDITIONAL GO', 'NO-GO'].includes(decision);
   const proposalLockReason = !auditDone
-    ? 'The qualification has not finished yet: the proposal starts after a GO verdict.'
+    ? 'The qualification has not finished yet: the proposal starts after the verdict.'
     : decision === 'NO-GO'
-      ? 'Locked: the verdict is NO-GO. A mandatory requirement is not met.'
-      : decision !== 'GO'
-        ? 'Locked until GO: resolve the open mandatory requirements (respond or attach proof), then re-assess.'
-        : '';
+      ? 'Locked: the verdict is NO-GO. An eligibility requirement about the bidder (registration, experience, turnover, certification) is not met.'
+      : '';
 
   const requirements: TrafficLightRequirement[] = useMemo(() => {
     const q = qualData?.qualification_json;
@@ -333,19 +362,18 @@ export function WorkflowView({
   const handleRunStage = async () => {
     if (!selectedBidId) return;
     setIsBusy(true);
-    setFeedback(null);
     try {
       if (currentStage === 'QUALIFICATION') {
         await runPipelineStage(selectedBidId);
       } else {
         // proposal stages can take minutes: run as a background job and poll
         await runProposalStage(selectedBidId, (job) =>
-          setFeedback({ type: 'ok', text: `Running ${job.stage || currentStageMeta.shortLabel}… this can take a few minutes.` }));
+          notifyResult({ type: 'ok', text: `Running ${job.stage || currentStageMeta.shortLabel}… this can take a few minutes.` }));
       }
-      setFeedback({ type: 'ok', text: `Stage execution completed for ${selectedBidId}.` });
+      notifyResult({ type: 'ok', text: `Stage execution completed for ${selectedBidId}.` });
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Stage run failed' });
+      notifyResult({ type: 'err', text: err instanceof Error ? err.message : 'Stage run failed' });
     } finally {
       setIsBusy(false);
     }
@@ -354,10 +382,9 @@ export function WorkflowView({
   const handleAdvance = async (forceOverride = false) => {
     if (!selectedBidId) return;
     setIsBusy(true);
-    setFeedback(null);
     try {
       await advanceGate(selectedBidId, forceOverride, humanNotes);
-      setFeedback({
+      notifyResult({
         type: 'ok',
         text: forceOverride
           ? `Gate overridden (RISK_ACKNOWLEDGED) and advanced for ${selectedBidId}.`
@@ -366,7 +393,7 @@ export function WorkflowView({
       setHumanNotes('');
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Gate advance failed' });
+      notifyResult({ type: 'err', text: err instanceof Error ? err.message : 'Gate advance failed' });
     } finally {
       setIsBusy(false);
     }
@@ -375,15 +402,23 @@ export function WorkflowView({
   /** Gate 1 -> proposal: lock the RFP, start the RFP analysis in the background and open the proposal. */
   const handleStartProposal = async () => {
     if (!selectedBidId) return;
+    if (decision === 'CONDITIONAL GO') {
+      const ok = await askConfirm({
+        title: 'Start the proposal on a Conditional Go?',
+        message: <ConditionalGoSummary requirements={requirements} />,
+        confirmLabel: 'Start proposal',
+        link: { label: 'View all', onSelect: () => setDetailTab('requirements') },
+      });
+      if (!ok) return;
+    }
     setIsBusy(true);
-    setFeedback(null);
     try {
       await advanceGate(selectedBidId, false, humanNotes);
       setHumanNotes(''); // passing Gate 1 starts the proposal generation on the server
       if (onOpenProposal) onOpenProposal(selectedBidId);
       else await loadBidsAndSelection(selectedBidId);
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Could not start the proposal' });
+      notifyResult({ type: 'err', text: err instanceof Error ? err.message : 'Could not start the proposal' });
     } finally {
       setIsBusy(false);
     }
@@ -392,13 +427,12 @@ export function WorkflowView({
   const handleEvidenceUpload = async (reqId: string, file: File) => {
     if (!selectedBidId) return;
     setIsBusy(true);
-    setFeedback(null);
     try {
       await uploadRequirementEvidence(selectedBidId, reqId, file);
-      setFeedback({ type: 'ok', text: `Attached proof "${file.name}" for requirement.` });
+      notifyResult({ type: 'ok', text: `Attached proof "${file.name}" for requirement.` });
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Evidence upload failed' });
+      notifyResult({ type: 'err', text: err instanceof Error ? err.message : 'Evidence upload failed' });
     } finally {
       setIsBusy(false);
     }
@@ -406,7 +440,7 @@ export function WorkflowView({
 
   const handleSaveGapResolution = (resolution: GapResolutionInput) => {
     setGapResolutions((prev) => ({ ...prev, [resolution.req_id]: resolution }));
-    setFeedback({
+    notifyResult({
       type: 'ok',
       text: `Response saved for ${resolution.req_id}. Click "Re-assess" when ready to regenerate Overview & Gaps.`,
     });
@@ -415,7 +449,6 @@ export function WorkflowView({
   const handleRecheck = async () => {
     if (!selectedBidId) return;
     setIsBusy(true);
-    setFeedback(null);
     try {
       const resolutionsList = Object.values(gapResolutions).filter((g) => g.response_text.trim().length > 0);
       const updated = await recheckQualification(selectedBidId, humanNotes, resolutionsList);
@@ -427,13 +460,13 @@ export function WorkflowView({
         : suggested?.skipped
           ? ` Knowledge suggestions not sent: ${suggested.skipped}`
           : '';
-      setFeedback({
+      notifyResult({
         type: 'ok',
         text: `Qualification re-assessed (${updated.recommendation || 'Updated'}).${profNote}`,
       });
       await loadBidsAndSelection(selectedBidId);
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Qualification re-assessment failed' });
+      notifyResult({ type: 'err', text: err instanceof Error ? err.message : 'Qualification re-assessment failed' });
     } finally {
       setIsBusy(false);
     }
@@ -451,8 +484,8 @@ export function WorkflowView({
   const headerDeadline = specified(headerSnap?.submission_deadline) || specified(qualData?.qualification_json?.submission_deadline);
   const headerTenderNo = specified(headerSnap?.tender_no);
 
-  if (viewMode === 'directory') {
-    return (
+  // the workspace list stays on the page; a bid opens over it in a centred dialog (shared/ui/Modal)
+  const directoryView = (
       <div className="wf-shell">
         <div className="wf-body">
           <div className="wf-inner">
@@ -482,15 +515,10 @@ export function WorkflowView({
               }
             />
 
-            {feedback && (
-              <div
-                role="alert"
-                className={`disc-alert ${feedback.type === 'ok' ? 'success' : 'error'}`}
-              >
-                {feedback.type === 'ok' ? <FiCheckCircle size={15} /> : <FiAlertCircle size={15} />}
-                <span>{feedback.text}</span>
-              </div>
-            )}
+
+            {onOpenProposal && proposalJobs.map((job) => (
+              <ProposalJobStrip key={job.rfp_id} job={job} onOpen={() => onOpenProposal(job.rfp_id)} />
+            ))}
 
             <section>
               <div className="wf-kpi-grid">
@@ -551,7 +579,7 @@ export function WorkflowView({
               <div className="wf-workspace-body">
                 {isLoading && bids.length === 0 ? (
                   <div className="wf-empty-state">Loading bid workspaces…</div>
-                ) : filteredDirectoryBids.length === 0 ? (
+                ) : filteredDirectoryBids.length === 0 && !qualifyingNewBid ? (
                   <div className="wf-empty-state">
                     {bids.length === 0
                       ? 'No active RFP bid workspaces yet. Click "Upload New RFP" above or promote a tender from Tender Discovery.'
@@ -560,6 +588,9 @@ export function WorkflowView({
                 ) : (
                   <>
                     <div className="wf-bids-grid">
+                      {qualifyingNewBid && promoteJob && safeDirPage === 1 && (
+                        <QualifyingCard job={promoteJob} onOpen={() => void handleOpenBidCard(qualifyingId, 'gate1')} />
+                      )}
                       {pagedDirectoryBids.map((b) => {
                         const cardId = b.rfp_id || b.id;
                         const stageLabel = normalizeStageId(b.current_stage);
@@ -585,7 +616,11 @@ export function WorkflowView({
                             <div className="wf-bid-dir-main">
                               <div className="wf-bid-dir-top">
                                 <div className="wf-bid-dir-badges">
-                                  <span className={`wf-verdict-badge ${recCls}`}>{rec}</span>
+                                  {cardId === qualifyingId ? (
+                                    <span className="qp-card-badge"><span className="lp-pulse live" aria-hidden="true" />Qualifying</span>
+                                  ) : (
+                                    <span className={`wf-verdict-badge ${recCls}`}>{rec}</span>
+                                  )}
                                   {stageLabel !== 'QUALIFICATION' && (
                                     <span className="wf-bid-stage-pill">{stageLabel}</span>
                                   )}
@@ -706,12 +741,13 @@ export function WorkflowView({
           }}
         />
       </div>
-    );
-  }
+  );
 
-  return (
+  if (viewMode === 'directory') return directoryView;
+
+  if (activeTab === 'deliverables') {
+    return (
     <div className="wf-shell">
-      {activeTab === 'deliverables' ? (
         <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <ArtifactsView
             projectId={selectedBidId || project?.id}
@@ -727,21 +763,20 @@ export function WorkflowView({
             embedded
           />
         </div>
-      ) : (
-        <div className="wf-body">
-        <div className="wf-inner">
-          {/* Plain header, as in the reference: context link, title, one line of facts, one primary action. */}
-          <header className="wf-dh">
-            <div className="wf-dh-main">
-              <button type="button" className="wf-dh-back" onClick={handleBackToDirectory}>
-                <FiArrowLeft size={13} />
-                <span>All workspaces</span>
-              </button>
-              <h2 className="wf-dh-title">
-                {qualData?.qualification_json?.project_title || selectedBidSummary?.project_title
+    </div>
+    );
+  }
+
+  return (
+    <>
+      {directoryView}
+      <Modal
+        size="xl"
+        label="Bid details"
+        eyebrow="Qualification & Review"
+        title={qualData?.qualification_json?.project_title || selectedBidSummary?.project_title
                   || qualifyJob?.progress?.current_title || projectTitle || 'Qualification & Review'}
-              </h2>
-              <div className="wf-dh-meta">
+        badges={<>
                 <span className={`wf-verdict-badge ${qualifyRunning ? 'warn' : verdictClass}`}>
                   {qualifyRunning ? 'QUALIFYING' : decision}
                 </span>
@@ -753,9 +788,8 @@ export function WorkflowView({
                 )}
                 {headerDeadline && <span>Due {headerDeadline}</span>}
                 {headerTenderNo && <span className="wf-dh-mono">{headerTenderNo}</span>}
-              </div>
-            </div>
-            {selectedBidId && (
+                </>}
+        headerActions={selectedBidId && (
               <div className="wf-detail-header-actions">
                 {currentStage === 'QUALIFICATION' ? (
                   <button
@@ -766,7 +800,7 @@ export function WorkflowView({
                     title={proposalLockReason || 'Mark the bid qualified, lock the RFP text and start the proposal'}
                   >
                     {proposalLockReason ? <FiLock size={14} /> : <FiFileText size={14} />}
-                    <span>{auditDone && decision !== 'GO' ? `Proposal locked (${decision})` : 'Start Proposal Generation'}</span>
+                    <span>{auditDone && decision === 'NO-GO' ? 'Proposal locked (NO-GO)' : decision === 'CONDITIONAL GO' ? 'Start Proposal (conditional)' : 'Start Proposal Generation'}</span>
                   </button>
                 ) : onOpenProposal ? (
                   <button type="button" className="wf-btn primary wf-btn-lg" onClick={() => onOpenProposal(selectedBidId)}>
@@ -775,18 +809,17 @@ export function WorkflowView({
                 ) : null}
               </div>
             )}
-          </header>
-          {feedback && (
-            <div
-              role="alert"
-              className={`disc-alert ${feedback.type === 'ok' ? 'success' : 'error'}`}
-            >
-              {feedback.type === 'ok' ? <FiCheckCircle size={15} /> : <FiAlertCircle size={15} />}
-              <span>{feedback.text}</span>
-            </div>
-          )}
+        onClose={handleBackToDirectory}
+      >
+        <div className="wf-modal-body">
 
-          {qualifyJob && <QualifyProgress job={qualifyJob} onError={(text) => setFeedback({ type: 'err', text })} />}
+          {qualifyJob && <QualifyProgress job={qualifyJob} onError={(text) => notifyResult({ type: 'err', text })} />}
+          {promoteJob && qualifyingId && qualifyingId !== selectedBidId && (
+            <QualifyingStrip job={promoteJob} onOpen={() => void handleOpenBidCard(qualifyingId, 'gate1')} />
+          )}
+          {onOpenProposal && proposalJobs.map((job) => (
+            <ProposalJobStrip key={job.rfp_id} job={job} onOpen={() => onOpenProposal(job.rfp_id)} />
+          ))}
 
           {qualifyRunning && !qualData?.qualification_json ? null : !selectedBidId ? (
             <div className="wf-command-card" style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -884,26 +917,32 @@ export function WorkflowView({
                   return { lead, scaleHelper, bullets: cleanBullets, tail };
                 };
 
-                const verdictRationale = cleanVal(facts?.verdict_rationale);
-                const gaps = facts?.critical_gaps_and_remediation || [];
-                // Only the facts a bid lead decides on; the full narrative lives in the "Full report" tab.
+                // Only the facts a bid lead decides on.
                 const notStated = 'Not stated in the tender documents';
                 const stated = (v?: string | null) => (/^not (stated|specified|mentioned)/i.test(String(v || '').trim()) ? '' : cleanVal(v));
                 const snapSources = facts?.snapshot_sources || {};
-                const factRows: Array<{ label: string; value: string; source?: RfpSource }> = [
-                  { label: 'Deadline', value: cleanVal(snap?.submission_deadline) || cleanVal(qualData?.qualification_json?.submission_deadline) },
-                  { label: 'Bid opening', value: cleanVal(snap?.bid_opening) },
-                  { label: 'Pre-bid meeting', value: stated(snap?.pre_bid_meeting) || notStated, source: snapSources.pre_bid_meeting },
-                  { label: 'Bid security (earnest money)', value: stated(snap?.bid_security) },
-                  { label: 'In the form of', value: stated(snap?.bid_security_form), source: snapSources.bid_security_form },
-                  { label: 'In favour of', value: stated(snap?.bid_security_in_favor_of), source: snapSources.bid_security_in_favor_of },
-                  { label: 'Bid security submission', value: stated(snap?.bid_security_submission), source: snapSources.bid_security_submission },
-                  { label: 'Joint venture / consortium', value: stated(snap?.joint_venture) || notStated, source: snapSources.joint_venture },
-                  { label: 'Procuring agency', value: cleanVal(snap?.procuring_agency) || clientName || '' },
-                  { label: 'Submission', value: cleanVal(snap?.submission_method) },
-                  { label: 'Evaluation', value: cleanVal(snap?.evaluation_method) },
-                  { label: 'Passing score', value: cleanVal(snap?.passing_score) },
-                  { label: 'Performance guarantee', value: cleanVal(snap?.performance_guarantee) },
+                const factActions: Record<string, { action: string; owner?: string }> = facts?.fact_actions || {};
+                const factRows: Array<{ key: string; label: string; value: string; source?: RfpSource }> = [
+                  { key: 'submission_deadline', label: 'Deadline', value: cleanVal(snap?.submission_deadline) || cleanVal(qualData?.qualification_json?.submission_deadline) },
+                  { key: 'bid_opening', label: 'Bid opening', value: cleanVal(snap?.bid_opening) },
+                  { key: 'clarification_deadline', label: 'Clarification deadline', value: stated(snap?.clarification_deadline) },
+                  { key: 'pre_bid_meeting', label: 'Pre-bid meeting', value: stated(snap?.pre_bid_meeting) || notStated, source: snapSources.pre_bid_meeting },
+                  { key: 'bid_security', label: 'Bid security (earnest money)', value: stated(snap?.bid_security) },
+                  { key: 'bid_security_form', label: 'In the form of', value: stated(snap?.bid_security_form), source: snapSources.bid_security_form },
+                  { key: 'bid_security_in_favor_of', label: 'In favour of', value: stated(snap?.bid_security_in_favor_of), source: snapSources.bid_security_in_favor_of },
+                  { key: 'bid_security_submission', label: 'Bid security submission', value: stated(snap?.bid_security_submission), source: snapSources.bid_security_submission },
+                  { key: 'joint_venture', label: 'Joint venture / consortium', value: stated(snap?.joint_venture) || notStated, source: snapSources.joint_venture },
+                  { key: 'procuring_agency', label: 'Procuring agency', value: cleanVal(snap?.procuring_agency) || clientName || '' },
+                  { key: 'submission_method', label: 'Submission', value: cleanVal(snap?.submission_method) },
+                  { key: 'bidding_procedure', label: 'Bidding procedure', value: stated(snap?.bidding_procedure) },
+                  { key: 'site_visit', label: 'Site visit / survey', value: stated(snap?.site_visit) },
+                  { key: 'evaluation_method', label: 'Evaluation', value: cleanVal(snap?.evaluation_method) },
+                  { key: 'passing_score', label: 'Passing score', value: cleanVal(snap?.passing_score) },
+                  { key: 'performance_guarantee', label: 'Performance guarantee', value: cleanVal(snap?.performance_guarantee) },
+                  { key: 'bid_validity', label: 'Bid validity', value: stated(snap?.bid_validity) },
+                  { key: 'delivery_timeline', label: 'Delivery timeline', value: stated(snap?.delivery_timeline) },
+                  { key: 'warranty', label: 'Warranty', value: stated(snap?.warranty) },
+                  { key: 'payment_terms', label: 'Payment terms', value: stated(snap?.payment_terms) },
                 ].filter((row) => Boolean(row.value));
 
                 const gateControls = (
@@ -999,7 +1038,6 @@ export function WorkflowView({
                           ['overview', 'Overview', 0],
                           ['requirements', 'Requirements', requirements.length],
                           ['clauses', 'Clauses', (facts?.clauses || []).length],
-                          ['report', 'Full report', 0],
                         ] as const
                       ).map(([id, label, count]) => (
                         <button
@@ -1018,14 +1056,25 @@ export function WorkflowView({
 
                     {detailTab === 'overview' && (
                       <div className="wf-dpanel">
+                        <ScopeSummary
+                          summary={cleanVal(qualData?.qualification_json?.executive_summary) || cleanVal(facts?.scope_summary)}
+                          items={facts?.major_items || []}
+                        />
                         {factRows.length > 0 && (
                           <section className="wf-dsection">
-                            <h3 className="wf-dsection-title">Key facts</h3>
-                            <dl className="wf-facts">
+                            <div className="wf-dsection-head">
+                              <h3 className="wf-dsection-title">Key facts</h3>
+                              {factRows.some((row) => row.source) && (
+                                <CitationsToggle />
+
+                              )}
+                            </div>
+                            <dl className="wf-facts wf-facts-grid">
                               {factRows.map((row) => {
                                 const evalBreakdown = row.label === 'Evaluation' ? parseEvaluationBreakdown(row.value) : null;
+                                const wide = Boolean(evalBreakdown?.bullets.length) || row.value.length > 140;
                                 return (
-                                  <div key={row.label} className="wf-fact">
+                                  <div key={row.label} className={`wf-fact ${wide ? 'wide' : ''}`}>
                                     <dt>{row.label}</dt>
                                     <dd>
                                       {evalBreakdown ? (
@@ -1040,7 +1089,13 @@ export function WorkflowView({
                                       ) : (
                                         renderTextWithLinks(row.value)
                                       )}
-                                      {row.source && <SourceCite source={row.source} />}
+                                      {factActions[row.key] && (
+                                        <p className="wf-fact-action">
+                                          {factActions[row.key].owner && <span className="wf-owner">{factActions[row.key].owner}</span>}
+                                          {factActions[row.key].action}
+                                        </p>
+                                      )}
+                                      {row.source && showCitations && <SourceCite source={row.source} compact />}
                                     </dd>
                                   </div>
                                 );
@@ -1049,55 +1104,8 @@ export function WorkflowView({
                           </section>
                         )}
 
-                        {verdictRationale && (
-                          <section className="wf-dsection">
-                            <h3 className="wf-dsection-title">Why {decision}</h3>
-                            <p className={`wf-rationale ${showFullRationale ? 'is-open' : ''}`}>
-                              {renderTextWithLinks(verdictRationale)}
-                            </p>
-                            {verdictRationale.length > 360 && (
-                              <button type="button" className="wf-quiet-more" onClick={() => setShowFullRationale((v) => !v)}>
-                                {showFullRationale ? 'Show less' : 'Show more'}
-                              </button>
-                            )}
-                          </section>
-                        )}
-
-                        {gaps.length > 0 && (
-                          <section className="wf-dsection">
-                            <h3 className="wf-dsection-title">
-                              Gaps &amp; actions <span className="wf-dtab-count">{gaps.length}</span>
-                            </h3>
-                            <p className="wf-gap-legend">
-                              {GAP_KINDS.filter((k) => gaps.some((g) => (g.kind || 'action') === k)).map((k) => (
-                                <span key={k} className={`wf-kind ${k}`} title={GAP_KIND_HELP[k]}>
-                                  {gaps.filter((g) => (g.kind || 'action') === k).length} {GAP_KIND_LABEL[k].toLowerCase()}
-                                  {gaps.filter((g) => (g.kind || 'action') === k).length === 1 ? '' : 's'}
-                                </span>
-                              ))}
-                              <span className="wf-gap-legend-note">Only a blocker stops the bid; the rest are to-dos, risks and decisions.</span>
-                            </p>
-                            <ul className="wf-quiet-list wf-blockers">
-                              {[...gaps].sort((a, b) => GAP_KINDS.indexOf(a.kind || 'action') - GAP_KINDS.indexOf(b.kind || 'action')).map((g, i) => {
-                                const kind = g.kind || 'action';
-                                const actionHint = String(g.remediation_step || g.impact || '').replace(/\s+/g, ' ').trim();
-                                const reqIds = (g.affected_req_ids || []).slice(0, 3);
-                                return (
-                                  <li key={i}>
-                                    <div className="wf-blocker-head">
-                                      <span className={`wf-kind ${kind}`} title={GAP_KIND_HELP[kind]}>{GAP_KIND_LABEL[kind]}</span>
-                                      <strong>{g.gap_title}</strong>
-                                      {reqIds.length > 0 && <span className="wf-blocker-reqs">{reqIds.join(', ')}{(g.affected_req_ids || []).length > 3 ? ' …' : ''}</span>}
-                                    </div>
-                                    {actionHint && (
-                                      <p className="wf-blocker-hint" title={actionHint}>{renderTextWithLinks(actionHint)}</p>
-                                    )}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </section>
-                        )}
+                        <EvaluationPanel criteria={facts?.evaluation_criteria || []} passingScore={snap?.passing_score}
+                          onRequalify={() => void handleRunStage()} busy={isBusy || qualifyRunning} />
 
                         {currentStage !== 'QUALIFICATION' && (
                           <details className="wf-pipeline-details">
@@ -1122,6 +1130,8 @@ export function WorkflowView({
                     onRecheckWithQwen={() => void handleRecheck()}
                     isBusy={isBusy}
                     evidenceCount={qualData?.evidence?.length || 0}
+                    blockerIds={(qualData?.qualification_json?.key_facts_and_figures?.critical_gaps_and_remediation || [])
+                      .filter((g) => g.kind === 'blocker').flatMap((g) => g.affected_req_ids || [])}
                   />
                 </section>
               )}
@@ -1133,161 +1143,10 @@ export function WorkflowView({
                 </section>
               )}
 
-              {detailTab === 'report' && (
-                <section className="wf-dpanel wf-report">
-                  {(() => {
-                    const overviewContent = (qualData?.overview_markdown || '')
-                      .split(/\r?\n/)
-                      .filter(
-                        (line) =>
-                          !/^>\s*Recommendation:/i.test(line.trim()) &&
-                          !/^\*\*(?:Domain Match|Compliance Audit):\*\*/.test(line.trim()),
-                      )
-                      .join('\n')
-                      .replace(/\n{3,}/g, '\n\n');
-                    const docFilename = '01_overview_and_gaps.md';
-
-                    return (
-                      <>
-                        <div className="wf-report-actions">
-                          {overviewContent && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <button
-                                type="button"
-                                className="wf-btn secondary"
-                                style={{ height: 28, padding: '0 10px', fontSize: '12px' }}
-                                onClick={async () => {
-                                  await navigator.clipboard.writeText(overviewContent);
-                                  setCopiedBrief(true);
-                                  setTimeout(() => setCopiedBrief(false), 1800);
-                                }}
-                              >
-                                <FiCopy size={12} />
-                                <span>{copiedBrief ? 'Copied' : 'Copy'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="wf-btn secondary"
-                                style={{ height: 28, padding: '0 10px', fontSize: '12px' }}
-                                onClick={() => {
-                                  const blob = new Blob([overviewContent], { type: 'text/markdown;charset=utf-8' });
-                                  const url = URL.createObjectURL(blob);
-                                  const a = document.createElement('a');
-                                  a.href = url;
-                                  a.download = `${selectedBidId}_${docFilename}`;
-                                  document.body.appendChild(a);
-                                  a.click();
-                                  a.remove();
-                                  URL.revokeObjectURL(url);
-                                }}
-                              >
-                                <FiDownload size={12} />
-                                <span>.md</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="wf-btn secondary"
-                                style={{ height: 28, padding: '0 10px', fontSize: '12px' }}
-                                title="View full screen"
-                                onClick={() => setIsOverviewFullscreen(true)}
-                              >
-                                <FiMaximize2 size={12} />
-                                <span>Full Screen</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        {overviewContent ? (
-                          <div className="wf-md-reader">
-                            <MarkdownRenderer content={overviewContent} />
-                          </div>
-                        ) : (
-                          <div className="wf-matrix-empty">
-                            No report yet. Run the compliance audit to generate it.
-                          </div>
-                        )}
-
-                        {isOverviewFullscreen && overviewContent && (
-                          <div
-                            className="wf-fullscreen-overlay"
-                            role="dialog"
-                            aria-modal="true"
-                            aria-label="Overview, Strategy and Gaps Full Screen"
-                            onClick={() => setIsOverviewFullscreen(false)}
-                          >
-                            <div className="wf-fullscreen-card" onClick={(e) => e.stopPropagation()}>
-                              <div className="wf-fullscreen-head">
-                                <div>
-                                  <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 650, color: 'var(--text-primary)' }}>
-                                    Overview, Strategy &amp; Gaps — {projectTitle}
-                                  </h3>
-                                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                                    {clientName || selectedBidId}
-                                  </span>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <button
-                                    type="button"
-                                    className="wf-btn secondary"
-                                    style={{ height: 30, padding: '0 12px', fontSize: '12px' }}
-                                    onClick={async () => {
-                                      await navigator.clipboard.writeText(overviewContent);
-                                      setCopiedBrief(true);
-                                      setTimeout(() => setCopiedBrief(false), 1800);
-                                    }}
-                                  >
-                                    <FiCopy size={12} />
-                                    <span>{copiedBrief ? 'Copied' : 'Copy'}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="wf-btn secondary"
-                                    style={{ height: 30, padding: '0 12px', fontSize: '12px' }}
-                                    onClick={() => {
-                                      const blob = new Blob([overviewContent], { type: 'text/markdown;charset=utf-8' });
-                                      const url = URL.createObjectURL(blob);
-                                      const a = document.createElement('a');
-                                      a.href = url;
-                                      a.download = `${selectedBidId}_${docFilename}`;
-                                      document.body.appendChild(a);
-                                      a.click();
-                                      a.remove();
-                                      URL.revokeObjectURL(url);
-                                    }}
-                                  >
-                                    <FiDownload size={12} />
-                                    <span>Download .md</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="wf-btn primary"
-                                    style={{ height: 30, padding: '0 12px', fontSize: '12px' }}
-                                    onClick={() => setIsOverviewFullscreen(false)}
-                                  >
-                                    <FiX size={13} />
-                                    <span>Close</span>
-                                  </button>
-                                </div>
-                              </div>
-                              <div className="wf-fullscreen-body">
-                                <div className="wf-md-reader wf-md-reader-lg">
-                                  <MarkdownRenderer content={overviewContent} />
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </section>
-              )}
             </>
           )}
         </div>
-      </div>
-      )}
-    </div>
+      </Modal>
+    </>
   );
 }

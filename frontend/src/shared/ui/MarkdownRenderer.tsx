@@ -5,6 +5,10 @@ import { FiCopy, FiCheck } from 'react-icons/fi';
 
 interface MarkdownRendererProps {
   content: string;
+  /** Replaces an image (e.g. a proposal figure drawn in the browser); return null to render the plain image. */
+  renderImage?: (src: string, alt: string) => ReactNode | null;
+  /** Replaces a link (e.g. a marker anchor drawn as a highlight); return null to render the plain link. */
+  renderLink?: (href: string, children: ReactNode) => ReactNode | null;
 }
 
 function getTrafficLightClass(raw: ReactNode): string | null {
@@ -16,11 +20,15 @@ function getTrafficLightClass(raw: ReactNode): string | null {
   return null;
 }
 
-export function MarkdownRenderer({ content }: MarkdownRendererProps) {
+export function MarkdownRenderer({ content, renderImage, renderLink }: MarkdownRendererProps) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
+        img({ src, alt, ...props }) {
+          const custom = renderImage?.(String(src || ''), String(alt || ''));
+          return custom ?? <img src={src} alt={alt} {...props} />;
+        },
         strong({ children, ...props }) {
           const tlClass = getTrafficLightClass(children);
           if (tlClass) {
@@ -96,6 +104,8 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
           );
         },
         a({ href, children, ...props }) {
+          const custom = renderLink?.(String(href || ''), children);
+          if (custom) return custom;
           return (
             <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
               {children}

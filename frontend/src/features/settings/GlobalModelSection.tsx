@@ -1,4 +1,4 @@
-import { FiAlertTriangle, FiCheck, FiEye, FiEyeOff, FiKey, FiRefreshCw, FiSave } from 'react-icons/fi';
+import { FiEye, FiEyeOff, FiKey, FiRefreshCw, FiSave } from 'react-icons/fi';
 import type { ProviderConfig } from './settings.types';
 
 interface GlobalModelSectionProps {
@@ -10,7 +10,6 @@ interface GlobalModelSectionProps {
   currentProviderConfig?: ProviderConfig;
   isSaving: boolean;
   isTesting: boolean;
-  alert: { type: 'success' | 'error' | 'info'; message: string } | null;
   onProviderChange: (provider: string) => void;
   onPrimaryModelChange: (model: string) => void;
   onFallbackModelChange: (model: string) => void;
@@ -29,7 +28,6 @@ export function GlobalModelSection({
   currentProviderConfig,
   isSaving,
   isTesting,
-  alert,
   onProviderChange,
   onPrimaryModelChange,
   onFallbackModelChange,
@@ -51,13 +49,6 @@ export function GlobalModelSection({
         <p className="settings-card-desc">
           Used by every agent unless overridden below.
         </p>
-
-        {alert && (
-          <div className={`settings-alert ${alert.type}`}>
-            {alert.type === 'success' ? <FiCheck size={15} /> : <FiAlertTriangle size={15} />}
-            <span>{alert.message}</span>
-          </div>
-        )}
 
         <div className="settings-form-grid">
           <div className="settings-form-group">

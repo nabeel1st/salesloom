@@ -1,16 +1,14 @@
 import { useMemo, useState } from 'react';
 import type { RfpClause } from '../../api/bidsApi';
-import { SourceCite } from './SourceCite';
+import { CitationsToggle, SourceCite, useShowCitations } from './SourceCite';
 
 /** The contract and commercial clauses the bidder is bound by: the RFP's own words (via the citation), and what each
  *  means for us in plain words. */
 export function ClausesPanel({ clauses, onRerun, busy }: { clauses: RfpClause[]; onRerun?: () => void; busy?: boolean }) {
   const [category, setCategory] = useState('all');
-  const [search, setSearch] = useState('');
+  const [showCitations] = useShowCitations();
   const categories = useMemo(() => Array.from(new Set(clauses.map((c) => c.category || 'Other'))), [clauses]);
-  const needle = search.trim().toLowerCase();
-  const shown = clauses.filter((c) => (category === 'all' || (c.category || 'Other') === category)
-    && (!needle || `${c.title} ${c.description || ''} ${c.source?.quote || c.rfp_quote || ''}`.toLowerCase().includes(needle)));
+  const shown = clauses.filter((c) => category === 'all' || (c.category || 'Other') === category);
 
   if (clauses.length === 0) {
     return (
@@ -36,17 +34,17 @@ export function ClausesPanel({ clauses, onRerun, busy }: { clauses: RfpClause[];
             </button>
           ))}
         </div>
-        <input className="wf-clause-search" placeholder="Search clauses" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <CitationsToggle />
       </div>
       <ul className="wf-clause-list">
         {shown.map((c, i) => (
           <li key={`${c.title}-${i}`} className="wf-clause">
-            <div className="wf-clause-head">
-              <strong>{c.title}</strong>
-              {c.category && <span className="wf-clause-cat">{c.category}</span>}
+            <span className="wf-clause-cat">{c.category || 'Other'}</span>
+            <div className="wf-clause-body">
+              <strong className="wf-clause-title">{c.title}</strong>
+              {c.description && <p className="wf-clause-desc">{c.description}</p>}
+              {showCitations && <SourceCite source={c.source} fallback={c.rfp_citation} compact />}
             </div>
-            {c.description && <p className="wf-clause-desc">{c.description}</p>}
-            <SourceCite source={c.source} fallback={c.rfp_citation} />
           </li>
         ))}
         {shown.length === 0 && <li className="wf-matrix-empty">No clauses match.</li>}

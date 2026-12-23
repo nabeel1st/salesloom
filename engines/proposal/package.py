@@ -18,8 +18,11 @@ ADDENDUM_MARK = "## Gate 1 Human Clarifications & Verified Proofs"
 _DOC = re.compile(r"^##\s*\[Document\s+(\d+):\s*(.+?)\]\s*$")
 _PAGE = re.compile(r"^\s*#*\s*\[(Page\s+\d+|Sheet[^\]]*)\]\s*$", re.I)
 
-GATE1_TYPES = {"technical": "technical", "statutory": "eligibility", "submission": "submission", "commercial": "financial",
-               "financial": "eligibility", "experience": "eligibility", "legal": "legal", "staffing": "staffing"}
+# Gate 1 category -> requirement type (matched as a substring; the first match wins; unknown -> eligibility).
+GATE1_TYPES = {"technical": "technical", "security": "technical", "service": "sla", "statutory": "eligibility",
+               "submission": "submission", "commercial": "financial", "financial": "eligibility",
+               "experience": "eligibility", "certification": "eligibility", "registration": "eligibility",
+               "oem": "eligibility", "authori": "eligibility", "legal": "legal", "staffing": "staffing"}
 
 
 def split_pages(markdown: str) -> Tuple[List[Dict[str, Any]], str]:
@@ -87,20 +90,26 @@ def find_quote(quote: str, pages: List[Dict[str, Any]], hint: str = "") -> Optio
 
 
 def _gate1_requirements(qualification: Dict[str, Any]) -> List[Dict[str, Any]]:
+    from engines.qualifier.core.validator import gate_for
+
     found = []
     for item in qualification.get("requirements") or []:
         category = str(item.get("category") or "").lower()
         priority = str(item.get("priority") or "MANDATORY").lower()
+        mandatory = not priority.startswith("desir")
         found.append({
             "id": item.get("req_id") or f"REQ-{len(found) + 1:02d}",
             "type": next((t for key, t in GATE1_TYPES.items() if key in category), "eligibility"),
-            "priority": "desirable" if priority.startswith("desir") else "mandatory",
+            "priority": "mandatory" if mandatory else "desirable",
             "text": item.get("requirement_text") or "",
             "quote": None,
             "pages": [str(item.get("rfp_citation") or "").strip("[] ")] if item.get("rfp_citation") else [],
             "source": "gate1",
             "gate1_status": item.get("status"),
             "gate1_action": item.get("recommended_action") or item.get("gap_reason"),
+            # an eligibility gate (a test of the bidder) needs proof in the bid; the same strict rule as Gate 1
+            "gate1_gate": mandatory and gate_for(item.get("category"), item.get("gate")),
+            "gate1_evidence": bool(item.get("company_evidence")),
         })
     return found
 

@@ -1,5 +1,5 @@
 import config from '../shared/config/config';
-import { gatewayRequest } from './gatewayClient';
+import { downloadFile, gatewayRequest } from './gatewayClient';
 
 export interface DiscoveryAttachment {
   version: number;
@@ -109,6 +109,25 @@ export interface DiscoveryJobProgress {
   current_step?: string;
   /** qualify job: the bid workspace being qualified right now */
   rfp_id?: string | null;
+  /** qualify job: a fast first verdict from the most relevant pages, shown until the final verdict is ready */
+  preliminary?: PreliminaryVerdict | null;
+}
+
+export interface PreliminaryItem {
+  req_id: string;
+  requirement_text: string;
+  status: 'GREEN' | 'YELLOW' | 'RED';
+  gap_reason?: string | null;
+}
+
+export interface PreliminaryVerdict {
+  preliminary: true;
+  verdict?: 'GO' | 'CONDITIONAL GO' | 'NO-GO';
+  mandatory?: PreliminaryItem[];
+  counts?: { GREEN: number; YELLOW: number; RED: number };
+  pages_read?: number;
+  pages_total?: number;
+  error?: string;
 }
 
 export interface DiscoveryJobState {
@@ -528,3 +547,7 @@ export async function rollbackProposal(
   );
   return res.data;
 }
+
+/** Saves a downloaded tender document on the user's computer. */
+export const downloadTenderFile = (dedupKey: string, version: number, fileName: string) =>
+  downloadFile(`/discovery/tenders/${encodeURIComponent(dedupKey)}/files/${version}`, fileName);

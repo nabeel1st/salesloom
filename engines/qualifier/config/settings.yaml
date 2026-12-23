@@ -1,56 +1,62 @@
-# Gate 1 Qualifier configuration: document reading, LLM settings, traffic-light rules, red flags and the prompt budget.
+# Gate 1 Qualifier configuration: document reading, extraction, the decision, red flags and company context.
 
 doc_reader:
-  cache_dir: "engines/qualifier/data/.cache"   # parsed-document cache (git-ignored)
-  supported_extensions:                         # Allowed: any of .pdf .docx .xlsx .md .txt (others need a reader)
-    - ".pdf"
-    - ".docx"
-    - ".xlsx"
-    - ".md"
-    - ".txt"
+  cache_dir: "engines/qualifier/data/.cache"   # read pages, shared by every bid (keyed by file content; git-ignored)
 
-vision_ocr:                          # reads scanned / image-heavy pages with a vision model
-  enabled: true                      # Allowed: true | false (scanned pages are then flagged, not read)
-  mode: "smart_hybrid"               # Allowed: smart_hybrid (text layer first, vision for weak pages) | always_vision
-  model: "qwen/qwen3.6-27b"          # Allowed: a Groq vision model id
-  dpi: 180                           # page render resolution. Allowed: 100-300 (higher = sharper, slower)
-  max_images_per_request: 3          # Allowed: 1-5
-  max_vlm_pages_per_pdf: 100         # was 25: a hard cap silently dropped the Bid Data Sheet / BOQ pages of 79-page tenders
-  max_output_tokens: 4096            # per vision request. Allowed: 1000-8000
-  sparse_chars_threshold: 120        # a page with fewer text characters is sent to vision. Allowed: 0-1000
-  image_area_trigger_ratio: 0.12     # ... or with more image area than this share. Allowed: 0.0-1.0
-  garble_ratio_threshold: 0.10       # ... or with more garbled characters than this share. Allowed: 0.0-1.0
-  vector_drawings_threshold: 40      # ... or with more vector drawings (tables drawn as lines). Allowed: 0-500
+# How tender pages are read. Code (PyMuPDF) reads every page and its text is kept as the base; Qwen reviews the pages
+# code cannot fully read and returns only what is missing or wrong, and transcribes scanned pages.
+# The vision model is llm.models.vision_reader in config.yaml; parallel calls and renders come from config.yaml profiles.
+reading:
+  enabled: true                      # Allowed: true | false (false: no AI reading; scanned pages are reported unread)
+  mode: "code_first_review"          # Allowed: code_first_review | all_vision (Qwen transcribes every page; slowest)
+  review_pages: "critical"           # Allowed: critical (routed pages only) | all_pages (Qwen reviews every text page too)
+  dpi: 160                           # page image resolution for Qwen. Allowed: 100-300 (higher = sharper, more tokens)
+  routing:                           # a page goes to Qwen when ANY rule matches; otherwise code's text alone is used
+    sparse_chars: 120                # fewer real characters: a scanned or picture page, Qwen transcribes it
+    garble_ratio: 0.10               # a larger share of broken characters (bad fonts, Urdu shaping): Qwen transcribes
+    picture_page_share: 0.6          # images covering this share of the page: Qwen transcribes it
+    image_min_page_share: 0.05       # an image this large may hold text: Qwen reviews the page
+    image_repeat_pages: 3            # an image on this many pages is a logo or letterhead: ignored
+    tables_to_review: true           # tables and drawn grids get a Qwen review. Allowed: true | false
+    vector_drawings: 40              # this many drawn lines count as a table grid. Allowed: 0-500
+    critical_score: 0.75             # Locate score from which a page counts as mandatory content: Qwen reviews it. 0-1
+                                     # (measured: 0.6 sent 33 of WAF's 78 pages, 0.75 sends 20, 0.85 sends 7)
+  review:
+    gap_max_output_tokens: 1500      # a review returns only missing / conflicting / table items. Allowed: 300-4000
+    transcribe_max_output_tokens: 4096   # a scanned page's full transcription. Allowed: 1000-8000
+    second_read_on_doubt: true       # a cut-off, looping or empty transcription is read again at a higher resolution
+    confirm_figures_on_critical: true    # an added amount, date or % on a critical page is confirmed by a second look
+  merge:
+    mark_additions: "[from page image]"  # marker before every addition Qwen made, so it stays visible and checkable
+    table_layout_word_match: 0.98    # Qwen's table layout is kept only when this share of its words is in code's text
+    on_conflict: "review"            # Allowed: review (keep code's text, mark the page for a person). Never a silent replace
 
-large_doc_distiller:                 # condenses very long solicitations before qualification
-  enabled: true                      # Allowed: true | false
-  threshold_chars: 32000             # documents longer than this are distilled. Allowed: >= 10000
-  window_chars: 12000                # size of each window sent to the LLM. Allowed: 6000-30000
-  max_output_tokens: 2400            # per window. Allowed: 500-8000
-  model_role: "gate1_qualifier"      # Allowed: a key of llm.models in config.yaml
+# Gate 1 reads the whole RFP: every page goes into an extraction window (windows run in parallel), every quote is
+# looked up in the RFP, and one second look covers what the extraction may have missed. Then one decision call.
+# The model is llm.models.gate1_qualifier in config.yaml; output caps are clamped to its catalog maximum.
+extraction:
+  window_tokens: 6000                # RFP text per extraction call. Allowed: 3000-12000 (smaller = more calls, closer reading)
+  window_overlap_chars: 800          # end of the previous window repeated as context. Allowed: 0-3000
+  window_max_output_tokens: 8000     # Allowed: 3000-16384
+  completeness_check: true           # Allowed: true | false. The second look: obligation lines no item covers, quotes not
+                                     # found word for word (one more try, then left out and listed) and missing key facts
+  completeness_max_lines: 40         # uncovered strong obligation lines sent to it. Allowed: 10-200
+  completeness_max_output_tokens: 6000   # Allowed: 2000-16384
+  requote_max_chars: 16000           # page text sent for quotes not found. Allowed: 4000-40000
+  decide_batch_size: 80              # requirements per status call (each call carries the company block once); more run as parallel batches beside the overview. Allowed: 20-120
+  decide_max_output_tokens: 16384    # Allowed: 4000-16384
+  overview_opening_chars: 6000       # opening pages of the RFP shown to the overview. Allowed: 2000-20000
 
-llm:                                 # the main Gate 1 qualification call
+llm:
   temperature: 0.0                   # Allowed: 0.0-1.0 (keep 0: repeatable decisions)
-  max_output_tokens: 14000           # Allowed: 4000-32000 (long tenders produce 20+ requirements)
 
-qualification:
-  traffic_lights:
-    GREEN: "Verified by company facts or a cited evidence card / uploaded proof"
-    YELLOW: "Missing or unverifiable company evidence — requires human input"
-    RED: "Company facts say not met, or a confirmed policy red flag"
-
-  mandatory_keywords:
-    - "must"
-    - "shall"
-    - "mandatory"
-    - "required"
-    - "minimum"
-  desirable_keywords:
-    - "should"
-    - "preferred"
-    - "desirable"
-    - "optional"
-    - "nice to have"
+verdict:                             # GO: every eligibility gate GREEN, nothing RED · NO-GO: an eligibility gate or a mandatory
+                                     # scope item RED · CONDITIONAL GO: otherwise (an unconfirmed gate). Desirable never decides it
+  proposal_allowed_on: ["GO", "CONDITIONAL GO"]   # verdicts that may start a proposal. Allowed: GO, CONDITIONAL GO (NO-GO never)
+  preliminary: true                  # Allowed: true | false. A fast first verdict while the rest of the tender is read
+  preliminary_after_pages: 15        # Allowed: 5-40. Runs once this many most relevant pages are read (fewer if the tender is short)
+  preliminary_max_runs: 2            # Allowed: 1-3. One run per document is ready; later runs see more pages; latest wins
+  preliminary_max_output_tokens: 4000  # Allowed: 1500-8000 (mandatory items only)
 
 # Manual red-flag rules, merged with the admin-confirmed policy.exclusions of the company pack.
 # Rule format: {label: "...", patterns: ["phrase", ...], severity: RED | YELLOW}
@@ -60,16 +66,9 @@ red_flag_rules:
   rules: []
 
 override_governance:
-  allow_force_override: true         # leadership may advance a NO-GO. Allowed: true | false
-  require_risk_acknowledged_flag: true   # an override is stamped risk_acknowledged. Allowed: true | false
   require_citations_for_green: true  # GREEN without a citation becomes YELLOW. Allowed: true | false (keep true)
 
-context_pack:                        # what goes into the Gate 1 prompt
-  max_pack_tokens: 14000             # whole prompt budget; only RFP text is truncated. Allowed: 6000-60000
-  max_mandatory_reqs: 25             # Allowed: 5-100
-  max_desirable_reqs: 10             # Allowed: 0-50
-  max_tables: 8                      # RFP tables included. Allowed: 0-30
-  table_chars: 1800                  # characters kept per table. Allowed: 500-6000
+context_pack:                        # the company side of the Gate 1 prompts
   max_data_alerts: 16                # company data-health issues listed in the prompt. Allowed: 0-50
   data_alert_severities: [critical, warning]   # Allowed: any of critical, warning, info
   # Company evidence cards searched for each RFP ({topic} = key terms of the solicitation).

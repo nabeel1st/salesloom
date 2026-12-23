@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import tempfile
 import threading
@@ -33,6 +34,7 @@ from server.shared.paths import (
     validate_uploaded_file_bytes,
 )
 
+logger = logging.getLogger(__name__)
 _NOTIFY_LOCK = threading.Lock()
 _INTAKE_LOCK = threading.Lock()
 _ACTIVE_INTAKE_THREADS: Dict[str, threading.Thread] = {}
@@ -110,6 +112,9 @@ def _extract_bid_type_short(
     return "Tender"
 
 
+INTERNAL_WORKSPACE_PREFIX = "bench-"  # benchmark and test runs: real workspaces while they run, never bids
+
+
 def list_workspace_summaries(root_dir: Path) -> List[Dict[str, Any]]:
     """Scans workspaces/<rfp_id>/ and returns normalized rich status summaries for cards and selectors."""
     workspaces_dir = root_dir / "workspaces"
@@ -118,7 +123,7 @@ def list_workspace_summaries(root_dir: Path) -> List[Dict[str, Any]]:
         return items
 
     for entry in sorted(workspaces_dir.iterdir()):
-        if not entry.is_dir() or entry.name.startswith((".", "_")):
+        if not entry.is_dir() or entry.name.startswith((".", "_", INTERNAL_WORKSPACE_PREFIX)):
             continue
         state_file = entry / "state.json"
         if not state_file.is_file():
@@ -218,25 +223,22 @@ def delete_workspace(root_dir: Path, rfp_id: str) -> Dict[str, Any]:
 
     shutil.rmtree(target_dir, onerror=_on_rm_error)
 
-    # Unlink promoted_rfp_id inside Discovery DB if present so Discovery UI reflects removal
-    disc_db = root_dir / "engines" / "discovery" / "data" / "discovery.db"
-    unlinked_count = 0
-    if disc_db.is_file():
-        import sqlite3
+    # Un-promote its discovery tender now; Discovery also releases any orphan on its next read.
+    from engines.discovery.core.repository import (
+        discovery_database_url,
+        release_orphaned_promotions,
+        resolve_discovery_data_dir,
+    )
+    from server.core.database import session_scope
 
-        try:
-            with sqlite3.connect(str(disc_db)) as conn:
-                cur = conn.execute(
-                    "UPDATE tenders SET promoted_rfp_id = NULL, lifecycle_status = 'DISCOVERED' "
-                    "WHERE promoted_rfp_id = ?",
-                    (clean_id,),
-                )
-                unlinked_count = int(cur.rowcount or 0)
-                conn.commit()
-        except Exception:
-            pass
+    unlinked: List[str] = []
+    try:
+        with session_scope(root_dir, database_url=discovery_database_url(root_dir)) as session:
+            unlinked = release_orphaned_promotions(session, workspaces_dir, resolve_discovery_data_dir(root_dir))
+    except Exception as exc:
+        logger.warning("Workspace %s deleted but its discovery link was not released yet: %s", clean_id, exc)
 
-    return {"status": "deleted", "rfp_id": clean_id, "discovery_unlinked": unlinked_count}
+    return {"status": "deleted", "rfp_id": clean_id, "discovery_unlinked": len(unlinked)}
 
 
 def ingest_uploaded_files(

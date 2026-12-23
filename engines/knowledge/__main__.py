@@ -70,7 +70,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"rerank={hit['rerank']}  bm25={hit['bm25']:.2f}  dense={hit['dense']}  {hit['id']}  {hit['title'][:80]}")
         print(f"found={result['found']} degraded={result['degraded']} reranked={result['reranked']}")
         return 0
-    from engines.knowledge.bench import run_benchmark, run_fact_benchmark
+    from benchmarks.knowledge_search import run_benchmark, run_fact_benchmark
 
     _print_json(run_fact_benchmark(args.arg) if args.facts else run_benchmark(args.arg, grid=args.grid))
     return 0

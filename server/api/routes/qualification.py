@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -55,21 +54,40 @@ def _read_optional_md(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
 
+def _proof_files(ws_dir: Path, req_id: str, requirement: str) -> List[dict]:
+    """The latest proof the team uploaded for this requirement, sent with the request so the admin sees it."""
+    from engines.knowledge.library import proof_record
+
+    entries = [e for e in EvidenceVault(ws_dir).list_evidence() if e.get("requirement_id") == req_id]
+    if not entries or not req_id:
+        return []
+    latest = entries[-1]
+    source = ws_dir / str(latest.get("file_path") or "")
+    if not source.is_file():
+        return []
+    record = proof_record({"proof_category": "other", "proof_label": "Proof"}, f"{req_id} {requirement}".strip())
+    return [{"source": source, "file_name": latest.get("original_filename") or source.name, "record": record}]
+
+
 def _suggest_knowledge_updates(authorization: Optional[str], rfp_id: str, answers: List[dict]) -> dict:
-    """The Gate 1 checkbox: queues each answer for admin review (company knowledge itself is unchanged).
-    The answers are used for this RFP right away either way."""
+    """The Gate 1 checkbox: queues each answer (with the proof uploaded for that requirement) for admin review;
+    company knowledge itself is unchanged until an admin approves and publishes. The answers are used for this
+    RFP right away either way."""
     if not answers:
         return {"created": [], "skipped": None}
     from server.api.routes.auth import get_optional_user
 
     user = get_optional_user(authorization)
     if not user or not is_allowed(user.get("system_role"), "knowledge.suggestion.create"):
-        return {"created": [], "skipped": "Your account may not propose company knowledge updates (admin only)."}
+        return {"created": [], "skipped": "Your account may not send company knowledge requests."}
+    ws_dir = ROOT_DIR / "workspaces" / rfp_id
     created = []
     for answer in answers:
         try:
             created.append(create_suggestion(author=user["email"], rfp_id=rfp_id, requirement=answer.get("requirement"),
-                                             note=answer["note"])["id"])
+                                             note=answer["note"],
+                                             attachments=_proof_files(ws_dir, answer.get("req_id") or "",
+                                                                      answer.get("text") or ""))["id"])
         except (ValueError, PackError) as exc:
             return {"created": created, "skipped": str(exc)}
     return {"created": created, "skipped": None}
@@ -86,18 +104,17 @@ def get_qualification(rfp_id: str) -> dict:
     qual_json = None
     qual_path = artifacts_dir / "01_qualification.json"
     if qual_path.is_file():
-        qual_json = json.loads(qual_path.read_text(encoding="utf-8"))
-        try:  # exact RFP quotes and citations for the page; never fatal to showing the report
-            from engines.qualifier.core.sources import enrich
+        from engines.qualifier.core.sources import enriched_report
 
-            qual_json = enrich(qual_json, ws_dir)
-        except Exception:
-            pass
+        qual_json = enriched_report(qual_path, ws_dir)  # exact RFP quotes and citations, cached per file version
+        if isinstance(qual_json, dict) and qual_json.get("requirements"):
+            from engines.qualifier.core.validator import verdict_of_report
+
+            qual_json["recommendation"] = verdict_of_report(qual_json)  # the current rule, as Gate 1 applies it
 
     state = StateManager(ws_dir).load()
     return {
         "rfp_id": clean_id,
-        "overview_markdown": _read_optional_md(artifacts_dir / "01_overview_and_gaps.md"),
         "qualification_json": qual_json,
         "human_remarks": getattr(state, "human_remarks", "") or "",
         "evidence": EvidenceVault(ws_dir).list_evidence(),
@@ -114,7 +131,8 @@ def recheck_qualification(rfp_id: str, body: RecheckRequest, authorization: Opti
 
     resolutions_raw = [g.model_dump() for g in body.gap_resolutions]
     suggestions = _suggest_knowledge_updates(authorization, clean_id, [
-        {"requirement": f"{g['req_id']} {g['requirement_text']}".strip(), "note": g["response_text"].strip()}
+        {"requirement": f"{g['req_id']} {g['requirement_text']}".strip(), "note": g["response_text"].strip(),
+         "req_id": g["req_id"], "text": g["requirement_text"]}
         for g in resolutions_raw if g.get("suggest_knowledge_update") and str(g.get("response_text") or "").strip()
     ])
 

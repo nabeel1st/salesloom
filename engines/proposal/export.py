@@ -17,13 +17,13 @@ import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from engines.proposal.checks import run_checks
+from engines.proposal.diagrams import IMAGE_LINE, image_for
 from engines.proposal.tidy import Tidy
 from engines.proposal.retrieval import PROFILE
-from engines.proposal.store import REPO_ROOT, Store, config, now_iso
-from server.shared.io import load_yaml_safe
+from engines.proposal.store import REPO_ROOT, Store, branding, config, now_iso
 
 CARD_ID = re.compile(r"\s?\[(?:[a-z_]+(?:\.[a-z_]+)*):[A-Za-z0-9_.\-]+(?:\s*,\s*(?:[a-z_]+(?:\.[a-z_]+)*):[A-Za-z0-9_.\-]+)*\]")
 PLACEHOLDER = re.compile(r"\[(?!INPUT NEEDED)[^\[\]\n]{1,80}\]")
@@ -47,10 +47,6 @@ def clean(markdown: str) -> str:
     (non-breaking hyphens, narrow spaces), which change the font mid-sentence."""
     text = CARD_ID.sub("", markdown).replace("\u2011", "-").replace("\u2010", "-").replace("\u202f", " ")
     return text.strip()
-
-
-def _branding() -> Dict[str, Any]:
-    return load_yaml_safe(Path(__file__).with_name("branding.yaml")).get("branding", {})
 
 
 def _company_name(knowledge, branding: Dict[str, Any]) -> str:
@@ -210,10 +206,10 @@ def _table(doc, rows: List[List[str]], colors: Colors, label_column: bool = Fals
         pass
     _borders(table, colors.border)
     _widths(doc, table, rows, cols, label_column)
-    for i, row in enumerate(rows):
+    # cells read row by row: python-docx's table.cell(i, j) rebuilds the whole grid on every call (quadratic in size)
+    for i, (row, cells) in enumerate(zip(rows, (r.cells for r in table.rows))):
         header = i == 0 and not label_column
-        for j in range(cols):
-            cell = table.cell(i, j)
+        for j, cell in enumerate(cells):
             cell.text = ""
             text = row[j] if j < len(row) else ""
             paragraph = cell.paragraphs[0]
@@ -253,8 +249,8 @@ def _widths(doc, table, rows: List[List[str]], cols: int, label_column: bool) ->
         else:
             widths = [int(m + spare * s / sum(share)) for m, s in zip(minimum, share)]
     table.autofit = False
-    for j, width in enumerate(widths):
-        for cell in table.columns[j].cells:
+    for row in table.rows:
+        for cell, width in zip(row.cells, widths):
             cell.width = width
 
 
@@ -279,11 +275,44 @@ def _callout(doc, text: str, colors: Colors) -> None:
     doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
 
-def _render_markdown(doc, markdown: str, colors: Colors) -> None:
+def _figure(doc, caption: str, image: Optional[Path], colors: Colors) -> None:
+    """A full-width diagram with its caption below; a red placeholder when the app has not drawn its current version."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Pt
+
+    section = doc.sections[-1]
+    if image is not None:
+        from docx.shared import Emu
+        from PIL import Image
+
+        with Image.open(image) as png:  # drawn by the app at 2x the diagram's size: its own size is half, at 96 px per inch
+            natural = Emu(int(png.width / 2 / 96 * 914400))
+        picture = doc.add_paragraph()
+        picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        picture.paragraph_format.keep_with_next = True
+        picture.add_run().add_picture(str(image), width=min(natural, section.page_width - section.left_margin
+                                                            - section.right_margin))
+    else:
+        _add_inline(doc.add_paragraph(), f"[INPUT NEEDED: open the Solution Diagrams section in the app to draw {caption}]")
+    note = doc.add_paragraph()
+    note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    note.paragraph_format.space_after = Pt(10)
+    note.add_run(caption)
+    _style_runs(note, 9.5, MUTED)
+    for run in note.runs:
+        run.italic = True
+
+
+def _render_markdown(doc, markdown: str, colors: Colors, figure: Optional[Callable[[str], Optional[Path]]] = None) -> None:
+    """Markdown to Word. `figure(diagram_id)` gives the image for a diagram line "![Figure 18.1: Title](diagrams/<id>.png)"."""
     table: List[List[str]] = []
     quote: List[str] = []
     for raw in markdown.splitlines() + [""]:
         line = raw.strip()
+        image_line = IMAGE_LINE.match(line)
+        if image_line:
+            _figure(doc, image_line.group(1), figure(image_line.group(2)) if figure else None, colors)
+            continue
         if line.startswith("|") and line.count("|") >= 2:  # a row, even when its closing "|" is missing
             table.append([c.strip() for c in line.strip("|").split("|")])
             continue
@@ -471,7 +500,8 @@ def _volume_name(volume: str) -> str:
 
 def render_docx(path: Path, title: str, plan: Dict[str, Any], sections: List[Dict[str, Any]], company: str,
                 annexures: List[str], branding: Dict[str, Any], *, document_id: str = "", tender: Optional[Dict[str, Any]] = None,
-                layout: Optional[Dict[str, Any]] = None) -> None:
+                layout: Optional[Dict[str, Any]] = None, assets: Optional[Path] = None) -> None:
+    """`assets`: the proposal folder holding `diagrams/<id>.png`, the images the app drew for the Solution Diagrams."""
     import docx
     from docx.shared import Pt
 
@@ -509,7 +539,8 @@ def render_docx(path: Path, title: str, plan: Dict[str, Any], sections: List[Dic
     annex_at = next((n for n, s in enumerate(sections, start=1) if "annex" in s["title"].lower()), None)
     for number, section in enumerate(sections, start=1):
         _section_heading(doc, f"{number}. {section['title']}", colors)
-        _render_markdown(doc, clean(section.get("markdown") or ""), colors)
+        _render_markdown(doc, clean(section.get("markdown") or ""), colors,
+                         figure=(lambda diagram_id, s=section: image_for(assets, s, diagram_id)) if assets else None)
         if annexures and number == annex_at:
             _evidence_list(doc, annexures, colors)
     number = len(sections)
@@ -559,8 +590,8 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
     if blocking and cfg["export"].get("require_clean") and not override_reason.strip():
         raise ExportBlocked(blocking)
 
-    branding = _branding()
-    company = _company_name(knowledge, branding)
+    brand = branding()
+    company = _company_name(knowledge, brand)
     tidy = Tidy(package, plan, company) if package.get("requirements") is not None else None
     formats = formats or cfg["export"]["formats"]
     files, versions, warnings = [], {}, []
@@ -576,8 +607,8 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
         name = proposal_file_name(doc["id"], tender, plan)
         target = store.output / name
         layout = {k: v for k, v in (cfg["templates"].get(doc["id"]) or {}).items() if k != "sections"}
-        render_docx(target, doc["title"], plan, sections, company, annex, branding, document_id=doc["id"], tender=tender,
-                    layout=layout)
+        render_docx(target, doc["title"], plan, sections, company, annex, brand, document_id=doc["id"], tender=tender,
+                    layout=layout, assets=store.dir)
         files.append({"document": doc["id"], "format": "docx", "file": name,
                       "sha256": hashlib.sha256(target.read_bytes()).hexdigest(), "size_bytes": target.stat().st_size})
         if "pdf" in formats:

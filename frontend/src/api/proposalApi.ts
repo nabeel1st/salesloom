@@ -1,10 +1,9 @@
-import config from '../shared/config/config';
-import { authHeaders, gatewayRequest, GatewayError } from './gatewayClient';
+import { downloadFile, gatewayRequest, GatewayError } from './gatewayClient';
 
 /** Proposal generation API (/api/proposal). Every route needs a `proposal.*` permission (server/core/permissions.yaml). */
 
 export type Support = 'supported' | 'partial' | 'gap' | 'bid_action' | 'n/a';
-export type SectionKind = 'written' | 'compliance_table' | 'price_table';
+export type SectionKind = 'written' | 'compliance_table' | 'price_table' | 'diagrams';
 export type SectionState = 'not_written' | 'draft' | 'edited' | 'approved' | 'stale';
 export type IssueSeverity = 'blocking' | 'warning' | 'info';
 
@@ -20,6 +19,8 @@ export interface Requirement {
   not_applicable?: boolean;
   reason?: string;
   support?: Support | null;
+  /** What the bid team must supply before submission: proof (an eligibility item not confirmed) or an attachment. */
+  needs?: 'proof' | 'attachment' | null;
   cards: string[];
   sections: string[];
 }
@@ -124,6 +125,9 @@ export interface JobProgress {
   label: string;
   done: number;
   total: number;
+  /** Every phase the job runs, in order, and when it started (for the live panel). */
+  phases?: Array<{ id: string; label: string }>;
+  started_at?: string;
 }
 
 export interface Job {
@@ -161,7 +165,27 @@ export interface Section {
   evidence?: Array<{ id: string }>;
   issues: CheckIssue[];
   history: Array<{ version: number; author: string; reason: string; at: string }>;
+  /** Solution Diagrams section only: each figure's Mermaid, drawn in the browser. */
+  diagrams?: Diagram[];
+  diagram_errors?: Array<{ id: string; title: string; error: string }>;
+  theme?: DiagramTheme;
 }
+
+export interface Diagram {
+  id: string;
+  figure: string;
+  title: string;
+  mermaid: string;
+  hash: string;
+  description: string;
+  source: 'ai' | 'brief';
+  /** Hash of the Mermaid the stored image was drawn from; equal to `hash` when the Word export has a current image. */
+  rendered_hash?: string | null;
+  render_error?: string | null;
+}
+
+/** Brand colours (6-digit hex, no '#') and font for every diagram. */
+export interface DiagramTheme { primary: string; accent: string; font: string }
 
 /** One row of the Proposals page. */
 export interface ProposalSummary {
@@ -182,6 +206,17 @@ export interface ProposalSummary {
   exported_at: string | null;
   files: string[];
 }
+
+/** A proposal job running now (any bid), for the sidebar badge and the strips shown on other pages. */
+export interface RunningProposalJob {
+  rfp_id: string;
+  stage: string | null;
+  title: string;
+  progress: JobProgress | null;
+}
+
+export const fetchRunningProposalJobs = async (): Promise<RunningProposalJob[]> =>
+  (await gatewayRequest<{ jobs: RunningProposalJob[] }>('/proposal/jobs', { timeoutMs: 10000 })).data.jobs || [];
 
 const base = (rfpId: string) => `/proposal/${encodeURIComponent(rfpId)}`;
 
@@ -208,6 +243,10 @@ export const saveSection = (rfpId: string, sectionId: string, markdown: string, 
   call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}`, 'PUT', { markdown, base_version: baseVersion });
 export const regenerateSection = (rfpId: string, sectionId: string, instruction: string) =>
   call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}/regenerate`, 'POST', { instruction }, 300000);
+/** Stores the images the app drew for the Solution Diagrams (PNG data URLs by diagram id) and any drawing errors. */
+export const saveDiagramImages = (rfpId: string, sectionId: string, images: Record<string, string>,
+  errors: Record<string, string>) =>
+  call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}/diagrams`, 'PUT', { images, errors }, 120000);
 export const approveSection = (rfpId: string, sectionId: string) =>
   call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}/approve`, 'POST', {});
 export const fetchChecks = (rfpId: string) => call<Checks>(`${base(rfpId)}/checks`);
@@ -248,15 +287,5 @@ export function blockedIssues(err: unknown): CheckIssue[] {
 export const exportProposal = (rfpId: string, overrideReason = '') =>
   call<ExportManifest>(`${base(rfpId)}/export`, 'POST', { override_reason: overrideReason }, 180000);
 
-export async function downloadExport(rfpId: string, fileName: string): Promise<void> {
-  const url = `${config.apiBaseUrl}/deliverables/${encodeURIComponent(rfpId)}/download/${encodeURIComponent(fileName)}`;
-  const res = await fetch(url, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`Download failed (${res.status}).`);
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(await res.blob());
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(link.href);
-}
+export const downloadExport = (rfpId: string, fileName: string) =>
+  downloadFile(`/deliverables/${encodeURIComponent(rfpId)}/download/${encodeURIComponent(fileName)}`, fileName);

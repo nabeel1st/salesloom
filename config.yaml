@@ -9,22 +9,78 @@
 system:
   name: "rfp-bid-engine"
   version: "2.0.0"
-  environment: "local"            # Allowed: local | staging | production (label only)
+  environment: "local"            # Allowed: local | staging | production. Selects the profile below.
+
+# Settings that differ between machines and deployments. `system.environment` picks one.
+# local:      a developer laptop (e.g. 4 cores, 8 GB RAM, Groq free tier)
+# production: a server (8 vCPU, 16 GB RAM, Groq paid tier)
+profiles:
+  local:
+    llm_tier: "free"              # Allowed: free | paid. Picks the limits under llm.catalog.<model>.limits
+    max_parallel_calls: 6         # AI calls in flight at once, per model (the rate limiter still paces them to the key's limits)
+    max_render_parallel: 2        # PDF pages rendered to images at once (memory: 5–15 MB each)
+    max_scan_workers: 3           # processes scanning PDF pages at once (CPU cores; ~150–250 MB each)
+    max_concurrent_qualifications: 1
+  staging:
+    llm_tier: "free"
+    max_parallel_calls: 6
+    max_render_parallel: 3
+    max_scan_workers: 4
+    max_concurrent_qualifications: 2
+  production:
+    llm_tier: "paid"
+    max_parallel_calls: 10
+    max_render_parallel: 4
+    max_scan_workers: 8
+    max_concurrent_qualifications: 3
 
 llm:
   provider: "groq"                # Allowed: groq (the only provider wired today)
   mode: "groq-direct"             # Allowed: groq-direct (call Groq from this server) | openclaw (route through the OpenClaw gateway)
-  default_model: "qwen/qwen3.6-27b"   # Allowed: any Groq model id; used when a role below has no model
-  modules:                        # Model per pipeline module. Allowed: any Groq model id
+  default_model: "qwen/qwen3.6-27b"   # Allowed: a model in llm.catalog; used when a role below has no model
+  modules:                        # Model per pipeline module. Allowed: a model in llm.catalog
     module1_qualifier: "qwen/qwen3.6-27b"
     module2_analysis: "openai/gpt-oss-120b"
-  models:                         # Model per task role. Allowed: any Groq model id
-    vision_reader: "qwen/qwen3.6-27b"     # must support image input
+  models:                         # Model per task role. Allowed: a model in llm.catalog
+    vision_reader: "qwen/qwen3.6-27b"     # must be a model with vision: true
     gate1_qualifier: "qwen/qwen3.6-27b"
     deep_drafting: "openai/gpt-oss-120b"
   tier_profile: "developer"       # Allowed: developer (paid tier, parallel chunk calls) | free (sequential, rate-limit safe)
   temperature: 0.1                # Allowed: 0.0–1.0 (lower = more deterministic)
   max_chunk_tokens: 48000         # Allowed: integer >= 1000; documents larger than this are split into chunks
+
+  # Every model the system may call. To add a model: add an entry here, then name it in a role above.
+  # limits: per Groq tier; 0 = not set, learned from the rate-limit headers Groq returns with each answer.
+  #   rpm requests/min · tpm tokens/min · tpd tokens/day · otpm OUTPUT tokens/min (Groq enforces it but does not send it
+  #   in its headers, so it must be set here; the limiter paces output against it)
+  # max_output_tokens: the model's hard cap; larger requests are lowered to it (0 = no cap known).
+  # price_per_million: USD per 1M tokens, for the cost ledger (0 = not tracked).
+  catalog:
+    "qwen/qwen3.6-27b":
+      vision: true
+      max_output_tokens: 16384    # Groq rejects more for this model
+      json_reasoning: "none"      # JSON calls without hidden reasoning (it used up to 40% of the output cap). Allowed: none | default
+      max_parallel_calls: 0       # 0 = use the profile's value
+      limits:                     # otpm 32000 and tpm 250000 seen on this key (Groq on_demand tier, Dec 2026)
+        free: {rpm: 0, tpm: 250000, tpd: 0, otpm: 32000}
+        paid: {rpm: 0, tpm: 250000, tpd: 0, otpm: 32000}
+      price_per_million: {input: 0.60, output: 3.00}   # Groq list price per price trackers, Dec 2026
+    "openai/gpt-oss-120b":
+      vision: false
+      max_output_tokens: 0
+      json_reasoning: "low"       # Allowed: low | medium | high
+      max_parallel_calls: 0
+      limits:
+        free: {rpm: 0, tpm: 0, tpd: 0}
+        paid: {rpm: 0, tpm: 0, tpd: 0}
+      price_per_million: {input: 0, output: 0}
+
+  # How every AI call is paced and recorded (applies to all models and modules).
+  limits:
+    pace_from_headers: true       # read remaining requests/tokens from each Groq answer and wait instead of being rejected
+    safety_margin: 0.15           # keep this share of the per-minute token limit unused. Allowed: 0.0–0.5
+    on_daily_cap: "pause_and_notify"   # Allowed: pause_and_notify (stop cleanly, pages already read are kept) | fail
+    ledger: "workspaces/_runtime_logs/llm_calls.jsonl"   # one line per AI call: bid, step, model, tokens, time
 
 paths:                            # Relative to the repo root. Company knowledge paths: engines/knowledge/config.yaml
   templates_dir: "company_data/templates"

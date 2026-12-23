@@ -1,4 +1,5 @@
-"""Company knowledge API (/api/company): status, health, profile, search, fact checks, adding knowledge, pack updates.
+"""Company knowledge API (/api/company): status, health, profile, search, fact checks, the library (categories,
+unpublished changes, publish), bid team requests and pack updates.
 
 Every route needs a signed-in user whose role allows the action (server/core/permissions.yaml).
 Everything returned is projected for the requested privacy profile by the engine.
@@ -15,6 +16,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from engines.knowledge import KnowledgeNotBuilt, PackError, build_knowledge, build_status, current_knowledge, save_pack
+from engines.knowledge import library
 from engines.knowledge.build import BuildBusy
 from engines.knowledge.intake import check_attachment, prefill, record_types
 from engines.knowledge.pack import config as knowledge_config
@@ -55,7 +57,24 @@ class SuggestionPayload(BaseModel):
 
 
 class ApproveRequest(BaseModel):
-    changes: List[Dict[str, Any]] = Field(default_factory=list)  # required when the suggestion has none
+    """Approving a request: the admin's reviewed record (category + index + record), or raw changes, or nothing
+    (the request's own changes). It goes into the draft and is published with the next Publish."""
+    changes: List[Dict[str, Any]] = Field(default_factory=list)
+    category: Optional[str] = None
+    index: Optional[int] = None
+    record: Optional[Dict[str, Any]] = None
+
+
+class RecordPayload(BaseModel):
+    """The `payload` form field of POST /library/{category}/records (JSON); `proof_fields[i]` is the proof field
+    `files[i]` is uploaded for. In the Document library, a new record's single file is the document itself."""
+    index: Optional[int] = None
+    record: Dict[str, Any]
+    proof_fields: List[str] = Field(default_factory=list)
+
+
+class ArchiveRequest(BaseModel):
+    archived: bool = True
 
 
 class RejectRequest(BaseModel):
@@ -73,8 +92,11 @@ def _call(fn, *args, **kwargs):
     """Runs an engine call, mapping engine errors to HTTP errors."""
     try:
         return fn(*args, **kwargs)
-    except PackError as exc:
-        raise HTTPException(status_code=422, detail={"message": "company data pack would be invalid", "errors": exc.errors[:50]}) from exc
+    except PackError as exc:  # forms.FormError adds the record's problems in words, by field
+        fields = getattr(exc, "fields", None)
+        raise HTTPException(status_code=422, detail={
+            "message": "Some fields need attention" if fields else "company data pack would be invalid",
+            "errors": exc.errors[:50], "fields": fields or {}}) from exc
     except BuildBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
@@ -216,8 +238,105 @@ async def suggest_change(payload: str = Form(...), files: List[UploadFile] = Fil
 @router.post("/suggestions/{suggestion_id}/approve")
 def approve(suggestion_id: str, body: Optional[ApproveRequest] = None,
             user: dict = Depends(require_permission("knowledge.suggestion.approve"))) -> dict:
-    result = _call(approve_suggestion, suggestion_id, actor=user["email"], changes=body.changes if body else None)
+    """Approves a request into the draft (Publish applies it)."""
+    body = body or ApproveRequest()
+    changes = body.changes
+    if body.category and body.record is not None:
+        changes = _call(library.changes_for, body.category, body.record, body.index)
+    return {"draft": _call(library.accept_request, suggestion_id, actor=user["email"], changes=changes or None)}
+
+
+@router.post("/suggestions/{suggestion_id}/propose")
+def propose(suggestion_id: str, user: dict = Depends(require_permission("knowledge.suggestion.approve"))) -> dict:
+    """The AI's reading of a request as one record change, for the admin to check. Nothing is saved."""
+    return _call(library.propose_for_request, suggestion_id)
+
+
+# ------------------------------------------------------------------ library (the Company Knowledge page)
+
+@router.get("/library")
+def get_library(user: dict = Depends(can_read)) -> dict:
+    """Overview: per category what needs attention, open tender deadlines, unpublished changes, pending requests."""
+    return _call(library.overview)
+
+
+@router.get("/library/{category_id}")
+def get_category(category_id: str, user: dict = Depends(can_read)) -> dict:
+    """One category's records (unpublished changes applied), each with its status and proof documents."""
+    return _call(library.category_view, category_id)
+
+
+@router.post("/library/{category_id}/records", status_code=201)
+async def save_record(category_id: str, payload: str = Form(...), files: List[UploadFile] = File(default=[]),
+                      user: dict = Depends(require_permission("knowledge.edit"))) -> dict:
+    """Adds or edits a record as an unpublished change, with proof files (multipart: `payload` JSON + `files`)."""
+    try:
+        body = RecordPayload.model_validate_json(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"payload: {exc}") from exc
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = []
+        for n, upload in enumerate(files):
+            folder = Path(tmp) / str(n)
+            folder.mkdir()
+            saved.append({"source": await _save_upload(upload, folder), "file_name": upload.filename or "file"})
+        if category_id == "documents" and body.index is None:
+            if len(saved) != 1:
+                raise HTTPException(status_code=400, detail="a new document needs exactly one file")
+            return {"draft": _call(library.add_document, body.record, saved[0], actor=user["email"])}
+        if len(saved) != len(body.proof_fields):
+            raise HTTPException(status_code=400, detail=f"{len(saved)} file(s) but {len(body.proof_fields)} proof field(s)")
+        proof = [{**item, "field": field} for item, field in zip(saved, body.proof_fields)]
+        return {"draft": _call(library.save_record, category_id, body.record, actor=user["email"], index=body.index,
+                               proof_files=proof)}
+
+
+@router.post("/library/{category_id}/prefill")
+async def prefill_library_record(category_id: str, file: UploadFile = File(...),
+                                 user: dict = Depends(require_permission("knowledge.edit"))) -> dict:
+    """Add from a document: the AI reads the file and proposes the form's values (nothing is saved). The category
+    decides what may be read: restricted ones (financials, rates) never go to the AI."""
+    from engines.knowledge import forms
+
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = await _save_upload(file, Path(tmp))
+        try:
+            return _call(forms.prefill, category_id, saved)
+        except RuntimeError as exc:
+            return {"record": None, "sent_to_llm": False, "message": f"The AI could not read it ({exc}); fill in the form."}
+
+
+@router.post("/library/{category_id}/records/{index}/archive")
+def archive_record(category_id: str, index: int, body: ArchiveRequest,
+                   user: dict = Depends(require_permission("knowledge.edit"))) -> dict:
+    """Archives (or restores) a record as an unpublished change: kept for history, left out of company knowledge."""
+    return {"draft": _call(library.set_archived, category_id, index, body.archived, actor=user["email"])}
+
+
+@router.delete("/draft/{draft_id}")
+def discard_change(draft_id: str, user: dict = Depends(require_permission("knowledge.edit"))) -> dict:
+    """Drops one unpublished change (an approved request returns to the inbox)."""
+    _call(library.discard, draft_id, actor=user["email"])
+    return {"status": "discarded"}
+
+
+@router.post("/draft/publish")
+def publish(user: dict = Depends(require_permission("knowledge.edit"))) -> dict:
+    """Publishes every unpublished change: one new pack version, one rebuild, open bids re-checked."""
+    result = _call(library.publish, actor=user["email"])
     return {**result, "build": _recheck_bids(result["build"])}
+
+
+@router.get("/files")
+def get_file(evidence: Optional[str] = None, suggestion: Optional[str] = None, ref: Optional[str] = None,
+             user: dict = Depends(can_read)):
+    """A document for preview: a published document (`evidence`) or a file attached to a request (`suggestion` + `ref`)."""
+    from fastapi.responses import FileResponse
+
+    if not evidence and not (suggestion and ref):
+        raise HTTPException(status_code=400, detail="give evidence, or suggestion and ref")
+    target = _call(library.file_path, evidence_id=evidence, suggestion_id=suggestion, ref=ref)
+    return FileResponse(target, filename=target.name, content_disposition_type="inline")
 
 
 @router.post("/suggestions/{suggestion_id}/reject")

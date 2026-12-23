@@ -1,0 +1,603 @@
+{
+  "environment": {
+    "machine": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "os": "Windows 11",
+    "cores_physical": 4,
+    "cores_logical": 8,
+    "cpu_mhz": 2419,
+    "ram_gb": 7.7,
+    "ram_free_gb_at_start": 1.9,
+    "profile": "local",
+    "tier": "free",
+    "max_parallel_calls": 6,
+    "max_scan_workers": 3,
+    "model": "qwen/qwen3.6-27b",
+    "tpm_limit_seen": 250000,
+    "price_per_million": {
+      "input": 0.6,
+      "output": 3.0
+    },
+    "price_source": "config.yaml llm.catalog",
+    "safety_margin": 0.15,
+    "otpm_limit": 32000
+  },
+  "runs": [
+    {
+      "tender": "140-27-development-of-web-portals-and-mobile-app__3650abd9",
+      "title": "(140/27) DEVELOPMENT OF WEB PORTALS AND MOBILE APPLICATIONS (ANDROID & IOS) Services (140/27) EPADS Ref P226767",
+      "cold": true,
+      "cache_folders_cleared": 2,
+      "documents": 2,
+      "pages": 0,
+      "routes": {
+        "code_pages": 0,
+        "reviewed_pages": 0,
+        "transcribed_pages": 0
+      },
+      "verdict": "CONDITIONAL GO",
+      "requirements": 190,
+      "mandatory": 189,
+      "windows": 12,
+      "total_s": 323.5,
+      "time_to_preliminary_s": 30.14000000001397,
+      "preliminary_verdict": "CONDITIONAL GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.01600000000325963,
+          "cpu_s": 0.0,
+          "peak_rss_mb": 53.67578125,
+          "min_free_ram_gb": 1.87835693359375,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 93.82800000000861,
+          "cpu_s": 129.609375,
+          "peak_rss_mb": 1194.4921875,
+          "min_free_ram_gb": 0.5410079956054688,
+          "processes": 4
+        },
+        "gate1": {
+          "wall_s": 229.625,
+          "cpu_s": 39.34375,
+          "peak_rss_mb": 755.35546875,
+          "min_free_ram_gb": 0.13832473754882812,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "read": {
+          "calls": 79,
+          "input": 187241,
+          "output": 28430,
+          "wait_s": 102.367,
+          "latency_s": 305.851,
+          "retries": 0,
+          "cost_usd": 0.19763459999999997
+        },
+        "preliminary": {
+          "calls": 2,
+          "input": 25480,
+          "output": 4018,
+          "wait_s": 0.0,
+          "latency_s": 12.186,
+          "retries": 0,
+          "cost_usd": 0.027342
+        },
+        "gate1": {
+          "calls": 18,
+          "input": 135956,
+          "output": 71965,
+          "wait_s": 590.348,
+          "latency_s": 772.6459999999998,
+          "retries": 3,
+          "cost_usd": 0.29746859999999997
+        }
+      },
+      "golden": null,
+      "gate1_phases_s": {
+        "pack_assembly": 5.37,
+        "extract": 155.243,
+        "verify_and_complete": 9.149,
+        "decide": 55.665,
+        "validator_guardrails": 2.983,
+        "render_and_scrub": 0.283
+      }
+    },
+    {
+      "tender": "140-27-development-of-web-portals-and-mobile-app__3650abd9",
+      "title": "(140/27) DEVELOPMENT OF WEB PORTALS AND MOBILE APPLICATIONS (ANDROID & IOS) Services (140/27) EPADS Ref P226767",
+      "cold": false,
+      "cache_folders_cleared": 0,
+      "documents": 2,
+      "pages": 0,
+      "routes": {
+        "code_pages": 0,
+        "reviewed_pages": 0,
+        "transcribed_pages": 0
+      },
+      "verdict": "CONDITIONAL GO",
+      "requirements": 164,
+      "mandatory": 163,
+      "windows": 10,
+      "total_s": 178.53200000000652,
+      "time_to_preliminary_s": 9.89000000001397,
+      "preliminary_verdict": "CONDITIONAL GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.03200000000651926,
+          "cpu_s": 0.03125,
+          "peak_rss_mb": 39.25390625,
+          "min_free_ram_gb": 1.6242904663085938,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 0.5309999999881256,
+          "cpu_s": 0.890625,
+          "peak_rss_mb": 133.76953125,
+          "min_free_ram_gb": 1.5407562255859375,
+          "processes": 1
+        },
+        "gate1": {
+          "wall_s": 177.9220000000205,
+          "cpu_s": 41.5,
+          "peak_rss_mb": 550.6796875,
+          "min_free_ram_gb": 0.7652435302734375,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "preliminary": {
+          "calls": 2,
+          "input": 25480,
+          "output": 4018,
+          "wait_s": 4.092,
+          "latency_s": 15.904,
+          "retries": 0,
+          "cost_usd": 0.027342
+        },
+        "gate1": {
+          "calls": 15,
+          "input": 124202,
+          "output": 61253,
+          "wait_s": 497.42999999999995,
+          "latency_s": 646.962,
+          "retries": 0,
+          "cost_usd": 0.2582802
+        }
+      },
+      "golden": null,
+      "gate1_phases_s": {
+        "pack_assembly": 4.178,
+        "extract": 104.354,
+        "verify_and_complete": 27.166,
+        "decide": 40.177,
+        "validator_guardrails": 1.584,
+        "render_and_scrub": 0.139
+      }
+    },
+    {
+      "tender": "waf",
+      "title": "Retender-Renewal of Support and License Subscription for Web Application Firewall (WAF) Info and Comm Tech FMU/IT EQUIPMENT & SERVICES/2026-27/P238773",
+      "cold": true,
+      "cache_folders_cleared": 2,
+      "documents": 2,
+      "pages": 79,
+      "routes": {
+        "code_pages": 49,
+        "reviewed_pages": 30,
+        "transcribed_pages": 0
+      },
+      "verdict": "NO-GO",
+      "requirements": 62,
+      "mandatory": 62,
+      "windows": 5,
+      "total_s": 95.93700000000536,
+      "time_to_preliminary_s": 17.25,
+      "preliminary_verdict": "NO-GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.0,
+          "cpu_s": 0.015625,
+          "peak_rss_mb": 202.75390625,
+          "min_free_ram_gb": 0.9845161437988281,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 14.562000000005355,
+          "cpu_s": 55.90625,
+          "peak_rss_mb": 866.01953125,
+          "min_free_ram_gb": 0.38112640380859375,
+          "processes": 4
+        },
+        "gate1": {
+          "wall_s": 81.31200000000536,
+          "cpu_s": 20.078125,
+          "peak_rss_mb": 701.07421875,
+          "min_free_ram_gb": 0.44231414794921875,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "read": {
+          "calls": 30,
+          "input": 76737,
+          "output": 741,
+          "wait_s": 0.0,
+          "latency_s": 50.03599999999999,
+          "retries": 0,
+          "cost_usd": 0.048265199999999994
+        },
+        "preliminary": {
+          "calls": 2,
+          "input": 26787,
+          "output": 3239,
+          "wait_s": 5.046,
+          "latency_s": 14.326,
+          "retries": 0,
+          "cost_usd": 0.025789199999999998
+        },
+        "gate1": {
+          "calls": 8,
+          "input": 56069,
+          "output": 24822,
+          "wait_s": 149.233,
+          "latency_s": 208.62,
+          "retries": 0,
+          "cost_usd": 0.10810739999999999
+        }
+      },
+      "golden": {
+        "mandatory_recall": 1.0,
+        "mandatory_missed": [],
+        "key_facts_right": 1.0,
+        "key_facts_wrong": [],
+        "passed": true
+      },
+      "gate1_phases_s": {
+        "pack_assembly": 1.766,
+        "extract": 45.761,
+        "verify_and_complete": 1.169,
+        "decide": 31.771,
+        "validator_guardrails": 0.622,
+        "render_and_scrub": 0.064
+      }
+    },
+    {
+      "tender": "waf",
+      "title": "Retender-Renewal of Support and License Subscription for Web Application Firewall (WAF) Info and Comm Tech FMU/IT EQUIPMENT & SERVICES/2026-27/P238773",
+      "cold": false,
+      "cache_folders_cleared": 0,
+      "documents": 2,
+      "pages": 79,
+      "routes": {
+        "code_pages": 49,
+        "reviewed_pages": 30,
+        "transcribed_pages": 0
+      },
+      "verdict": "NO-GO",
+      "requirements": 63,
+      "mandatory": 63,
+      "windows": 5,
+      "total_s": 90.43700000000536,
+      "time_to_preliminary_s": 9.155999999988126,
+      "preliminary_verdict": "NO-GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.0,
+          "cpu_s": 0.015625,
+          "peak_rss_mb": 46.6015625,
+          "min_free_ram_gb": 0.7823486328125,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 0.1870000000053551,
+          "cpu_s": 0.28125,
+          "peak_rss_mb": 83.890625,
+          "min_free_ram_gb": 0.7483406066894531,
+          "processes": 1
+        },
+        "gate1": {
+          "wall_s": 90.18700000000536,
+          "cpu_s": 33.1875,
+          "peak_rss_mb": 527.91015625,
+          "min_free_ram_gb": 0.3157005310058594,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "preliminary": {
+          "calls": 2,
+          "input": 26787,
+          "output": 3239,
+          "wait_s": 7.109,
+          "latency_s": 17.343,
+          "retries": 0,
+          "cost_usd": 0.025789199999999998
+        },
+        "gate1": {
+          "calls": 8,
+          "input": 56233,
+          "output": 24856,
+          "wait_s": 109.32400000000001,
+          "latency_s": 171.10399999999998,
+          "retries": 0,
+          "cost_usd": 0.10830779999999998
+        }
+      },
+      "golden": {
+        "mandatory_recall": 1.0,
+        "mandatory_missed": [],
+        "key_facts_right": 1.0,
+        "key_facts_wrong": [],
+        "passed": true
+      },
+      "gate1_phases_s": {
+        "pack_assembly": 4.052,
+        "extract": 65.573,
+        "verify_and_complete": 0.669,
+        "decide": 18.99,
+        "validator_guardrails": 0.644,
+        "render_and_scrub": 0.066
+      }
+    },
+    {
+      "tender": "voice_ai",
+      "title": "rfp-reference",
+      "cold": true,
+      "cache_folders_cleared": 3,
+      "documents": 3,
+      "pages": 168,
+      "routes": {
+        "code_pages": 36,
+        "reviewed_pages": 124,
+        "transcribed_pages": 8
+      },
+      "verdict": "NO-GO",
+      "requirements": 342,
+      "mandatory": 342,
+      "windows": 25,
+      "total_s": 488.73399999999674,
+      "time_to_preliminary_s": 19.078999999997905,
+      "preliminary_verdict": "CONDITIONAL GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.015000000013969839,
+          "cpu_s": 0.015625,
+          "peak_rss_mb": 38.78125,
+          "min_free_ram_gb": 0.8075523376464844,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 160.73499999998603,
+          "cpu_s": 357.046875,
+          "peak_rss_mb": 1070.82421875,
+          "min_free_ram_gb": 0.3972358703613281,
+          "processes": 6
+        },
+        "gate1": {
+          "wall_s": 327.9219999999914,
+          "cpu_s": 51.125,
+          "peak_rss_mb": 636.203125,
+          "min_free_ram_gb": 0.5181388854980469,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "read": {
+          "calls": 133,
+          "input": 387887,
+          "output": 16544,
+          "wait_s": 398.54199999999986,
+          "latency_s": 665.4099999999996,
+          "retries": 3,
+          "cost_usd": 0.28236419999999995
+        },
+        "preliminary": {
+          "calls": 2,
+          "input": 45554,
+          "output": 2426,
+          "wait_s": 0.157,
+          "latency_s": 15.748999999999999,
+          "retries": 0,
+          "cost_usd": 0.03461039999999999
+        },
+        "gate1": {
+          "calls": 32,
+          "input": 260225,
+          "output": 107922,
+          "wait_s": 1016.5040000000001,
+          "latency_s": 1287.7370000000003,
+          "retries": 0,
+          "cost_usd": 0.479901
+        }
+      },
+      "golden": {
+        "mandatory_recall": 0.812,
+        "mandatory_missed": [
+          "VA-03",
+          "VA-14",
+          "VA-16"
+        ],
+        "key_facts_right": 1.0,
+        "key_facts_wrong": [],
+        "passed": false
+      },
+      "gate1_phases_s": {
+        "pack_assembly": 3.258,
+        "extract": 216.454,
+        "verify_and_complete": 10.854,
+        "decide": 93.587,
+        "validator_guardrails": 3.054,
+        "render_and_scrub": 0.251
+      }
+    },
+    {
+      "tender": "voice_ai",
+      "title": "rfp-reference",
+      "cold": false,
+      "cache_folders_cleared": 0,
+      "documents": 3,
+      "pages": 168,
+      "routes": {
+        "code_pages": 36,
+        "reviewed_pages": 124,
+        "transcribed_pages": 8
+      },
+      "verdict": "NO-GO",
+      "requirements": 311,
+      "mandatory": 311,
+      "windows": 25,
+      "total_s": 331.60999999998603,
+      "time_to_preliminary_s": 9.202999999979511,
+      "preliminary_verdict": "CONDITIONAL GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.015000000013969839,
+          "cpu_s": 0.015625,
+          "peak_rss_mb": 48.34765625,
+          "min_free_ram_gb": 0.8122596740722656,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 0.7029999999795109,
+          "cpu_s": 2.46875,
+          "peak_rss_mb": 344.6875,
+          "min_free_ram_gb": 0.6928825378417969,
+          "processes": 1
+        },
+        "gate1": {
+          "wall_s": 330.8289999999979,
+          "cpu_s": 59.25,
+          "peak_rss_mb": 550.7734375,
+          "min_free_ram_gb": 0.4243316650390625,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "preliminary": {
+          "calls": 2,
+          "input": 54425,
+          "output": 3646,
+          "wait_s": 1.687,
+          "latency_s": 16.311,
+          "retries": 0,
+          "cost_usd": 0.043593
+        },
+        "gate1": {
+          "calls": 31,
+          "input": 248838,
+          "output": 97235,
+          "wait_s": 1000.3530000000001,
+          "latency_s": 1271.3019999999997,
+          "retries": 0,
+          "cost_usd": 0.4410078
+        }
+      },
+      "golden": {
+        "mandatory_recall": 0.875,
+        "mandatory_missed": [
+          "VA-03",
+          "VA-14"
+        ],
+        "key_facts_right": 1.0,
+        "key_facts_wrong": [],
+        "passed": false
+      },
+      "gate1_phases_s": {
+        "pack_assembly": 3.785,
+        "extract": 209.322,
+        "verify_and_complete": 6.639,
+        "decide": 102.637,
+        "validator_guardrails": 7.144,
+        "render_and_scrub": 0.87
+      }
+    },
+    {
+      "tender": "kppra_lab",
+      "title": "SUPPLY & INSTALLATION OF SCIENTIFIC, IT, LABORATORY, ICT, NETWORK, OFFICE AND LIBRARY AUTOMATION EQUIPMENT",
+      "cold": true,
+      "cache_folders_cleared": 2,
+      "documents": 2,
+      "pages": 80,
+      "routes": {
+        "code_pages": 1,
+        "reviewed_pages": 1,
+        "transcribed_pages": 78
+      },
+      "verdict": "CONDITIONAL GO",
+      "requirements": 98,
+      "mandatory": 98,
+      "windows": 9,
+      "total_s": 410.89000000001397,
+      "time_to_preliminary_s": 10.25,
+      "preliminary_verdict": "CONDITIONAL GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.03200000000651926,
+          "cpu_s": 0.03125,
+          "peak_rss_mb": 146.8359375,
+          "min_free_ram_gb": 0.8137702941894531,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 284.9529999999795,
+          "cpu_s": 60.3125,
+          "peak_rss_mb": 779.14453125,
+          "min_free_ram_gb": 0.2739410400390625,
+          "processes": 4
+        },
+        "gate1": {
+          "wall_s": 125.81200000000536,
+          "cpu_s": 20.234375,
+          "peak_rss_mb": 480.53515625,
+          "min_free_ram_gb": 0.2699432373046875,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "read": {
+          "calls": 82,
+          "input": 162852,
+          "output": 103628,
+          "wait_s": 1180.163,
+          "latency_s": 1570.2820000000006,
+          "retries": 3,
+          "cost_usd": 0.4085952
+        },
+        "preliminary": {
+          "calls": 2,
+          "input": 24137,
+          "output": 3423,
+          "wait_s": 1.233,
+          "latency_s": 16.686,
+          "retries": 0,
+          "cost_usd": 0.024751199999999998
+        },
+        "gate1": {
+          "calls": 13,
+          "input": 101623,
+          "output": 42745,
+          "wait_s": 238.76200000000003,
+          "latency_s": 348.031,
+          "retries": 0,
+          "cost_usd": 0.18920879999999998
+        }
+      },
+      "golden": {
+        "mandatory_recall": 1.0,
+        "mandatory_missed": [],
+        "key_facts_right": 1.0,
+        "key_facts_wrong": [],
+        "passed": true
+      },
+      "gate1_phases_s": {
+        "pack_assembly": 3.02,
+        "extract": 79.195,
+        "verify_and_complete": 5.612,
+        "decide": 36.279,
+        "validator_guardrails": 1.284,
+        "render_and_scrub": 0.144
+      }
+    }
+  ]
+}

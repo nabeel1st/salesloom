@@ -6,7 +6,8 @@ paths:
   evidence_dir: company_data/evidence              # files named by the pack's evidence[].file_name
   build_dir: company_data/.build                   # versioned builds; keep inside a git-ignored folder
   suggestions_file: company_data/suggestions.json
-  pending_dir: company_data/pending                # files attached to suggestions awaiting review
+  pending_dir: company_data/pending                # files attached to suggestions and unpublished edits
+  draft_file: company_data/draft.json              # unpublished changes (edits, archives, approved requests)
   audit_log: company_data/audit.log                # one JSON line per change to company knowledge
   eval_file: company_data/eval/search_eval.yaml    # labeled queries for `python -m engines.knowledge bench`
   fact_eval_file: company_data/eval/facts_eval.yaml # labeled requirements for `python -m engines.knowledge bench --facts`
@@ -89,6 +90,285 @@ intake:
   max_output_tokens: 2000         # Allowed: 200-8000
   max_text_chars: 20000           # document text sent at most (after personal data is removed). Allowed: 1000-200000
   recheck_open_bids: true         # after knowledge changes, re-check stored fact criteria of bids still at Gate 1 (no LLM). Allowed: true | false
+
+# The Company Knowledge page: the pack shown as categories of records (GET /api/company/library).
+# Edits, archives and approved requests collect as a draft; Publish saves one pack version and rebuilds once.
+# Allowed per category:
+#   section: dotted path of a pack list (or object, with single: true)      title / subtitle: card templates ({field|filter})
+#   columns: {label: template} shown in the table                            proof: fields holding evidence ids
+#   proof_label: what the proof is called      proof_category: evidence category for a file uploaded as that proof
+#   expiry: field with an expiry date          never_expires: boolean field that switches the expiry check off
+#   restricted: true = shown only with a note that it never leaves the company (financials, rates)
+library:
+  expiry_warning_days: 60          # "expires soon" within this many days. Allowed: 1-365
+  # group: the heading the category sits under in the Library list. description: one line under its title.
+  # expiry_required: a record without an expiry date is flagged quietly ("No expiry date recorded").
+  # unlinked_only: show only documents that prove no record (the others are shown inside their record).
+  categories:
+    - {id: company, label: Company profile, group: Company, section: company, single: true, title: "{legal_name}",
+       subtitle: "{entity_type} · {headquarters_city}", description: "Legal identity, offices and workforce."}
+    - {id: capabilities, label: Capabilities, group: Company, section: capabilities.domains, title: "{name}",
+       subtitle: "{description}", description: "What the company delivers; used to match tender scope."}
+    - {id: policies, label: Policies, group: Company, section: policy.exclusions, title: "{statement}",
+       subtitle: "{severity} flag", columns: {Awaiting confirmation: "{proposed}"},
+       description: "Work the company does not bid for; tenders that match are flagged."}
+    - {id: certificates, label: Certificates & registrations, group: Eligibility, section: registrations, title: "{authority}",
+       subtitle: "{kind} · {number}", columns: {Standing: "{status}", Expires: "{expiry_date}"},
+       expiry: expiry_date, never_expires: non_expiring, expiry_required: true, proof: [evidence_ids], proof_label: Certificate,
+       proof_category: certification, description: "Registrations and certifications tenders ask for as eligibility."}
+    - {id: oem, label: OEM partnerships, group: Eligibility, section: capabilities.oem_partnerships, title: "{oem}",
+       subtitle: "{level}", columns: {Valid to: "{valid_to}"}, expiry: valid_to, proof: [evidence_ids],
+       proof_label: Partner certificate, proof_category: oem_letter, description: "Manufacturer partnerships and authorisations."}
+    - {id: projects, label: Past projects, group: Experience, section: projects, title: "{title}",
+       subtitle: "{client.name} · {award_date|year}", columns: {Delivery: "{status}", Value: "{contract_value|band}"},
+       proof: [completion_evidence_ids], proof_label: Completion certificate, proof_category: completion_certificate,
+       description: "Delivered and ongoing contracts, used as experience references."}
+    - {id: people, label: People & CVs, group: Experience, section: key_personnel, title: "{name}", subtitle: "{role_title}",
+       columns: {Experience: "{years_experience}", Employment: "{employment}"}, proof: [cv_evidence_id],
+       proof_label: CV, proof_category: cv, description: "Key staff proposed in bids, with their CVs."}
+    - {id: financials, label: Financials, group: Commercial, section: financials.years, title: "{fiscal_year}",
+       subtitle: "{auditor}", columns: {Audited: "{audited}", Opinion: "{audit_opinion}"}, proof: [evidence_ids],
+       proof_label: Audited statements, proof_category: audited_financials, restricted: true,
+       description: "Audited figures per fiscal year, checked against turnover criteria."}
+    - {id: rates, label: Rate cards, group: Commercial, section: rate_cards, title: "{role_or_service}",
+       subtitle: "{amount} {currency} per {unit}", columns: {Valid to: "{valid_to}"}, expiry: valid_to, restricted: true,
+       description: "Day rates and service prices used for the financial proposal."}
+    - {id: documents, label: Other documents, group: Files, section: evidence, title: "{title}", subtitle: "{category} · {issuer}",
+       columns: {Issued: "{issue_date}", Expires: "{expiry_date}"}, expiry: expiry_date, unlinked_only: true,
+       description: "Files that belong to no record. Proof of a record is shown inside that record."}
+  # ---------------------------------------------------------------- forms (engines/knowledge/forms.py)
+  # What the admin sees when viewing, editing and adding a record. Fields are schema paths ("client.name").
+  # The system fills everything under `system_fields` / a category's `auto`, so the admin never types ids or codes.
+  form:
+    # Never shown, at any depth: kept as they are on edit, set by the system on add.
+    system_fields: [archived, evidence_ids, completion_evidence_ids, source_evidence_ids, cv_evidence_id, superseded_by,
+                    is_superseded, ocr_quality, status_as_of, sensitivity, restriction_reason, disclosure, evidence_id,
+                    file_name, project_id, person_id, id, code]
+    long_text: [scope_summary, description, statement, scope, notes, note, term_note]   # multi-line boxes
+    currencies: [PKR, USD, EUR, GBP, AED, SAR, AUD, CNY]                              # suggested currency codes
+    # Fields that hold ids of other records: picked by name from `section`, stored as `key`, shown with `label`.
+    links:
+      capability_ids: {section: capabilities.taxonomy, key: id, label: "{label}"}
+      project_ids: {section: projects, key: project_id, label: "{title} ({client.name})"}
+    # Labels and one-line help shared by every category (a category's own `fields` win).
+    fields:
+      status: {label: Status}
+      issue_date: {label: Issue date}
+      expiry_date: {label: Expiry date, help: "Leave empty if it never expires (tick the box below)."}
+      valid_from: {label: Valid from}
+      valid_to: {label: Valid until}
+      technologies: {label: Technologies, help: "Press Enter or type a comma after each one."}
+      capability_ids: {label: Capabilities, help: "What this work shows the company can do; used to match tenders."}
+      notes: {label: Internal notes, help: "Seen only inside the company."}
+      currency: {label: Currency}
+      amount: {label: Amount}
+    # Words for fixed choices; unlisted values are shown as words automatically ("sector_regulator" -> "Sector regulator").
+    options:
+      role: {prime: Main contractor, subcontractor: Subcontractor, consortium_lead: Consortium lead,
+             consortium_member: Consortium member, partner_delivery: Delivered through a partner, oem_reseller: OEM reseller}
+      unit: {hour: Per hour, day: Per day, month: Per month, year: Per year, fixed: Fixed price}
+      tax_basis: {inclusive: Including tax, exclusive: Excluding tax, unknown: Not stated}
+      basis: {contract_total: Total contract value, framework_ceiling: Framework ceiling, per_unit: Per unit, per_hour: Per hour,
+              per_day: Per day, per_month: Per month, per_year: Per year}
+      severity: {red: "Red: do not bid", yellow: "Yellow: review before bidding"}
+      audit_opinion: {unqualified: Unqualified (clean), qualified: Qualified, adverse: Adverse, disclaimer: Disclaimer of opinion,
+                      unaudited: Not audited}
+      employment: {employee: Employee, contract: Contractor, former: Former staff, unknown: Not known}
+      stream: {goods_local: Goods (local), services_local: Services (local), services_export: Services (export), other: Other}
+    # "Can this appear in proposals?": one question that sets the detailed privacy fields. A restricted record
+    # (e.g. defence) stays restricted unless "Yes" is chosen.
+    sharing:
+      label: Can this appear in proposals?
+      categories: [projects, documents]
+      options:
+        - {value: full, label: "Yes", help: "Name, client and details may be used in proposals.",
+           match: {disclosure.mode: [full, redact_pricing, redact_technical]},
+           set: {sensitivity: public, disclosure: {attachable: true, mode: full, client_consent_required: false}}}
+        - {value: anonymous, label: "Yes, without naming the client", help: "Described in general terms; the client is not named.",
+           match: {disclosure.mode: [anonymized_summary]},
+           set: {sensitivity: internal, disclosure: {attachable: false, mode: anonymized_summary, client_consent_required: true}}}
+        - {value: internal, label: Internal only, help: "Used to check eligibility, never shown in a proposal.",
+           match: {disclosure.mode: [internal_only]},
+           set: {sensitivity: internal, disclosure: {attachable: false, mode: internal_only, client_consent_required: false}}}
+    # Per category: intro line, sections (field paths, in order; unlisted visible fields go to "More details"),
+    # field labels/help, `show_if` (a field shown only when another has a value), `auto` (filled by the system: next:<format> numbers, slug:<fields> codes), `defaults` for a
+    # new record, and `prefill` (Add can start from a document the AI reads; restricted categories never do).
+    categories:
+      company:
+        intro: The company's legal identity, used on every proposal cover and eligibility check.
+        sections:
+          - {title: Company, fields: [legal_name, entity_type, headquarters_city, website, aliases]}
+          - {title: Incorporation, fields: [incorporation.date, incorporation.registry, incorporation.registration_number, incorporation.country]}
+          - {title: Offices, fields: [offices]}
+          - {title: Staff numbers, fields: [workforce]}
+          - {title: Ownership, fields: [ownership.paid_up_capital, ownership.shareholders, ownership.related_entities]}
+        fields:
+          legal_name: {label: Legal name, help: "Exactly as registered (e.g. on the SECP certificate)."}
+          entity_type: {label: Company type}
+          headquarters_city: {label: Head office city}
+          aliases: {label: Other names, help: "Trading names or short names tenders may use."}
+          incorporation.date: {label: Date of incorporation}
+          incorporation.registry: {label: Registered with, help: "e.g. SECP"}
+          incorporation.registration_number: {label: Registration number}
+          incorporation.country: {label: Country, help: "Two-letter code, e.g. PK"}
+          offices: {label: Offices, item: office}
+          offices.office_type: {label: Type}
+          offices.period: {label: Period, help: "e.g. 2019–present"}
+          workforce: {label: Staff per year, item: year}
+          workforce.fiscal_year: {label: Fiscal year, help: "e.g. FY2025"}
+          workforce.year_end_headcount: {label: Staff at year end}
+          workforce.average_headcount: {label: Average staff}
+          ownership.paid_up_capital: {label: Paid-up capital}
+          ownership.shareholders: {label: Shareholders, item: shareholder}
+          ownership.shareholders.percentage: {label: "Share (%)"}
+          ownership.related_entities: {label: Related companies}
+      capabilities:
+        intro: A service line the company delivers. Projects and people are linked to these to match tender scope.
+        sections:
+          - {title: Capability, fields: [name, description, technologies, capability_ids]}
+        fields:
+          name: {label: Name, help: "e.g. Web & mobile applications"}
+          description: {label: What it covers}
+          capability_ids: {label: Related capabilities}
+        auto: {id: "slug:name"}
+        defaults: {capability_ids: [], technologies: []}
+      policies:
+        intro: Work the company does not bid for. Tenders that match are flagged at qualification.
+        sections:
+          - {title: Policy, fields: [statement, severity, patterns, proposed]}
+        fields:
+          statement: {label: Policy, help: "e.g. We do not bid for hardware-only supply contracts."}
+          severity: {label: How strict}
+          patterns: {label: Words that trigger it, help: "Words or phrases in a tender that mean this policy applies."}
+          proposed: {label: Awaiting management confirmation, help: "Unconfirmed policies are shown but not applied."}
+        auto: {id: "slug:statement"}
+        defaults: {proposed: false, patterns: []}
+      certificates:
+        intro: A registration or certificate tenders ask for. Attach the certificate as proof.
+        prefill: true
+        sections:
+          - {title: Certificate, fields: [authority, kind, number, status]}
+          - {title: Validity, fields: [issue_date, expiry_date, non_expiring]}
+          - {title: Details, fields: [scope, certifying_body, notes]}
+        fields:
+          authority: {label: Issued by, help: "The authority or body, e.g. Federal Board of Revenue (FBR)."}
+          kind: {label: Type}
+          number: {label: Registration / certificate number}
+          non_expiring: {label: Never expires}
+          scope: {label: What it covers}
+          certifying_body: {label: Certifying body, help: "For certifications: who audited it (e.g. the ISO registrar)."}
+        show_if: {expiry_date: {non_expiring: [false, null]}}
+        auto: {code: "slug:authority,kind"}
+        defaults: {status: active, non_expiring: false, evidence_ids: []}
+      oem:
+        intro: A manufacturer partnership or authorisation (e.g. Cisco Partner). Attach the partner letter.
+        prefill: true
+        sections:
+          - {title: Partnership, fields: [oem, level, valid_to]}
+        fields:
+          oem: {label: Manufacturer, help: "e.g. Cisco, Microsoft, Dell"}
+          level: {label: Partner level, help: "As the manufacturer states it, e.g. Gold Partner."}
+        defaults: {evidence_ids: []}
+      projects:
+        intro: A contract the company delivered or is delivering. Used as experience in proposals.
+        prefill: true
+        sections:
+          - {title: Project, fields: [title, scope_summary, status, role]}
+          - {title: Client, fields: [client.name, client.type, client.sector, client.country]}
+          - {title: Dates, fields: [award_date, start_date, end_date]}
+          - {title: Contract value, fields: [contract_value.value_known, contract_value.amount, contract_value.currency,
+                                             contract_value.basis, contract_value.tax_basis]}
+          - {title: Skills shown, fields: [capability_ids, technologies]}
+          - {title: Sharing, fields: [sharing]}
+        fields:
+          title: {label: Project name}
+          scope_summary: {label: What was delivered, help: "Two or three sentences a proposal can quote."}
+          role: {label: Our role}
+          client.name: {label: Client}
+          client.type: {label: Client type}
+          client.sector: {label: Sector, help: "e.g. Banking, Energy"}
+          client.country: {label: Country, help: "Two-letter code, e.g. PK"}
+          award_date: {label: Award date, help: "When the contract was signed or awarded."}
+          contract_value.value_known: {label: Contract value is known}
+          contract_value.amount: {label: Contract value}
+          contract_value.basis: {label: Value is}
+          contract_value.tax_basis: {label: Tax}
+          contract_value.note: {label: Note on the value}
+          contract_reference: {label: Contract / PO number}
+          term_note: {label: Note on the term}
+        show_if:
+          contract_value.amount: {contract_value.value_known: [true]}
+          contract_value.currency: {contract_value.value_known: [true]}
+          contract_value.basis: {contract_value.value_known: [true]}
+          contract_value.tax_basis: {contract_value.value_known: [true]}
+          end_date: {status: [completed, terminated, warranty_support]}
+        auto: {project_id: "next:P-{:03d}"}
+        defaults: {status: completed, role: prime, client: {country: PK}, contract_value: {value_known: false},
+                   capability_ids: [], technologies: [], evidence_ids: [], completion_evidence_ids: [],
+                   sensitivity: public, disclosure: {attachable: true, mode: full, client_consent_required: false}}
+      people:
+        intro: A key person proposed in bids. Attach their CV.
+        prefill: true
+        sections:
+          - {title: Person, fields: [name, role_title, employment, years_experience]}
+          - {title: Qualifications, fields: [qualifications, certifications]}
+          - {title: Experience, fields: [capability_ids, project_ids]}
+        fields:
+          role_title: {label: Job title}
+          years_experience: {label: Years of experience}
+          qualifications: {label: Degrees, help: "e.g. BS Computer Science"}
+          certifications: {label: Certifications, help: "e.g. PMP, AWS Solutions Architect"}
+          capability_ids: {label: Skills, help: "Capabilities this person brings."}
+          project_ids: {label: Projects worked on}
+        auto: {person_id: "next:K-{:03d}"}
+        defaults: {employment: employee, qualifications: [], certifications: [], capability_ids: [], project_ids: [], evidence_ids: []}
+      financials:
+        intro: Audited figures for one fiscal year (internal only, never sent to the AI). Attach the audited statements.
+        sections:
+          - {title: Year, fields: [fiscal_year, audited, auditor, audit_opinion, audit_report_date]}
+          - {title: Income, fields: [metrics.revenue_gross, metrics.revenue_net, metrics.cost_of_revenue, metrics.gross_profit,
+                                     metrics.profit_before_tax, metrics.profit_after_tax]}
+          - {title: Balance sheet, fields: [metrics.total_assets, metrics.current_assets, metrics.current_liabilities,
+                                            metrics.working_capital, metrics.equity, metrics.cash_and_bank]}
+          - {title: Other, fields: [metrics.operating_cash_flow, metrics.bank_guarantees_outstanding,
+                                    metrics.profit_before_tax_and_levy, metrics.levy, revenue_breakdown]}
+        fields:
+          fiscal_year: {label: Fiscal year, help: "e.g. FY2025"}
+          audited: {label: Audited}
+          audit_report_date: {label: Audit report date}
+          metrics.revenue_gross: {label: Revenue (gross)}
+          metrics.revenue_net: {label: Revenue (net), help: "The turnover figure tenders usually ask for."}
+          metrics.profit_before_tax_and_levy: {label: Profit before tax and levy}
+          revenue_breakdown: {label: Revenue by type, item: line}
+          revenue_breakdown.stream: {label: Type}
+        defaults: {audited: true, metrics: {}, revenue_breakdown: [], evidence_ids: []}
+      rates:
+        intro: A price the company charges for a role or service (internal only, never sent to the AI).
+        sections:
+          - {title: Rate, fields: [role_or_service, amount, currency, unit, tax_basis]}
+          - {title: Validity, fields: [valid_from, valid_to]}
+        fields:
+          role_or_service: {label: Role or service, help: "e.g. Senior Software Engineer"}
+          unit: {label: Charged}
+          tax_basis: {label: Tax}
+        defaults: {unit: day, currency: PKR, tax_basis: exclusive, evidence_ids: []}
+      documents:
+        intro: A file that belongs to no record (proof of a record is added inside that record).
+        prefill: true
+        sections:
+          - {title: Document, fields: [title, category, issuer, reference_number]}
+          - {title: Dates, fields: [issue_date, expiry_date, fiscal_years]}
+          - {title: Sharing, fields: [sharing]}
+        fields:
+          category: {label: Type of document}
+          issuer: {label: Issued by}
+          reference_number: {label: Reference number}
+          fiscal_years: {label: Fiscal years covered, help: "For financial documents, e.g. FY2025."}
+        defaults: {category: other, fiscal_years: [], is_superseded: false, superseded_by: null, sensitivity: internal,
+                   disclosure: {attachable: true, mode: full, client_consent_required: false}}
+  # The AI maps a bid team request (answer + attached proof) to a proposed change for the admin to check.
+  # Uses intake.ai_prefill for which attached files may be read (restricted files never are).
+  request_mapping: true            # Allowed: true | false (the admin fills the form by hand)
 
 # Company knowledge chat (POST /api/company/ask). Answers come only from evidence cards.
 chat:

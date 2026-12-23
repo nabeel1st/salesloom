@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 import json
+import math
 from pathlib import Path
 import re
 import time
@@ -94,8 +95,12 @@ _MONTH_ALIAS_MAP = {
 }
 
 
+_WEEKDAY_PREFIX_RE = re.compile(r"^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?,?\s+", re.I)
+
+
 def parse_tender_date(raw: Optional[str]) -> Optional[date]:
     text = re.sub(r"\s+", " ", (raw or "")).strip()
+    text = _WEEKDAY_PREFIX_RE.sub("", text)  # "Thursday, December 31, 2026" -> "December 31, 2026"
     if not text:
         return None
     if re.match(r"^\d{4}-\d{2}-\d{2}[T\s]", text):
@@ -182,35 +187,72 @@ def _field_weighted_matches(
     return hits_ordered, fields_seen, round(score, 3)
 
 
+# The Stage 1 match score: a weighted mean of five signals, each on 0..1, so a tender only nears 100% when every
+# signal is strong. Keywords and concrete tech terms saturate (the 5th term adds less than the 1st); semantic
+# similarity is rescaled from the band it actually spans (about 0.5-0.8 on real tenders), where raw it would add a
+# near-constant to every score. A mild curve (power 0.75) spreads the middle of the range.
+L1_SCORE_WEIGHTS = {"keywords": 0.35, "concrete": 0.20, "capability": 0.20, "semantic": 0.15, "context": 0.10}
+L1_SEMANTIC_BAND = (0.50, 0.80)
+_KEYWORD_SCORE_PER_TERM = 0.24  # `_field_weighted_matches`: score = sum of field weights x 0.24
+# Match tiers on this scale (the frontend mirrors them): the best fits score about 0.6-0.85, a typical in-domain
+# tender about 0.4.
+L1_MATCH_STRONG = 0.60
+L1_MATCH_MODERATE = 0.35
+
+
+def _clamp01(x: float) -> float:
+    return max(0.0, min(1.0, float(x or 0.0)))
+
+
+def l1_score_signals(*, inc: List[str], concrete_hits: set[str], keyword_score: Optional[float] = None,
+                     capability_score: float = 0.0, semantic_score: float = 0.0, context_score: float = 0.0) -> Dict[str, float]:
+    """The five Stage 1 signals on 0..1 (see L1_SCORE_WEIGHTS)."""
+    term_mass = (keyword_score / _KEYWORD_SCORE_PER_TERM if keyword_score is not None
+                 else len({t.lower().strip() for t in inc if str(t).strip()}))
+    lo, hi = L1_SEMANTIC_BAND
+    return {
+        "keywords": 1 - math.exp(-0.45 * term_mass),
+        "concrete": 1 - math.exp(-0.6 * len(concrete_hits)),
+        "capability": _clamp01(capability_score),
+        "semantic": _clamp01((float(semantic_score or 0.0) - lo) / (hi - lo)),
+        "context": _clamp01(context_score),
+    }
+
+
 def _compute_l1_score(
     *,
-    title_clean: str,
     inc: List[str],
     exc: List[str],
     concrete_hits: set[str],
-    att_hints: str,
     status: DomainFilterStatus,
+    keyword_score: Optional[float] = None,
     capability_score: float = 0.0,
     semantic_score: float = 0.0,
     context_score: float = 0.0,
 ) -> float:
-    """Computes an explainable multi-signal Stage 1 score (0.00–0.99)."""
+    """The Stage 1 match score (0.00-0.99): weighted signals, curved; manual-review tenders lose a little per
+    contextual exclude term and stay below 0.75."""
     if status == DomainFilterStatus.IGNORED_OUT_OF_DOMAIN:
         return 0.0
-    unique_inc = {t.lower().strip() for t in inc if str(t).strip()}
-    term_weight = min(0.42, len(unique_inc) * 0.13)
-    concrete_bonus = min(0.28, len(concrete_hits) * 0.11)
-    att_low = (att_hints or "").lower()
-    att_bonus = 0.08 if any(t in att_low for t in unique_inc) else 0.0
-    word_bonus = 0.12 if len((title_clean or "").split()) >= 4 else 0.05
-    kw_raw = term_weight + concrete_bonus + att_bonus + word_bonus
-    multi_bonus = min(0.22, capability_score * 0.16 + semantic_score * 0.12 + context_score * 0.08)
-    raw = max(kw_raw, semantic_score * 0.65) + (multi_bonus if kw_raw > 0 else 0.0)
+    signals = l1_score_signals(inc=inc, concrete_hits=concrete_hits, keyword_score=keyword_score,
+                               capability_score=capability_score, semantic_score=semantic_score, context_score=context_score)
+    score = sum(L1_SCORE_WEIGHTS[k] * v for k, v in signals.items()) ** 0.75
     if status == DomainFilterStatus.NEEDS_MANUAL_DOMAIN_REVIEW:
-        raw = max(0.20, raw - min(0.16, len(exc) * 0.06))
-        return round(min(0.74, raw), 3)
-    return round(max(0.25, min(0.99, raw)), 3)
-    return round(max(0.25, min(0.99, raw)), 3)
+        return round(min(0.74, max(0.0, score - min(0.15, len(exc) * 0.05))), 3)
+    return round(min(0.99, score), 3)
+
+
+def rescore_l1_verdict(verdict: DomainFilterVerdict, concrete_terms: Optional[set[str]] = None) -> float:
+    """A stored verdict's score under the current formula, from the signals it already holds (no re-screening)."""
+    concrete = concrete_terms if concrete_terms is not None else {
+        t.lower() for t in DiscoveryDictionaries().domain_keywords.concrete_tech_terms}
+    s = verdict.signal_breakdown
+    inc = list(verdict.matched_include_terms or [])
+    return _compute_l1_score(
+        inc=inc, exc=list(verdict.matched_exclude_terms or []), concrete_hits={t.lower() for t in inc} & concrete,
+        status=verdict.status, keyword_score=(s.keyword_score or None) if s else None,
+        capability_score=s.capability_score if s else 0.0, semantic_score=s.semantic_score if s else 0.0,
+        context_score=s.context_score if s else 0.0)
 
 
 def backfill_l1_score_from_metadata(title: str, category: str, l1_reason: str) -> Tuple[float, List[str]]:
@@ -236,11 +278,9 @@ def backfill_l1_score_from_metadata(title: str, category: str, l1_reason: str) -
         else DomainFilterStatus.CANDIDATE_IN_DOMAIN
     )
     score = _compute_l1_score(
-        title_clean=title,
         inc=terms,
         exc=exc,
         concrete_hits=concrete_hits,
-        att_hints="",
         status=status,
     )
     return score, terms
@@ -481,12 +521,11 @@ def evaluate_domain_relevance(
         return DomainFilterVerdict(
             status=st,
             score_hint=_compute_l1_score(
-                title_clean=title_clean,
                 inc=inc,
                 exc=exc,
                 concrete_hits=effective_concrete,
-                att_hints=att_hints,
                 status=st,
+                keyword_score=keyword_score,
                 capability_score=cap_score,
                 semantic_score=sem_score,
                 context_score=context_score,
@@ -524,12 +563,11 @@ def evaluate_domain_relevance(
         return DomainFilterVerdict(
             status=st,
             score_hint=_compute_l1_score(
-                title_clean=title_clean,
                 inc=combined_inc,
                 exc=[],
                 concrete_hits=effective_concrete,
-                att_hints=att_hints,
                 status=st,
+                keyword_score=keyword_score if inc else None,
                 capability_score=cap_score,
                 semantic_score=sem_score,
                 context_score=context_score,

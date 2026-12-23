@@ -9,8 +9,9 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from engines.proposal import progress
+from engines.proposal import diagrams, progress
 from engines.proposal.citations import citation_problems, known_clause_numbers, requirement_citations
+from engines.proposal.plan import AI_KINDS
 from engines.proposal.retrieval import PROFILE, card_text
 from engines.proposal.store import Ai, Store, config, normalize, now_iso, prompt
 from engines.proposal.writer import refresh_code_sections
@@ -77,6 +78,8 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
         text_norm = normalize(markdown)
         for match in INPUT_NEEDED.finditer(markdown):
             issue("input_needed", f"Unresolved input: {match.group(1).strip() or 'value needed'}", sid)
+        if section.get("kind") == "diagrams":
+            _diagram_issues(section, issue, cert_patterns, company_norm, inputs_text + rfp_text)
         if section.get("kind") != "written":
             continue
         planned_section = planned.get(sid, {})
@@ -151,7 +154,7 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
                                       "evidence: review before submission.", sid)
 
     for sid, planned_section in planned.items():
-        if planned_section["kind"] == "written" and not store.section(sid):
+        if planned_section["kind"] in AI_KINDS and not store.section(sid):
             issue("not_written", f"Section '{planned_section['title']}' has not been written yet.", sid, level="blocking")
         for rid in planned_section.get("requirement_ids") or []:
             req = reqs.get(rid)
@@ -166,6 +169,33 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
     store.write("checks.json", result)
     store.write_artifact("04_checks.md", render_checks(result, planned))
     return result
+
+
+def _diagram_issues(section: Dict[str, Any], issue, cert_patterns: List[re.Pattern], company_norm: str, money_sources: str) -> None:
+    """The Solution Diagrams section: diagrams that failed or are not drawn yet, and their labels' prices and certifications."""
+    sid = section["id"]
+    for failed in section.get("diagram_errors") or []:
+        issue("diagram_failed", f"'{failed['title']}' could not be written ({failed['error']}): rewrite this section.", sid)
+    for d in section.get("diagrams") or []:
+        if d.get("render_error"):
+            issue("diagram_failed", f"Figure {d['figure']} '{d['title']}' does not draw ({d['render_error'][:120]}): rewrite "
+                                    "this section.", sid)
+    pending = [d for d in diagrams.unrendered(section) if not d.get("render_error")]
+    if pending:
+        issue("diagram_not_rendered", "Open this section in the app to draw " + ", ".join(f"Figure {d['figure']}" for d in pending)
+              + " before export; until then the Word file shows a placeholder.", sid)
+    labels = "\n".join(diagrams.mermaid_labels(d.get("mermaid") or "") for d in section.get("diagrams") or [])
+    for pattern in cert_patterns:
+        for mention in {m.group(0).strip() for m in pattern.finditer(labels)}:
+            if normalize(mention) not in company_norm:
+                issue("unheld_certification", f"A diagram mentions '{mention}', which the company knowledge does not hold.", sid)
+    money_digits = {_digits(n) for n in NUMBER.findall(money_sources)}
+    for amount in {m.group(0).strip() for m in MONEY.finditer(labels)}:
+        if _digits(amount) and _digits(amount) not in money_digits:
+            issue("price_in_text", f"Money amount '{amount}' in a diagram is not from the bid inputs or the RFP.", sid)
+    if section.get("diagrams"):
+        issue("diagram_review", f"{len(section['diagrams'])} proposed diagram(s): the technical team should review them before "
+                                "submission (download the .mmd source to edit in any Mermaid viewer).", sid)
 
 
 def _hash(text: str) -> str:

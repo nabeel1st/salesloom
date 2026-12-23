@@ -5,14 +5,15 @@
 # Adding a role needs no code change.
 roles:
   admin: ["*"]
-  # Every signed-in user works on proposals, as on discovery and qualification.
-  # Company knowledge stays admin only.
-  default: ["proposal.*"]
+  # Every signed-in user works on proposals, as on discovery and qualification, and may send a Gate 1 answer
+  # to the admins as a company knowledge request. Viewing and changing company knowledge stays admin only.
+  default: ["proposal.*", "knowledge.suggestion.create"]
 
 actions:
   knowledge.read: View company knowledge, its health, profile and search
   knowledge.pack.upload: Upload or replace the company data pack
   knowledge.build: Rebuild the company knowledge
+  knowledge.edit: Edit, add and archive company knowledge records and publish the changes
   knowledge.suggestion.create: Propose a change to company knowledge (Gate 1 checkbox)
   knowledge.suggestion.approve: Approve or reject proposed changes to company knowledge
   proposal.read: View a bid's proposal (requirements, plan, sections, checks)

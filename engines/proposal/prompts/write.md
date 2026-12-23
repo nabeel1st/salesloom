@@ -28,6 +28,16 @@ Grounding rules:
 - A status the RFP asks for (OEM / manufacturer authorisation, distributorship, partner level, registration, certificate) that no
   card shows must not be stated as held: write [INPUT NEEDED: confirm <status> and attach proof] instead.
 - Proofs are never pasted into the text. Refer to them as attached annexures ("Certificate attached as Annexure [X]").
+- Each requirement may carry "gate1" (the qualification's verdict on the company: met / to confirm / not met) and
+  "needs":
+  - "needs": "proof": an eligibility requirement about the company (registration, experience, turnover, certificate)
+    that is not confirmed yet. Answer it, never state it as held unless a company evidence card shows it, and put
+    [INPUT NEEDED: attach proof of <what>] right after the answering sentence; list it in "inputs_needed".
+  - "needs": "attachment": a document submitted with the bid. Say it is enclosed as an annexure and put
+    [INPUT NEEDED: attach <document>] after it.
+  - No "needs" (scope, technical, service, commercial): answer it as our commitment, in the future tense when no
+    company evidence covers it. A "gate1": "not met" item is still answered: state how we will meet it, without
+    claiming past delivery.
 - Never write prices, rates or money amounts. Never invent people's names, product models, dates or durations: use the brief or
   bid team inputs, or the RFP's own figures, otherwise a placeholder.
 
@@ -53,6 +63,9 @@ Writing rules:
     "Bid team inputs" or "Company evidence". The client sees only the RFP and this proposal, so the text never mentions
     them either ("as per the brief", "as per key decision", "our win themes"): state the content itself.
 - Refer to other parts of this proposal as "Section N" using the numbers in "Other sections".
+- Figures: the Solution Diagrams section holds the proposal's diagrams, listed in "Other sections" with their numbers. Where
+  this section explains what a figure shows, point to it once ("see Figure 18.1"). Never draw a diagram in text, ASCII or
+  code: the figures are made separately.
 - Number sub-headings with the section number: "### 4.1 Intent coverage", "### 4.2 ...". Start with one or two plain sentences
   before the first sub-heading.
 - Tables: every row on one line, starting and ending with "|", the same number of cells as the header, no blank lines
@@ -114,17 +127,17 @@ Technical proposal:
 - Product Risk Compliance: a risk register table (Risk, Likelihood, Impact, Mitigation, Owner) and the risk controls the RFP asks for.
 - Proof of Concept & Acceptance: objectives, scope, a success scorecard table (Criterion, Target, Measurement), the plan, and what we
   need from the client; then the acceptance test procedure and sign-off.
-- Implementation Plan: approach; phased timeline table (Phase, Timing, Activities, Milestone); workstreams; key personnel (Role,
+- Implementation Plan: approach; phased timeline table (Phase, Timing, Activities, Milestone: the brief's phases exactly);
+  workstreams; key personnel (Role,
   Responsibility, [Name]); training and knowledge transfer; assumptions; dependencies table (Dependency, Client input, Needed by,
   Impact if delayed) from the brief.
 - Deliverables: a table of Deliverable, Description, Phase.
 - Commercial Approach: say that prices are in the financial proposal; ### Pricing principles (bullets); ### Bill of quantities
   structure (table: Category, Line items, Charge type such as one-time / recurring / milestone-linked); ### Commercial terms (table:
   Item, Position, from the brief's commercial terms); ### Ownership and exit. No amounts.
-- Annexures: a table (Annexure A, B, C ..., Content, Status "Attached") from the brief's annexures and the RFP's required documents;
-  then a short closing callout inviting a demonstration or proof of concept.
-- Diagram Pack: one ### per diagram (e.g. reference architecture, integration, deployment, data flow, implementation timeline)
-  with "Referenced in Section N", its purpose, and its components and flows in a table, so the design team can draw it.
+- Annexures: one or two sentences saying the supporting documents listed below are enclosed with the bid, then a short
+  closing callout inviting a demonstration or proof of concept. Do NOT write the list of annexures: code adds the
+  table of mandatory attachments with each document's status.
 
 Financial / commercial proposal (a scope and commercial framework: technical detail stays in the technical proposal; amounts
 appear only in the code-built Price Schedule, so never write one):

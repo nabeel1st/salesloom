@@ -1,0 +1,104 @@
+{
+  "environment": {
+    "machine": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "os": "Windows 11",
+    "cores_physical": 4,
+    "cores_logical": 8,
+    "cpu_mhz": 2419,
+    "ram_gb": 7.7,
+    "ram_free_gb_at_start": 1.2,
+    "profile": "local",
+    "tier": "free",
+    "max_parallel_calls": 6,
+    "max_scan_workers": 3,
+    "model": "qwen/qwen3.6-27b",
+    "tpm_limit_seen": 250000,
+    "price_per_million": {
+      "input": 0.6,
+      "output": 3.0
+    },
+    "price_source": "config.yaml llm.catalog",
+    "safety_margin": 0.15,
+    "otpm_limit": 32000
+  },
+  "runs": [
+    {
+      "tender": "waf",
+      "title": "Retender-Renewal of Support and License Subscription for Web Application Firewall (WAF) Info and Comm Tech FMU/IT EQUIPMENT & SERVICES/2026-27/P238773",
+      "cold": false,
+      "cache_folders_cleared": 0,
+      "documents": 2,
+      "pages": 79,
+      "routes": {
+        "code_pages": 49,
+        "reviewed_pages": 30,
+        "transcribed_pages": 0
+      },
+      "verdict": "NO-GO",
+      "requirements": 56,
+      "mandatory": 56,
+      "windows": 5,
+      "total_s": 87.96799999999348,
+      "time_to_preliminary_s": 14.76500000001397,
+      "preliminary_verdict": "NO-GO",
+      "stages": {
+        "collect": {
+          "wall_s": 0.015000000013969839,
+          "cpu_s": 0.0,
+          "peak_rss_mb": 55.69140625,
+          "min_free_ram_gb": 1.1565895080566406,
+          "processes": 1
+        },
+        "read": {
+          "wall_s": 2.0310000000172295,
+          "cpu_s": 2.046875,
+          "peak_rss_mb": 239.28125,
+          "min_free_ram_gb": 1.0163383483886719,
+          "processes": 1
+        },
+        "gate1": {
+          "wall_s": 85.90599999998813,
+          "cpu_s": 34.203125,
+          "peak_rss_mb": 995.21484375,
+          "min_free_ram_gb": 0.3657112121582031,
+          "processes": 1
+        }
+      },
+      "ai": {
+        "preliminary": {
+          "calls": 2,
+          "input": 26787,
+          "output": 3239,
+          "wait_s": 0.0,
+          "latency_s": 12.530000000000001,
+          "retries": 0,
+          "cost_usd": 0.025789199999999998
+        },
+        "gate1": {
+          "calls": 8,
+          "input": 58697,
+          "output": 25734,
+          "wait_s": 107.562,
+          "latency_s": 177.24599999999998,
+          "retries": 0,
+          "cost_usd": 0.1124202
+        }
+      },
+      "golden": {
+        "mandatory_recall": 1.0,
+        "mandatory_missed": [],
+        "key_facts_right": 1.0,
+        "key_facts_wrong": [],
+        "passed": true
+      },
+      "gate1_phases_s": {
+        "pack_assembly": 5.338,
+        "extract": 13.625,
+        "verify_and_complete": 2.205,
+        "decide": 63.284,
+        "validator_guardrails": 1.097,
+        "render_and_scrub": 0.125
+      }
+    }
+  ]
+}

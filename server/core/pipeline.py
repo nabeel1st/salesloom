@@ -30,6 +30,27 @@ def _load_yaml(path: Path) -> Dict[str, Any]:
     return load_yaml_safe(path)
 
 
+def report_verdict(report_path: Path) -> str:
+    """The verdict of a qualification report under the current rule (recomputed from its requirements, so an older
+    report follows it without re-qualifying); its stored recommendation when it lists none; "" when unreadable."""
+    from engines.qualifier.core.validator import verdict_of_report
+
+    try:
+        report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(report, dict):
+        return ""
+    return verdict_of_report(report) if report.get("requirements") else str(report.get("recommendation") or "")
+
+
+def proposal_allowed_verdicts(root_dir: Path) -> set:
+    """Verdicts that may start a proposal (qualifier settings `verdict.proposal_allowed_on`); NO-GO never does."""
+    cfg = load_yaml_safe(Path(root_dir) / "engines" / "qualifier" / "config" / "settings.yaml") or {}
+    allowed = (cfg.get("verdict") or {}).get("proposal_allowed_on") or ["GO", "CONDITIONAL GO"]
+    return {str(v).strip().upper() for v in allowed} - {"NO-GO"}
+
+
 def _resolve_callable(dotted_path: str) -> Callable[..., Any]:
     module_name, func_name = dotted_path.split(":", 1)
     mod = importlib.import_module(module_name)
@@ -97,6 +118,7 @@ class BidPipeline:
         artifacts_dir: Path,
         rfp_id: Optional[str] = None,
         cancel_event: Optional[Any] = None,
+        on_event: Optional[Callable[[str, Dict[str, Any]], None]] = None,
     ) -> ParsedDocument:
         """Extracts lossless verbatim pages into workspace cache; Doc 2 locks upon Gate 1 qualification approval."""
         from engines.qualifier.core.doc_reader import DocReader
@@ -107,6 +129,7 @@ class BidPipeline:
             workspace_dir=ws_dir,
             rfp_id=rfp_id,
             cancel_event=cancel_event,
+            on_event=on_event,
         )
 
     def _export_workspace(self, workspace_dir: Path, override_reason: str, actor: str) -> Dict[str, Any]:
@@ -135,6 +158,7 @@ class BidPipeline:
         input_file: Optional[Path] = None,
         input_files: Optional[List[Path]] = None,
         cancel_event: Optional[Any] = None,
+        on_event: Optional[Callable[[str, Dict[str, Any]], None]] = None,
     ) -> WorkspaceState:
         clean_id = validate_rfp_slug(rfp_id)
         incoming = [Path(p) for p in (input_files or ([input_file] if input_file is not None else []))]
@@ -178,11 +202,13 @@ class BidPipeline:
 
         try:
             parsed_doc = self._parse_and_write_artifacts(
-                copied_inputs, sm.artifacts_dir, rfp_id=clean_id, cancel_event=cancel_event
+                copied_inputs, sm.artifacts_dir, rfp_id=clean_id, cancel_event=cancel_event, on_event=on_event
             )
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Job stopped by user.")
-        except InterruptedError:
+        except Exception:
+            # stopped, Groq's daily cap, or a failure: remove the half-made workspace. Pages already read stay in the
+            # shared reading cache (keyed by file content), so the next attempt resumes instead of starting over.
             shutil.rmtree(sm.workspace_dir, ignore_errors=True)
             raise
 
@@ -260,7 +286,7 @@ class BidPipeline:
             added.append(rec)
 
         all_inputs = sorted(p for p in sm.input_dir.iterdir() if p.is_file())
-        parsed_doc = self._parse_and_write_artifacts(all_inputs, sm.artifacts_dir, rfp_id=clean_id)
+        self._parse_and_write_artifacts(all_inputs, sm.artifacts_dir, rfp_id=clean_id)
         state.source_filename = ", ".join(p.name for p in all_inputs)
         sm.snapshot_artifacts(state)
         sm.save(state)
@@ -288,21 +314,18 @@ class BidPipeline:
                         "Cannot approve Gate 1 (QUALIFICATION): 01_overview_and_gaps.md is still awaiting rfp-qualifier execution. "
                         "Run stage first."
                     )
-            # Proposals start only on GO: every mandatory requirement is met. CONDITIONAL GO (a mandatory requirement
-            # not yet proven) and NO-GO stay at Gate 1 until the gaps are resolved and re-assessed. No override.
-            report = sm.artifacts_dir / "01_qualification.json"
-            verdict = ""
-            if report.is_file():  # the report's verdict is the source of truth (older states stored CONDITIONAL GO as GO)
-                try:
-                    verdict = str(json.loads(report.read_text(encoding="utf-8")).get("recommendation") or "")
-                except (OSError, ValueError):
-                    verdict = ""
-            verdict = (verdict or str(sm.load().qualification_decision or "")).strip().upper()
-            if verdict != "GO":
+            # Which verdicts may start a proposal: qualifier settings `verdict.proposal_allowed_on` (default GO and
+            # CONDITIONAL GO). NO-GO, an eligibility gate clearly not met, always stays at Gate 1. No override.
+            verdict = report_verdict(sm.artifacts_dir / "01_qualification.json") or str(sm.load().qualification_decision or "")
+            verdict = verdict.strip().upper()
+            allowed = proposal_allowed_verdicts(self.root_dir)
+            if verdict not in allowed:
                 raise ValueError(
                     f"Cannot start the proposal: the qualification verdict is {verdict or 'not available yet'}. "
-                    "Proposals start only on GO, when the company meets every mandatory requirement. "
-                    "Resolve the open mandatory requirements (respond or attach proof) and re-assess."
+                    f"Proposals start on {' or '.join(sorted(allowed))}. "
+                    + ("A NO-GO means an eligibility requirement about the bidder (registration, experience, turnover, "
+                       "certification) is clearly not met." if verdict == "NO-GO"
+                       else "Resolve the open eligibility requirements and re-assess.")
                 )
             return
         if force_override:

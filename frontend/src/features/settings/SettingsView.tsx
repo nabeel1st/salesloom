@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { FiAlertTriangle, FiRefreshCw } from 'react-icons/fi';
+import { toast } from '../../shared/ui/Toast';
 import { PageHeader } from '../../shared/ui/PageHeader';
 import type { FullSettingsPayload } from './settings.types';
 import {
@@ -28,12 +29,13 @@ export function SettingsView() {
 
   const [isSavingGlobal, setIsSavingGlobal] = useState(false);
   const [isTestingGlobal, setIsTestingGlobal] = useState(false);
-  const [globalAlert, setGlobalAlert] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  // results of saving / testing as site-wide toasts
+  const showAlert = (alert: { type: 'success' | 'error' | 'info'; message: string }) =>
+    ({ success: toast.success, error: toast.error, info: toast.info }[alert.type])(alert.message);
 
   const [webSearchKey, setWebSearchKey] = useState('');
   const [showWebSearchKey, setShowWebSearchKey] = useState(false);
   const [isSavingWebSearch, setIsSavingWebSearch] = useState(false);
-  const [webSearchAlert, setWebSearchAlert] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const [agentStates, setAgentStates] = useState<Record<string, AgentLocalState>>({});
   const [showAgentKeys, setShowAgentKeys] = useState<Record<string, boolean>>({});
@@ -77,12 +79,10 @@ export function SettingsView() {
       setGlobalPrimaryModel(providerConfig.models[0].id);
       setGlobalFallbackModel(providerConfig.models[1]?.id || providerConfig.models[0].id);
     }
-    setGlobalAlert(null);
   };
 
   const handleSaveGlobal = async () => {
     setIsSavingGlobal(true);
-    setGlobalAlert(null);
     try {
       const res = await saveGlobalSettings({
         provider: globalProvider,
@@ -97,9 +97,9 @@ export function SettingsView() {
       }
       setGlobalApiKey('');
       await loadAllSettings(true);
-      setGlobalAlert({ type: 'success', message: finalMsg });
+      showAlert({ type: 'success', message: finalMsg });
     } catch (err: any) {
-      setGlobalAlert({ type: 'error', message: err.message || 'Failed to update global settings' });
+      showAlert({ type: 'error', message: err.message || 'Failed to update global settings' });
     } finally {
       setIsSavingGlobal(false);
     }
@@ -107,7 +107,6 @@ export function SettingsView() {
 
   const handleSaveWebSearch = async (apiKey: string | null) => {
     setIsSavingWebSearch(true);
-    setWebSearchAlert(null);
     try {
       const res = await saveWebSearch(apiKey);
       let finalMsg = res.message;
@@ -117,9 +116,9 @@ export function SettingsView() {
       }
       setWebSearchKey('');
       await loadAllSettings(true);
-      setWebSearchAlert({ type: 'success', message: finalMsg });
+      showAlert({ type: 'success', message: finalMsg });
     } catch (err: any) {
-      setWebSearchAlert({ type: 'error', message: err.message || 'Failed to change web search' });
+      showAlert({ type: 'error', message: err.message || 'Failed to change web search' });
     } finally {
       setIsSavingWebSearch(false);
     }
@@ -127,16 +126,15 @@ export function SettingsView() {
 
   const handleTestGlobal = async () => {
     setIsTestingGlobal(true);
-    setGlobalAlert(null);
     try {
       const res = await testModelConnection({
         provider: globalProvider,
         model: globalPrimaryModel,
         apiKey: globalApiKey.trim() || undefined,
       });
-      setGlobalAlert({ type: res.ok ? 'success' : 'error', message: res.message });
+      showAlert({ type: res.ok ? 'success' : 'error', message: res.message });
     } catch (err: any) {
-      setGlobalAlert({ type: 'error', message: err.message || 'Connection test failed' });
+      showAlert({ type: 'error', message: err.message || 'Connection test failed' });
     } finally {
       setIsTestingGlobal(false);
     }
@@ -149,7 +147,6 @@ export function SettingsView() {
         ...prev[agentId],
         isInherited: inherit,
         model: inherit ? globalPrimaryModel : prev[agentId]?.model || globalPrimaryModel,
-        statusMsg: undefined,
       },
     }));
   };
@@ -159,7 +156,7 @@ export function SettingsView() {
     if (!agState) return;
     setAgentStates((prev) => ({
       ...prev,
-      [agentId]: { ...prev[agentId], isSaving: true, statusMsg: undefined },
+      [agentId]: { ...prev[agentId], isSaving: true},
     }));
 
     try {
@@ -176,14 +173,15 @@ export function SettingsView() {
           ...prev[agentId],
           isSaving: false,
           apiKey: '',
-          statusMsg: agState.isInherited ? 'Reverted to global model' : 'Saved custom model override',
         },
       }));
+      toast.success(agState.isInherited ? 'Reverted to the global model.' : 'Saved the custom model override.');
     } catch (err: any) {
       setAgentStates((prev) => ({
         ...prev,
-        [agentId]: { ...prev[agentId], isSaving: false, statusMsg: `Error: ${err.message}` },
+        [agentId]: { ...prev[agentId], isSaving: false },
       }));
+      toast.error(err.message || 'Could not save the agent model.');
     }
   };
 
@@ -231,7 +229,7 @@ export function SettingsView() {
   return (
     <div className="settings-view-container">
       <PageHeader
-        title="Company Data & Settings"
+        title="Settings"
         subtitle="Models, API keys and web search used by the bid agents"
       />
 
@@ -263,7 +261,6 @@ export function SettingsView() {
             currentProviderConfig={currentProviderConfig}
             isSaving={isSavingGlobal}
             isTesting={isTestingGlobal}
-            alert={globalAlert}
             onProviderChange={handleProviderChange}
             onPrimaryModelChange={setGlobalPrimaryModel}
             onFallbackModelChange={setGlobalFallbackModel}
@@ -278,7 +275,6 @@ export function SettingsView() {
             webSearchKey={webSearchKey}
             showKey={showWebSearchKey}
             isSaving={isSavingWebSearch}
-            alert={webSearchAlert}
             onKeyChange={setWebSearchKey}
             onToggleShowKey={() => setShowWebSearchKey((s) => !s)}
             onSave={(k) => void handleSaveWebSearch(k)}
@@ -293,13 +289,13 @@ export function SettingsView() {
             onModelChange={(agentId, model) =>
               setAgentStates((prev) => ({
                 ...prev,
-                [agentId]: { ...prev[agentId], model, statusMsg: undefined },
+                [agentId]: { ...prev[agentId], model},
               }))
             }
             onApiKeyChange={(agentId, apiKey) =>
               setAgentStates((prev) => ({
                 ...prev,
-                [agentId]: { ...prev[agentId], apiKey, statusMsg: undefined },
+                [agentId]: { ...prev[agentId], apiKey},
               }))
             }
             onToggleShowKey={(agentId) =>

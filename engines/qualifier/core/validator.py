@@ -36,9 +36,6 @@ class QualificationValidator:
         require_citations = self.cfg.get("override_governance", {}).get("require_citations_for_green", True)
         policy_rules = red_flag_rules(self.cfg, self._knowledge or current_knowledge())
 
-        has_mandatory_red = False
-        has_mandatory_yellow = False
-
         for item in report.requirements:
             req_low = item.requirement_text.lower()
             for rule in policy_rules:
@@ -52,7 +49,7 @@ class QualificationValidator:
                             + f" [POLICY RED-FLAG: Conflicts with company policy '{label}'.]"
                         ).strip()
                         warnings.append(f"{item.req_id}: Downgraded GREEN -> {item.status.value} (matches policy rule '{label}').")
-                    elif f"POLICY RED-FLAG" not in (item.gap_reason or ""):
+                    elif "POLICY RED-FLAG" not in (item.gap_reason or ""):
                         item.gap_reason = (
                             (item.gap_reason or "")
                             + f" [POLICY RED-FLAG: Matches '{label}'.]"
@@ -67,18 +64,11 @@ class QualificationValidator:
                 ).strip()
                 warnings.append(f"{item.req_id}: Downgraded GREEN -> YELLOW (missing local citation).")
 
-            if item.priority == RequirementPriority.MANDATORY:
-                if item.status == TrafficLight.RED:
-                    has_mandatory_red = True
-                elif item.status == TrafficLight.YELLOW:
-                    has_mandatory_yellow = True
-
-        if (has_mandatory_red or has_mandatory_yellow) and not report.risk_acknowledged:
-            if report.recommendation.upper() == "GO":
-                report.recommendation = "NO-GO"
-                warnings.append(
-                    "Recommendation forced to NO-GO due to unresolved MANDATORY RED/YELLOW requirements."
-                )
+        # A downgrade above can change the verdict: re-apply the one rule (NO-GO only for an unmet eligibility gate).
+        verdict = verdict_for(report.requirements)
+        if verdict != str(report.recommendation or "").upper():
+            warnings.append(f"Recommendation {report.recommendation} -> {verdict} after the guardrails.")
+            report.recommendation = verdict
 
         return warnings
 
@@ -95,6 +85,66 @@ def hook_validate_qualification(payload: Dict[str, Any]) -> None:
     warnings = validator.validate_report(report)
     if warnings:
         json_report.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+
+
+# Eligibility gates are tests of the bidder itself (registration, tax, licences and certificates held, experience,
+# turnover, authorisations, declarations). What the solution must do, how the bid is submitted and the commercial
+# terms are never gates: they are delivered, prepared or accepted, and never stop a proposal on their own.
+GATE_CATEGORIES = {"statutory", "financial", "experience", "eligibility", "legal", "certification", "registration",
+                   "oem", "authorisation", "authorization"}
+NEVER_GATE_CATEGORIES = {"technical", "security", "service levels", "submission", "commercial"}
+
+
+def gate_for(category: Any, gate: Optional[bool]) -> bool:
+    """Whether a MANDATORY requirement is an eligibility gate, decided strictly: never for scope, submission or
+    commercial categories; for bidder categories unless the model said it is not pass/fail; for any other category
+    only when the model said it is. Reports written before gates were marked (gate None) follow the same rule."""
+    cat = str(category or "").strip().lower()
+    if cat in NEVER_GATE_CATEGORIES:
+        return False
+    if cat in GATE_CATEGORIES:
+        return gate is not False
+    return gate is True
+
+
+def is_gate(item: Any) -> bool:
+    """An eligibility gate: a pass/fail MANDATORY requirement about the bidder (the bid is rejected without it)."""
+    return _value(item.priority) == "MANDATORY" and gate_for(item.category, item.gate)
+
+
+def needs_team_question(item: Any) -> bool:
+    """The team must answer for an eligibility gate that is not confirmed, and for any MANDATORY scope requirement
+    the company clearly cannot meet (RED)."""
+    if _value(item.priority) != "MANDATORY" or _value(item.status) == "GREEN":
+        return False
+    return is_gate(item) or _value(item.status) == "RED"
+
+
+def verdict_for(requirements: List[Any]) -> str:
+    """The one Go/No-Go rule (three levels): NO-GO only when an eligibility gate is RED (the one thing that blocks a
+    proposal); GO when every eligibility gate is GREEN; otherwise CONDITIONAL GO, which starts the proposal with the
+    open items flagged (mandatory scope items, even RED ones, are addressed in the proposal). DESIRABLE items never
+    decide it. With no gate found, the verdict stays CONDITIONAL GO."""
+    gates = [r for r in requirements if is_gate(r)]
+    if any(_value(r.status) == "RED" for r in gates):
+        return "NO-GO"
+    return "GO" if gates and all(_value(r.status) == "GREEN" for r in gates) else "CONDITIONAL GO"
+
+
+def verdict_of_report(report: Dict[str, Any]) -> str:
+    """`verdict_for` over a stored report's requirements (01_qualification.json), so an older report follows the
+    current rule without re-qualifying."""
+    from types import SimpleNamespace
+
+    items = [SimpleNamespace(priority=str(r.get("priority") or "MANDATORY").upper(), status=str(r.get("status") or "").upper(),
+                             category=r.get("category"), gate=r.get("gate"))
+             for r in report.get("requirements") or [] if isinstance(r, dict)]
+    return verdict_for(items)
+
+
+def _value(field: Any) -> str:
+    """An enum's value or a plain string, upper-cased (works for report models and for stored JSON)."""
+    return str(getattr(field, "value", field) or "").strip().upper()
 
 
 def enforce_qualification_invariants(report: QualificationReport) -> List[str]:
@@ -114,11 +164,7 @@ def enforce_qualification_invariants(report: QualificationReport) -> List[str]:
             raise ValueError(f"Missing RFP citation for {item.req_id}")
         if item.status == TrafficLight.GREEN and not item.company_evidence:
             raise ValueError(f"GREEN requirement {item.req_id} has no local evidence.")
-        if (
-            item.priority == RequirementPriority.MANDATORY
-            and item.status in {TrafficLight.YELLOW, TrafficLight.RED}
-            and item.req_id not in questions_blob
-        ):
+        if needs_team_question(item) and item.req_id not in questions_blob:
             raise ValueError(f"Human clarification question missing for {item.req_id}")
 
     summary.append(f"Validated {len(report.requirements)} unique requirement(s).")

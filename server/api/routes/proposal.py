@@ -79,6 +79,21 @@ def list_proposals(user=Depends(require_permission("proposal.read"))) -> dict:
     return {"proposals": items}
 
 
+@router.get("/jobs")
+def list_running_jobs(user=Depends(require_permission("proposal.read"))) -> dict:
+    """Proposal jobs running now, with live progress: light enough to poll from every page (sidebar badge, strips)."""
+    from server.shared.io import read_json_safe
+
+    jobs = []
+    for rfp_id, job in list(_JOBS.items()):
+        if job.get("status") != "running":
+            continue
+        report = read_json_safe(ROOT_DIR / "workspaces" / rfp_id / "artifacts" / "01_qualification.json", {}) or {}
+        jobs.append({"rfp_id": rfp_id, "stage": job.get("stage"), "title": report.get("project_title") or rfp_id,
+                     "progress": proposal.progress.get(ROOT_DIR / "workspaces" / rfp_id)})
+    return {"jobs": jobs}
+
+
 @router.get("/{rfp_id}")
 def get_overview(rfp_id: str, user=Depends(require_permission("proposal.read"))) -> dict:
     ws = _workspace(rfp_id)
@@ -103,6 +118,7 @@ def get_requirements(rfp_id: str, user=Depends(require_permission("proposal.read
     return {"stats": package["stats"], "tender": package["tender"], "evaluation": package["evaluation"],
             "submission": package["submission"],
             "requirements": [{**r, "cite": cites.get(r["id"]), "support": rows.get(r["id"], {}).get("support"),
+                              "needs": rows.get(r["id"], {}).get("needs"),
                               "cards": rows.get(r["id"], {}).get("cards", []), "sections": where.get(r["id"], [])}
                              for r in package["requirements"]]}
 
@@ -320,6 +336,18 @@ def regenerate_section(rfp_id: str, section_id: str, body: Regenerate,
         raise HTTPException(status_code=400, detail="Sections can be regenerated during writing and review only.")
     return _call(proposal.regenerate_section, ws, section_id, instruction=body.instruction, actor=_actor(user),
                  knowledge=proposal.load_knowledge())
+
+
+class DiagramImages(BaseModel):
+    images: Dict[str, str] = {}   # diagram id -> PNG as base64 (or a data: URL), drawn by the app from the section's Mermaid
+    errors: Dict[str, str] = {}   # diagram id -> why the app could not draw it
+
+
+@router.put("/{rfp_id}/sections/{section_id}/diagrams")
+def put_diagram_images(rfp_id: str, section_id: str, body: DiagramImages,
+                       user=Depends(require_permission("proposal.edit"))) -> dict:
+    """The app draws the Solution Diagrams in the browser and stores the images here for the Word export."""
+    return _call(proposal.save_diagram_images, _workspace(rfp_id), section_id, body.images, body.errors)
 
 
 @router.post("/{rfp_id}/sections/{section_id}/approve")

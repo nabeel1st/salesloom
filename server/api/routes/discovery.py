@@ -24,7 +24,7 @@ from engines.discovery.core.auth import (
     resolve_portal_credentials,
     save_user_assisted_session,
 )
-from engines.discovery.core.filters import parse_tender_date
+from engines.discovery.core.filters import L1_MATCH_MODERATE, L1_MATCH_STRONG, parse_tender_date
 from engines.discovery.core.handoff import planned_rfp_id, promote_and_qualify
 from engines.discovery.core.repository import (
     AttachmentRow,
@@ -37,14 +37,17 @@ from engines.discovery.core.repository import (
     approve_change_proposal,
     cleanup_discovery_tenders,
     compute_operational_metrics,
+    discovery_database_url,
     get_retention_status,
     init_discovery_database,
     list_change_proposals,
     list_html_snapshots,
     load_discovery_settings,
     load_portal_sources,
+    promoted_clause,
     read_html_snapshot,
     reject_change_proposal,
+    release_orphaned_promotions,
     remove_portal_source,
     resolve_discovery_data_dir,
     rollback_change_proposal,
@@ -53,7 +56,7 @@ from engines.discovery.core.repository import (
 )
 from engines.discovery.core.schemas import AuthMode, PortalSource
 from server.api.deps import ROOT_DIR, verify_internal_token
-from server.core.database import resolve_database_url, session_scope
+from server.core.database import session_scope
 from server.llm.groq_client import resolve_groq_model
 
 router = APIRouter(
@@ -171,10 +174,7 @@ def _utc_now_iso() -> str:
 
 
 def _discovery_db_url() -> str:
-    cfg = load_discovery_settings(ROOT_DIR)
-    stor = cfg.get("storage") or {}
-    rel = f"{stor.get('tenders_dir', 'engines/discovery/data')}/{stor.get('database_filename', 'discovery.db')}"
-    db_url = resolve_database_url(ROOT_DIR, rel)
+    db_url = discovery_database_url(ROOT_DIR)
     if db_url not in _DB_READY:
         init_discovery_database(ROOT_DIR, database_url=db_url)
         _DB_READY.add(db_url)
@@ -429,11 +429,11 @@ def _matches_bucket(row: TenderRow, bucket: str) -> bool:
     if b == "shortlist":
         return not is_ignored
     if b == "strong_fit":
-        return not is_ignored and score >= 0.70
+        return not is_ignored and score >= L1_MATCH_STRONG
     if b == "moderate_fit":
-        return not is_ignored and 0.45 <= score < 0.70
+        return not is_ignored and L1_MATCH_MODERATE <= score < L1_MATCH_STRONG
     if b == "low_fit":
-        return not is_ignored and score < 0.45
+        return not is_ignored and score < L1_MATCH_MODERATE
     if b == "in_domain":
         return row.l1_status == "CANDIDATE_IN_DOMAIN"
     if b in ("manual_review", "needs_review"):
@@ -538,11 +538,11 @@ def _compute_summary(
     need_ignored: bool = False,
 ) -> tuple[Dict[str, int], List[TenderRow], List[TenderRow], List[TenderRow], List[TenderRow]]:
     tf_norm = (timeframe or "all").strip().lower()
+    # "Qualified" counts bid workspaces: drop promotions whose workspace is gone before counting.
+    release_orphaned_promotions(session, ROOT_DIR / "workspaces", resolve_discovery_data_dir(ROOT_DIR))
     total_count_stmt = select(func.count(TenderRow.id))
     ignored_count_stmt = select(func.count(TenderRow.id)).where(TenderRow.l1_status == "IGNORED_OUT_OF_DOMAIN")
-    promoted_count_stmt = select(func.count(TenderRow.id)).where(
-        (TenderRow.lifecycle_status == "PROMOTED") | (TenderRow.promoted_rfp_id.is_not(None) & (TenderRow.promoted_rfp_id != ""))
-    )
+    promoted_count_stmt = select(func.count(TenderRow.id)).where(promoted_clause())
     att_stmt = select(func.count(func.distinct(AttachmentRow.tender_id)))
     if portal_id:
         total_count_stmt = total_count_stmt.where(TenderRow.portal_id == portal_id)
@@ -594,9 +594,9 @@ def _compute_summary(
 
     in_domain = sum(1 for r in active_view if r.l1_status == "CANDIDATE_IN_DOMAIN")
     needs_review = sum(1 for r in active_view if r.l1_status == "NEEDS_MANUAL_DOMAIN_REVIEW")
-    strong_fit = sum(1 for r in active_view if float(getattr(r, "l1_score", 0.0) or 0.0) >= 0.70)
-    moderate_fit = sum(1 for r in active_view if 0.45 <= float(getattr(r, "l1_score", 0.0) or 0.0) < 0.70)
-    low_fit = sum(1 for r in active_view if float(getattr(r, "l1_score", 0.0) or 0.0) < 0.45)
+    strong_fit = sum(1 for r in active_view if float(getattr(r, "l1_score", 0.0) or 0.0) >= L1_MATCH_STRONG)
+    moderate_fit = sum(1 for r in active_view if L1_MATCH_MODERATE <= float(getattr(r, "l1_score", 0.0) or 0.0) < L1_MATCH_STRONG)
+    low_fit = sum(1 for r in active_view if float(getattr(r, "l1_score", 0.0) or 0.0) < L1_MATCH_MODERATE)
 
     summary = {
         "total_indexed": total_indexed,
@@ -1154,18 +1154,37 @@ def download_tender_attachments(dedup_key: str) -> dict:
     return res
 
 
+@router.get("/tenders/{dedup_key}/files/{version}")
+def get_tender_file(dedup_key: str, version: int):
+    """A downloaded tender document, sent as a file download (the browser saves it under its own name)."""
+    from fastapi.responses import FileResponse
+
+    clean_key = _validate_dedup_key(dedup_key)
+    with session_scope(ROOT_DIR, database_url=_discovery_db_url()) as session:
+        row = session.execute(select(TenderRow).options(selectinload(TenderRow.attachments))
+                              .where(TenderRow.dedup_key == clean_key)).scalar_one_or_none()
+        att = next((a for a in (row.attachments if row else []) if a.version == version), None)
+        if row is None or att is None or not row.archive_dir:
+            raise HTTPException(status_code=404, detail="That document is not downloaded for this tender.")
+        archive = Path(row.archive_dir).resolve()
+        path = (archive / (att.relative_path or f"files/{att.filename}")).resolve()
+        filename = att.filename
+    if archive not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="That document is no longer on disk; use Fetch Files again.")
+    return FileResponse(path, filename=filename)
+
+
 @router.post("/preflight")
 def preflight_discovery_cost(body: PreflightRequest) -> dict:
     """Zero-LLM cost preflight auditing digital vs. scanned/VLM pages before human approval."""
-    import math
     import yaml
-    from engines.qualifier.core.doc_reader import classify_pdf_pages, compute_file_sha256, make_doc_id, stage1_config_sig
+    from engines.qualifier.core.doc_reader import (classify_pdf_pages, compute_file_sha256, make_doc_id, reading_settings,
+                                                   stage1_config_sig)
 
     q_cfg_path = ROOT_DIR / "engines" / "qualifier" / "config" / "settings.yaml"
     q_cfg = yaml.safe_load(q_cfg_path.read_text(encoding="utf-8")) if q_cfg_path.is_file() else {}
-    vision_cfg = (q_cfg or {}).get("vision_ocr") or {}
-    max_vlm_pages = int(vision_cfg.get("max_vlm_pages_per_pdf", 25) or 0)
-    batch_sz = max(1, min(3, int(vision_cfg.get("max_images_per_request", 3))))
+    vision_cfg = reading_settings(ROOT_DIR)
+    max_vlm_pages = 0  # no cap: every page Qwen must read is read (one page per call)
     cfg_sig = stage1_config_sig(vision_cfg)
     cache_root = ROOT_DIR / str(((q_cfg or {}).get("doc_reader") or {}).get("cache_dir") or "engines/qualifier/data/.cache")
 
@@ -1245,14 +1264,13 @@ def preflight_discovery_cost(body: PreflightRequest) -> dict:
                         is_cached = True
                 except Exception:
                     pass
-            triage = classify_pdf_pages(lp, vision_cfg)
+            triage = classify_pdf_pages(lp, vision_cfg, int(vision_cfg.get("scan_workers") or 1))
             t_pages += len(triage)
-            flagged_n = sum(1 for t in triage if t.vision_reasons)
-            capped_n = min(flagged_n, max_vlm_pages) if max_vlm_pages > 0 else flagged_n
+            flagged_n = sum(1 for t in triage if t.route != "code")  # pages Qwen reviews or transcribes
             d_pages += len(triage) - flagged_n
             if not is_cached:
-                s_pages += capped_n
-                reqs += math.ceil(capped_n / batch_sz) if capped_n else 0
+                s_pages += flagged_n
+                reqs += flagged_n  # one page per call
 
         if is_cached:
             cached_count += 1

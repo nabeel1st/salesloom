@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import copy
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 
 import jsonschema
 
-from server.shared.io import atomic_write_json, load_yaml_safe
+from server.shared.io import atomic_write_json, file_stamp, load_yaml_safe
 
 ENGINE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ENGINE_DIR.parents[1]
@@ -105,14 +106,40 @@ def _duplicates(values: List[str], label: str) -> List[str]:
 
 # ------------------------------------------------------------------ load, validate, save
 
+ARCHIVED = "archived"  # on any list record: kept in the pack for history, left out of company knowledge and health checks
+
+
+def is_archived(item: Any) -> bool:
+    return isinstance(item, dict) and item.get(ARCHIVED) is True
+
+
+def _allow_archive(node: Any, defs: Dict[str, Any]) -> None:
+    """Lets every record of every list carry `archived: true` (records are archived, never deleted)."""
+    if isinstance(node, dict):
+        items = node.get("items")
+        if node.get("type") == "array" and isinstance(items, dict):
+            target = defs[items["$ref"].split("/")[-1]] if "$ref" in items else items
+            if target.get("type") == "object" and isinstance(target.get("properties"), dict):
+                target["properties"].setdefault(ARCHIVED, {
+                    "type": "boolean", "description": "Archived: kept for history, left out of company knowledge."})
+        for value in node.values():
+            _allow_archive(value, defs)
+    elif isinstance(node, list):
+        for value in node:
+            _allow_archive(value, defs)
+
+
 def load_schema(schema_version: str) -> Dict[str, Any]:
-    """The registered schema for `meta.schema_version` ("1.0" -> company_pack.v1.schema.json)."""
+    """The registered schema for `meta.schema_version` ("1.0" -> company_pack.v1.schema.json), with `archived`
+    allowed on every list record."""
     major = str(schema_version).split(".")[0]
     schema_file = ENGINE_DIR / f"company_pack.v{major}.schema.json"
     if not major.isdigit() or not schema_file.is_file():
         registered = sorted(p.name for p in ENGINE_DIR.glob("company_pack.v*.schema.json"))
         raise PackError([f"/meta/schema_version: '{schema_version}' is not a registered schema ({registered})"])
-    return json.loads(schema_file.read_text(encoding="utf-8"))
+    schema = json.loads(schema_file.read_text(encoding="utf-8"))
+    _allow_archive(schema, schema.get("$defs", {}))
+    return schema
 
 
 def validate_pack(pack: Dict[str, Any]) -> List[str]:
@@ -159,19 +186,27 @@ def validate_pack(pack: Dict[str, Any]) -> List[str]:
     return errors
 
 
+_PACK_CACHE: Dict[str, tuple] = {}  # validated pack per file, reused while the file is unchanged
+
+
 def load_pack(pack_file: Optional[Path] = None) -> Dict[str, Any]:
-    """Loads and validates the pack; raises PackError listing every problem."""
+    """Loads and validates the pack; raises PackError listing every problem. Validated once per version of the file
+    (the library pages read it on every request); each caller gets its own copy."""
     pack_file = Path(pack_file) if pack_file else path("pack_file")
     if not pack_file.is_file():
         raise PackError([f"pack file not found: {pack_file}"])
-    try:
-        pack = json.loads(pack_file.read_text(encoding="utf-8-sig"))
-    except json.JSONDecodeError as exc:
-        raise PackError([f"not valid JSON: {exc}"]) from exc
-    errors = validate_pack(pack)
-    if errors:
-        raise PackError(errors)
-    return pack
+    key, stamp = str(pack_file.resolve()), file_stamp(pack_file)
+    cached = _PACK_CACHE.get(key)
+    if cached is None or cached[0] != stamp:
+        try:
+            pack = json.loads(pack_file.read_text(encoding="utf-8-sig"))
+        except json.JSONDecodeError as exc:
+            raise PackError([f"not valid JSON: {exc}"]) from exc
+        errors = validate_pack(pack)
+        if errors:
+            raise PackError(errors)
+        cached = _PACK_CACHE[key] = (stamp, pack)
+    return copy.deepcopy(cached[1])
 
 
 def save_pack(pack: Dict[str, Any], *, actor: str, reason: str, pack_file: Optional[Path] = None) -> int:
@@ -216,8 +251,13 @@ def matches(item: Dict[str, Any], when: Optional[Dict[str, List[Any]]]) -> bool:
     return all(get_path(item, field) in allowed for field, allowed in (when or {}).items())
 
 
+def _live(data: Any) -> List[tuple]:
+    """(index, item) for the records of a list that are not archived (indexes stay the pack's own)."""
+    return [(i, it) for i, it in enumerate(data or []) if not is_archived(it)]
+
+
 def _check_required_values(data, ptr, rule, ctx):
-    present = {get_path(item, rule["field"]) for item in data or []}
+    present = {get_path(item, rule["field"]) for _, item in _live(data)}
     return [_issue(rule.get("severity", "warning"), ptr, "required_values", f"no entry with {rule['field']} = {value}")
             for value in rule["values"] if value not in present]
 
@@ -226,7 +266,7 @@ def _check_expiry(data, ptr, rule, ctx):
     issues = []
     warn_days = int(rule.get("warn_within_days", 60))
     horizon = ctx.today + timedelta(days=warn_days)
-    for idx, item in enumerate(data or []):
+    for idx, item in _live(data):
         if not matches(item, rule.get("when")) or item.get(rule.get("unless", "")):
             continue
         label = item.get("code") or item.get("evidence_id") or f"#{idx}"
@@ -245,7 +285,7 @@ def _check_expiry(data, ptr, rule, ctx):
 
 def _check_recommended(data, ptr, rule, ctx):
     items = data if isinstance(data, list) else [data]
-    candidates = [(i, it) for i, it in enumerate(items) if isinstance(it, dict) and matches(it, rule.get("when"))]
+    candidates = [(i, it) for i, it in _live(items) if isinstance(it, dict) and matches(it, rule.get("when"))]
     scope = ""
     if rule.get("when"):
         scope = " (" + ", ".join(f"{k}: {'/'.join(map(str, v))}" for k, v in rule["when"].items()) + ")"
@@ -260,14 +300,14 @@ def _check_recommended(data, ptr, rule, ctx):
 
 
 def _check_min_items(data, ptr, rule, ctx):
-    count = len(data or [])
+    count = len(_live(data))
     if count < int(rule["min"]):
         return [_issue(rule.get("severity", "warning"), ptr, "min_items", f"{count} item(s); at least {rule['min']} expected")]
     return []
 
 
 def _check_fiscal_years(data, ptr, rule, ctx):
-    years = {item[rule["field"]]: item for item in data or []}
+    years = {item[rule["field"]]: item for _, item in _live(data)}
     if not years:
         return [_issue("critical", ptr, "fiscal_years", "no fiscal years recorded")]
     severity = rule.get("severity", "warning")
@@ -317,7 +357,7 @@ def _walk_health(schema: Dict[str, Any], data: Any, ptr: str, ctx: HealthContext
             if key in data:
                 issues += _walk_health(sub, data[key], f"{ptr}/{key}", ctx)
     elif isinstance(data, list) and isinstance(schema.get("items"), dict):
-        for idx, item in enumerate(data):
+        for idx, item in _live(data):
             issues += _walk_health(schema["items"], item, f"{ptr}/{idx}", ctx)
     return issues
 

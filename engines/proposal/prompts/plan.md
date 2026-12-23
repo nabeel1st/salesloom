@@ -8,7 +8,7 @@ team reviews the finished draft and asks for changes afterwards. So decide every
 never leave a decision open and never turn a gap into a question. Where company information is missing (names, locations, numbers,
 certificate details), the writer leaves a [Bracketed] placeholder; missing information never stops the proposal.
 
-The outline is fixed (given below). A technical proposal follows the standard structure from Executive Summary to Diagram Pack;
+The outline is fixed (given below). A technical proposal follows the standard structure from Executive Summary to Annexures;
 a financial proposal is a commercial framework (scope, deliverables, roadmap, baseline, acceptance, dependencies, support, IP, change
 control, terms) around a price schedule. The brief is the single source both documents are written from, so every section tells the
 same story: the same commitments, phases, dependencies and exclusions.
@@ -23,6 +23,8 @@ Return ONE JSON object:
     "client": "<client name>",
     "summary": "<2-3 sentences: what the client wants and our proposed answer>",
     "timeline": "<proposed delivery period and phases: the RFP's own period when stated, otherwise a realistic recommendation>",
+    "phases": [{"phase": "<phase name>", "start_week": <first week, counted from contract start = 1>, "end_week": <last week>,
+                "milestone": "<the milestone that ends the phase>"}],
     "team": "<proposed roles (no personal names: the proposal shows [Name] placeholders)>",
     "service_levels": "<the RFP's SLAs when stated, otherwise recommended SLAs>",
     "warranty": "<the RFP's warranty when stated, otherwise a recommended warranty>",
@@ -55,7 +57,9 @@ Rules:
   legal) to the most fitting section. A requirement may go to two sections when both must address it. Put the RFP's vendor
   questionnaire items in the questionnaire section and its risk/compliance items in the risk section, when those sections exist.
 - When the scope has no AI, the goal of an AI governance section is a short statement that it is not applicable and why.
-- Do not assign "compliance_table" or "price_table" sections any requirements: code fills them.
+- Do not assign "compliance_table", "price_table" or "diagrams" sections any requirements: they are built from the others.
+- "phases" are the same phases as "timeline", in weeks (a month is about 4 weeks), in order; the implementation timeline
+  figure and the Implementation Plan are both drawn from them.
 - Brief values are our recommendation, to be refined by the bid team after the draft. Use the RFP's own figures (durations, SLAs)
   when it states them.
 - 3-5 key decisions and 4-10 headline commitments, each traceable to the RFP. Dependencies are things only the client can provide.

@@ -17,7 +17,7 @@ from sqlalchemy import DateTime, Engine, Float, ForeignKey, Index, Integer, Stri
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 import yaml
 
-from server.core.database import Base, init_database
+from server.core.database import Base, init_database, resolve_database_url
 from server.shared.io import atomic_write_json, load_yaml_safe, read_json_safe
 from server.shared.paths import validate_external_url
 from engines.discovery.core.filters import parse_tender_date
@@ -48,6 +48,13 @@ def load_discovery_settings(root_dir: Path | str) -> Dict[str, Any]:
 
 def _cfg(root_dir: Path | str) -> Dict[str, Any]:
     return load_discovery_settings(root_dir)
+
+
+def discovery_database_url(root_dir: Path | str) -> str:
+    """The discovery index URL from `storage.tenders_dir` + `storage.database_filename` (default SQLite file)."""
+    stor = _cfg(root_dir).get("storage") or {}
+    rel = f"{stor.get('tenders_dir', 'engines/discovery/data')}/{stor.get('database_filename', 'discovery.db')}"
+    return resolve_database_url(Path(root_dir), rel)
 
 
 def resolve_discovery_data_dir(root_dir: Path | str) -> Path:
@@ -697,6 +704,31 @@ def query_tenders(
     return [_row_to_dict(r) for r in session.execute(stmt).scalars().all()]
 
 
+def rescore_l1_scores(session: Session, data_root: Path) -> Dict[str, Any]:
+    """Re-scores every archived tender's Stage 1 match under the current formula, from the signals its record already
+    holds (no re-screening, no network), then refreshes the operator snapshots. Run after the formula changes."""
+    from engines.discovery.core.filters import DiscoveryDictionaries, rescore_l1_verdict
+
+    concrete = {t.lower() for t in DiscoveryDictionaries().domain_keywords.concrete_tech_terms}
+    changed = 0
+    for row in session.execute(select(TenderRow).where(TenderRow.archive_dir.is_not(None))).scalars().all():
+        rec_path = Path(row.archive_dir) / "tender_record.json"
+        if not rec_path.is_file():
+            continue
+        record = TenderArchiveRecord.model_validate_json(rec_path.read_text(encoding="utf-8"))
+        if record.domain_verdict is None:
+            continue
+        score = rescore_l1_verdict(record.domain_verdict, concrete)
+        if abs(score - float(record.domain_verdict.score_hint or 0.0)) < 1e-6:
+            continue
+        record.domain_verdict.score_hint = score
+        save_tender_archive_atomically(Path(row.archive_dir), record)
+        sync_archive_record_to_db(session, record, archive_dir=Path(row.archive_dir))
+        changed += 1
+    write_filtered_snapshots(session, data_root)
+    return {"rescored": changed}
+
+
 def write_filtered_snapshots(session: Session, data_root: Path) -> Dict[str, Any]:
     """Writes ONE consolidated operator queue `filtered/shortlist.json` backed by SQL aggregates & active rows."""
     filtered_dir = Path(data_root) / "filtered"
@@ -886,6 +918,47 @@ def record_listings_batch(
     return {"portal_id": portal_id, "recorded_count": len(recorded), "in_domain_count": in_dom, "ignored_count": ignored, "items": recorded}
 
 
+def promoted_clause():
+    """SQL condition for a tender handed to a bid workspace ("Qualified" in the UI)."""
+    return (TenderRow.lifecycle_status == TenderLifecycleStatus.PROMOTED.value) | (
+        TenderRow.promoted_rfp_id.is_not(None) & (TenderRow.promoted_rfp_id != "")
+    )
+
+
+def _write_archive_fields(row: TenderRow, **fields: Any) -> None:
+    """Mirrors changed fields into the row's `tender_record.json`, the archive the SQL index is rebuilt from."""
+    if not row.archive_dir:
+        return
+    arch_dir = Path(row.archive_dir)
+    rec_path = arch_dir / "tender_record.json"
+    if not rec_path.is_file():
+        return
+    rec = TenderArchiveRecord.model_validate_json(rec_path.read_text(encoding="utf-8"))
+    for name, value in fields.items():
+        setattr(rec, name, value)
+    save_tender_archive_atomically(arch_dir, rec)
+
+
+def release_orphaned_promotions(session: Session, workspaces_dir: Path, tenders_root: Path) -> List[str]:
+    """Un-promotes tenders whose bid workspace no longer exists, so "Qualified" matches the bid list.
+
+    Promotion writes `workspaces/<rfp_id>/state.json` before it marks the tender, so a promoted row
+    without that file is a stale link (workspace deleted by hand, or its delete failed to unlink).
+    Returns the dedup keys released.
+    """
+    rows = session.execute(select(TenderRow).where(promoted_clause())).scalars().all()
+    stale = [r for r in rows if not (r.promoted_rfp_id and (Path(workspaces_dir) / r.promoted_rfp_id / "state.json").is_file())]
+    for row in stale:
+        ignored = row.l1_status == DomainFilterStatus.IGNORED_OUT_OF_DOMAIN.value
+        life = TenderLifecycleStatus.IGNORED if ignored else TenderLifecycleStatus.L1_PASSED
+        row.lifecycle_status, row.promoted_rfp_id = life.value, None
+        _write_archive_fields(row, lifecycle_status=life, promoted_rfp_id=None)
+    if stale:
+        session.flush()
+        write_filtered_snapshots(session, tenders_root)
+    return [r.dedup_key for r in stale]
+
+
 def _delete_tender_row(session: Session, row: TenderRow, portals_root: Path) -> None:
     """Safely removes local archive files inside `portals_root` and deletes the SQLite row."""
     arch = Path(row.archive_dir) if row.archive_dir else None
@@ -960,14 +1033,7 @@ def update_tenders_triage_status(
         row.l1_status = new_l1.value
         row.l1_reason = reason
         row.lifecycle_status = new_life.value
-        if row.archive_dir:
-            arch_dir = Path(row.archive_dir)
-            rec_path = arch_dir / "tender_record.json"
-            if rec_path.is_file():
-                rec = TenderArchiveRecord.model_validate_json(rec_path.read_text(encoding="utf-8"))
-                rec.domain_verdict = DomainFilterVerdict(status=new_l1, reason=reason)
-                rec.lifecycle_status = new_life
-                save_tender_archive_atomically(arch_dir, rec)
+        _write_archive_fields(row, domain_verdict=DomainFilterVerdict(status=new_l1, reason=reason), lifecycle_status=new_life)
         updated_keys.append(row.dedup_key)
 
     session.flush()

@@ -7,6 +7,7 @@ weight. Reports for a workspace with no job, or for a phase the job does not run
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -31,7 +32,8 @@ def start(workspace: Path, phases: List[str]) -> None:
     phases = [p for p in phases if p in WEIGHTS]
     with _LOCK:
         _JOBS[_key(workspace)] = {"phases": phases, "percent": 0, "phase": phases[0] if phases else None,
-                                  "label": LABELS.get(phases[0], "") if phases else "", "done": 0, "total": 0}
+                                  "label": LABELS.get(phases[0], "") if phases else "", "done": 0, "total": 0,
+                                  "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
 def step(workspace: Path, phase: str, done: int = 0, total: int = 1) -> None:
@@ -48,9 +50,13 @@ def step(workspace: Path, phase: str, done: int = 0, total: int = 1) -> None:
 
 
 def get(workspace: Path) -> Optional[Dict[str, Any]]:
+    """The running job's progress, with every phase it runs ({id, label}) and when it started, for the live panel."""
     with _LOCK:
         job = _JOBS.get(_key(workspace))
-        return {k: job[k] for k in ("percent", "phase", "label", "done", "total")} if job else None
+        if not job:
+            return None
+        return {**{k: job[k] for k in ("percent", "phase", "label", "done", "total", "started_at")},
+                "phases": [{"id": p, "label": LABELS[p]} for p in job["phases"]]}
 
 
 def finish(workspace: Path) -> None:

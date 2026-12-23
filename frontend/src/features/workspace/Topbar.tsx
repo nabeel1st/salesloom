@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiBell, FiCheckCircle, FiChevronRight, FiHome, FiLogOut, FiMenu, FiMoon, FiSun, FiTerminal, FiX } from 'react-icons/fi';
+import { FiBell, FiChevronRight, FiHome, FiLogOut, FiMenu, FiMoon, FiSun, FiTerminal } from 'react-icons/fi';
 import type { BidNotification } from '../../api/bidsApi';
 import type { GatewayStatus } from '../../api/workflowApi';
 import type { Project } from './project.types';
@@ -14,8 +14,7 @@ const PAGE_TITLES: Record<SidebarPage, string> = {
   workflow: 'Qualification & Review',
   proposals: 'Proposals',
   knowledge: 'Company Knowledge',
-  team: 'Bid Pipeline',
-  settings: 'Company Data & Settings',
+  settings: 'Settings',
   profile: 'Account Profile',
 };
 
@@ -30,14 +29,13 @@ interface TopbarProps {
   onOpenLogs?: () => void;
   notifications?: BidNotification[];
   unreadCount?: number;
-  activeToast?: BidNotification | null;
-  onDismissToast?: () => void;
   onOpenNotificationRfp?: (rfpId: string) => void;
   onMarkNotificationRead?: (id: string) => void;
   onMarkAllNotificationsRead?: () => void;
 }
 
-function formatCleanToast(n: BidNotification): { title: string; message: string; isError: boolean } {
+/** A notification's display title and message (also used for its toast, ProjectWorkspace). */
+export function formatCleanToast(n: BidNotification): { title: string; message: string; isError: boolean } {
   const isError = n.kind === 'intake_failed' || n.kind === 'error';
   let title = (n.title || 'Update').trim();
   if (/^Qualification Ready:\s*[a-z0-9-]+$/i.test(title)) {
@@ -65,8 +63,6 @@ export function Topbar({
   onOpenLogs,
   notifications = [],
   unreadCount = 0,
-  activeToast = null,
-  onDismissToast,
   onOpenNotificationRfp,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
@@ -74,7 +70,6 @@ export function Topbar({
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [bellOpen, setBellOpen] = useState(false);
-  const [toastHovered, setToastHovered] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
 
   const pageTitle = PAGE_TITLES[activePage] || 'Bid Workspace';
@@ -96,13 +91,6 @@ export function Topbar({
       document.removeEventListener('keydown', onEsc);
     };
   }, [bellOpen]);
-
-  // Auto-hide slide-in top-right toast after 5 seconds unless hovered
-  useEffect(() => {
-    if (!activeToast || toastHovered || !onDismissToast) return;
-    const t = setTimeout(() => onDismissToast(), 5000);
-    return () => clearTimeout(t);
-  }, [activeToast?.id, toastHovered, onDismissToast]);
 
   return (
     <>
@@ -256,56 +244,6 @@ export function Topbar({
         </div>
       </header>
 
-      {/* Top-Right Slide-In Notification Toast (5s auto-hide, stays in Bell until reviewed) */}
-      {activeToast && (() => {
-        const clean = formatCleanToast(activeToast);
-        return (
-          <aside
-            key={activeToast.id}
-            className={`rfp-toast-slider ${clean.isError ? 'error' : ''}`}
-            role="status"
-            onMouseEnter={() => setToastHovered(true)}
-            onMouseLeave={() => setToastHovered(false)}
-          >
-            <div className="rfp-toast-row">
-              <span className={`rfp-toast-icon ${clean.isError ? 'error' : 'ok'}`} aria-hidden="true">
-                {clean.isError ? <FiAlertCircle size={15} /> : <FiCheckCircle size={15} />}
-              </span>
-              <div className="rfp-toast-body">
-                <div className="rfp-toast-head">
-                  <strong>{clean.title}</strong>
-                  <button
-                    type="button"
-                    className="rfp-toast-close"
-                    onClick={onDismissToast}
-                    aria-label="Dismiss notification"
-                  >
-                    <FiX size={13} />
-                  </button>
-                </div>
-                <p className="rfp-toast-msg">{clean.message}</p>
-                {activeToast.rfp_id && (
-                  <div className="rfp-toast-actions">
-                    <button
-                      type="button"
-                      className="rfp-toast-open-btn"
-                      onClick={() => {
-                        onDismissToast?.();
-                        onMarkNotificationRead?.(activeToast.id);
-                        onOpenNotificationRfp?.(activeToast.rfp_id);
-                      }}
-                    >
-                      <span>Open Review</span>
-                      <FiArrowRight size={12} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-            {!toastHovered && <span className="rfp-toast-timer" aria-hidden="true" />}
-          </aside>
-        );
-      })()}
     </>
   );
 }

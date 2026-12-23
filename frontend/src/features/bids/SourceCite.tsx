@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FiBookOpen, FiCheckCircle, FiChevronDown, FiInfo } from 'react-icons/fi';
 import type { RfpSource } from '../../api/bidsApi';
 
@@ -11,19 +11,58 @@ const MATCH_LABEL: Record<RfpSource['match'], string> = {
   none: 'The exact words were not located in the RFP text',
 };
 
-export function SourceCite({ source, fallback }: { source?: RfpSource | null; fallback?: string }) {
+const SHOW_KEY = 'wf_show_citations';
+const EVENT = 'wf-show-citations';
+
+/** Show or hide citations, one setting for every page (remembered in this browser; all open pages follow a change). */
+export function useShowCitations(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => localStorage.getItem(SHOW_KEY) !== '0');
+  useEffect(() => {
+    const sync = () => setOn(localStorage.getItem(SHOW_KEY) !== '0');
+    window.addEventListener(EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  const set = (value: boolean) => {
+    localStorage.setItem(SHOW_KEY, value ? '1' : '0');
+    window.dispatchEvent(new Event(EVENT));
+  };
+  return [on, set];
+}
+
+/** The "Show citations" checkbox (same setting everywhere). */
+export function CitationsToggle() {
+  const [on, set] = useShowCitations();
+  return (
+    <label className="wf-check">
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
+      <span>Show citations</span>
+    </label>
+  );
+}
+
+export function SourceCite({ source, fallback, compact = false }: {
+  source?: RfpSource | null;
+  fallback?: string;
+  /** button shows only "Citation · p.N" (narrow places such as the key-facts grid); the panel has the full reference */
+  compact?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const reference = source?.reference || (fallback || '').replace(/^\[|\]$/g, '');
   if (!source && !reference) return null;
   const match = source?.match || 'none';
+  const shown = compact ? source?.page || '' : reference;
 
   return (
-    <div className={`wf-cite ${open ? 'is-open' : ''}`}>
-      <button type="button" className="wf-cite-btn" aria-expanded={open}
+    <div className={`wf-cite ${open ? 'is-open' : ''} ${compact ? 'compact' : ''}`}>
+      <button type="button" className="wf-cite-btn" aria-expanded={open} title={reference || undefined}
         onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}>
         <FiBookOpen size={12} />
-        <span>Citation</span>
-        {reference && <span className="wf-cite-ref">{reference}</span>}
+        <span className="wf-cite-label">Citation</span>
+        {shown && <span className="wf-cite-ref">{shown}</span>}
         <FiChevronDown size={12} className="wf-cite-chev" />
       </button>
       {open && (

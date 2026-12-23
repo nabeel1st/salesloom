@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FiChevronDown, FiChevronUp, FiLoader, FiMessageSquare, FiSend } from 'react-icons/fi';
+import { FiChevronDown, FiChevronUp, FiLoader, FiMessageSquare, FiSend, FiX } from 'react-icons/fi';
 import type { KnowledgeHit } from '../../api/knowledgeApi';
 import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
 import { useAutoScroll } from '../../shared/hooks/useAutoScroll';
@@ -25,6 +25,8 @@ interface KnowledgeChatPanelProps {
   onInputChange: (val: string) => void;
   onSendQuestion: (question: string) => void;
   onClearChat: () => void;
+  /** Shown as a close button when the panel opens beside the page. */
+  onClose?: () => void;
 }
 
 export function KnowledgeChatPanel({
@@ -34,6 +36,7 @@ export function KnowledgeChatPanel({
   onInputChange,
   onSendQuestion,
   onClearChat,
+  onClose,
 }: KnowledgeChatPanelProps) {
   const [openCitationIds, setOpenCitationIds] = useState<Record<string, boolean>>({});
   const chatBottomRef = useAutoScroll<HTMLDivElement>([messages, isSending]);
@@ -50,28 +53,35 @@ export function KnowledgeChatPanel({
   return (
     <section className="kb-card kb-chat-card">
       <div className="kb-card-header">
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="kb-card-title">
             <FiMessageSquare size={15} style={{ color: 'var(--accent)' }} />
             <span>Ask Company Knowledge</span>
           </div>
           <p className="kb-card-sub">
-            Answers come only from the company data pack (internal view), with the evidence cards they are based on.
+            Answers come only from the company data (internal view), with the records they are based on.
           </p>
         </div>
-        {messages.length > 0 && (
-          <button
-            type="button"
-            className="kb-btn kb-btn-secondary"
-            style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-            onClick={() => {
-              onClearChat();
-              setOpenCitationIds({});
-            }}
-          >
-            New Chat
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              className="kb-btn kb-btn-secondary"
+              style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+              onClick={() => {
+                onClearChat();
+                setOpenCitationIds({});
+              }}
+            >
+              New Chat
+            </button>
+          )}
+          {onClose && (
+            <button type="button" className="kn-icon-btn" onClick={onClose} aria-label="Close">
+              <FiX size={16} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="kb-chat-thread" aria-live="polite">

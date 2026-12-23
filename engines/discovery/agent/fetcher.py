@@ -684,6 +684,62 @@ def exact_attachment_name(stored_name: str, source_url: str = "") -> str:
     return stripped or stored_name
 
 
+def _stream_to_file(client: httpx.Client, url: str, target: Path, *, allowed_domains: Optional[Set[str]],
+                    resolve_dns: bool, extra_headers: Optional[Dict[str, str]], max_bytes: int,
+                    safe_base: str) -> Tuple[int, str, str]:
+    """GET (redirects checked hop by hop) streamed to `target` in 64 KB chunks under the size cap.
+    Returns (bytes, content type, content disposition)."""
+    resp = _http_get_with_redirects(client, url, allowed_domains=allowed_domains, resolve_dns=resolve_dns, stream=True,
+                                    extra_headers=extra_headers)
+    try:
+        if resp.status_code in (401, 403):
+            raise PermissionError(f"Portal blocked download (HTTP {resp.status_code}) for '{url}'.")
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Download failed (HTTP {resp.status_code}) for '{url}'.")
+        clen = resp.headers.get("content-length")
+        if clen and int(clen) > max_bytes:
+            raise ValueError(f"Attachment '{safe_base}' exceeds max size ({clen} > {max_bytes} bytes).")
+        total = 0
+        with open(target, "wb") as out_fh:
+            for chunk in resp.iter_bytes(chunk_size=65536):
+                if chunk:
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"Attachment '{safe_base}' exceeded {max_bytes} byte streaming cap.")
+                    out_fh.write(chunk)
+        return total, resp.headers.get("content-type", "").lower(), resp.headers.get("content-disposition", "")
+    finally:
+        resp.close()
+
+
+def _download_via_browser(url: str, target: Path, *, allowed_domains: Optional[Set[str]], max_bytes: int,
+                          timeout_seconds: float, resolve_dns: bool = False) -> Tuple[int, str, str]:
+    """Downloads a file through the headless browser (Chromium's own network stack). Used when the HTTP client cannot
+    talk to a portal at all, e.g. a server whose TLS breaks for non-browser clients right after the handshake.
+    Returns (bytes, content type guessed from the name, a content-disposition carrying the browser's file name)."""
+    validate_external_url(url, allowed_domains=allowed_domains, resolve_dns=resolve_dns)
+    browser = _get_thread_playwright_browser()
+    ctx = browser.new_context(accept_downloads=True)
+    try:
+        page = ctx.new_page()
+        with page.expect_download(timeout=int(timeout_seconds * 1000) * 3) as pending:
+            try:
+                page.goto(url, timeout=int(timeout_seconds * 1000) * 3)
+            except Exception:
+                pass  # navigating to a file aborts the page load ("Download is starting"): the download goes on
+        download = pending.value
+        validate_external_url(download.url, allowed_domains=allowed_domains, resolve_dns=resolve_dns)  # after redirects
+        download.save_as(target)
+    finally:
+        ctx.close()
+    size = target.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"Attachment exceeded {max_bytes} byte cap ({size} bytes).")
+    name = sanitize_filename(download.suggested_filename or "")
+    ctype = {".pdf": "application/pdf", ".zip": "application/zip"}.get(Path(name).suffix.lower(), "")
+    return size, ctype, f'attachment; filename="{name}"' if name else ""
+
+
 def download_tender_attachment(
     attachment_url: str,
     *,
@@ -696,41 +752,26 @@ def download_tender_attachment(
     resolve_dns: bool = False,
     extra_headers: Optional[Dict[str, str]] = None,
 ) -> Tuple[Optional[AttachmentVersion], bool]:
-    """Streams attachments in 64 KB chunks, enforces size/magic/ZIP/PDF caps, and tracks corrigenda."""
+    """Streams attachments in 64 KB chunks, enforces size/magic/ZIP/PDF caps, and tracks corrigenda. When the HTTP
+    client cannot connect to the portal at all (a transport/TLS failure, not an HTTP error), the file is fetched
+    through the headless browser instead; the same checks apply."""
     files_dir = archive_dir / "files"
     files_dir.mkdir(parents=True, exist_ok=True)
     safe_base = sanitize_filename(filename_from_url(attachment_url) or "attachment")
     client = http_client or httpx.Client(timeout=timeout_seconds, headers={"User-Agent": "RFP-Bid-Engine/2.0"})
     tmp_path = files_dir / f".dl_{int(time.time() * 1000)}_{safe_base}.tmp"
     try:
-        resp = _http_get_with_redirects(
-            client,
-            attachment_url,
-            allowed_domains=allowed_domains,
-            resolve_dns=resolve_dns,
-            stream=True,
-            extra_headers=extra_headers,
-        )
         try:
-            if resp.status_code in (401, 403):
-                raise PermissionError(f"Portal blocked download (HTTP {resp.status_code}) for '{attachment_url}'.")
-            if resp.status_code >= 400:
-                raise RuntimeError(f"Download failed (HTTP {resp.status_code}) for '{attachment_url}'.")
-            clen = resp.headers.get("content-length")
-            if clen and int(clen) > max_bytes:
-                raise ValueError(f"Attachment '{safe_base}' exceeds max size ({clen} > {max_bytes} bytes).")
-            total = 0
-            with open(tmp_path, "wb") as out_fh:
-                for chunk in resp.iter_bytes(chunk_size=65536):
-                    if chunk:
-                        total += len(chunk)
-                        if total > max_bytes:
-                            raise ValueError(f"Attachment '{safe_base}' exceeded {max_bytes} byte streaming cap.")
-                        out_fh.write(chunk)
-            ctype = resp.headers.get("content-type", "").lower()
-            cdisp = resp.headers.get("content-disposition", "")
-        finally:
-            resp.close()
+            total, ctype, cdisp = _stream_to_file(client, attachment_url, tmp_path, allowed_domains=allowed_domains,
+                                                  resolve_dns=resolve_dns, extra_headers=extra_headers,
+                                                  max_bytes=max_bytes, safe_base=safe_base)
+        except httpx.TransportError:
+            if http_client is not None:  # a caller-supplied client (tests, custom transports): no browser fallback
+                raise
+            tmp_path.unlink(missing_ok=True)
+            total, ctype, cdisp = _download_via_browser(attachment_url, tmp_path, allowed_domains=allowed_domains,
+                                                        max_bytes=max_bytes, timeout_seconds=timeout_seconds,
+                                                        resolve_dns=resolve_dns)
 
         disp_match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^\";\n]+)"?', cdisp, re.I)
         if disp_match and disp_match.group(1).strip():
@@ -755,14 +796,14 @@ def download_tender_attachment(
             tmp_path.unlink(missing_ok=True)
             return None, False
         ver_num = len(record.attachments) + 1
-        # The document keeps its own name; a different file under the same name (a corrigendum) gets " - v2"
-        versioned_name = safe_base
-        if (files_dir / versioned_name).exists():
-            versioned_name = f"{Path(safe_base).stem} - v{ver_num}{Path(safe_base).suffix}"
+        # A corrigendum is a changed file: different bytes from a link already downloaded, or under a name already
+        # held. A tender's other documents (a different link and name) are not. A changed file keeps its name + " - v2".
+        same_name = (files_dir / safe_base).exists()
+        is_corr = same_name or any(a.source_url == attachment_url for a in record.attachments)
+        versioned_name = f"{Path(safe_base).stem} - v{ver_num}{Path(safe_base).suffix}" if same_name else safe_base
         os.replace(tmp_path, files_dir / versioned_name)
         entry = AttachmentVersion(version=ver_num, filename=versioned_name, relative_path=f"files/{versioned_name}", source_url=attachment_url, sha256=sha256, size_bytes=total)
         record.attachments.append(entry)
-        is_corr = ver_num > 1 or any(a.source_url == attachment_url for a in record.attachments[:-1])
         if is_corr:
             record.lifecycle_status = TenderLifecycleStatus.CORRIGENDUM_DETECTED
             record.corrigenda_history.append({"detected_at": datetime.now(timezone.utc).isoformat(), "version": str(ver_num), "filename": versioned_name, "sha256": sha256, "source_url": attachment_url})

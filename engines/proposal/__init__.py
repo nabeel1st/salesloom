@@ -4,6 +4,7 @@
     approve_plan(ws)       Gate 2: plan + bid inputs approved
     draft(ws)              stage 4 (DRAFTING): write sections -> checks
     edit / regenerate / approve a section, run_checks   stage 5 (FINAL_REVIEW, Gate 3)
+    save_diagram_images(ws)  images of the Solution Diagrams, drawn by the app from their Mermaid
     export_proposal(ws)    DOCX (and PDF) for the client
 
 Company facts come only from the company knowledge EXTERNAL view; prices only from bid inputs."""
@@ -16,10 +17,11 @@ from typing import Any, Dict, List, Optional
 
 from engines.proposal import progress
 from engines.proposal.checks import run_checks
+from engines.proposal.diagrams import save_images as save_diagram_images
 from engines.proposal.export import ExportBlocked, export_proposal
 from engines.proposal.mapping import map_requirements
 from engines.proposal.package import add_requirement, build_package, update_requirement
-from engines.proposal.plan import make_plan, missing_inputs, save_inputs, update_plan
+from engines.proposal.plan import AI_KINDS, make_plan, missing_inputs, save_inputs, update_plan
 from engines.proposal.retrieval import build_rfp_index
 from engines.proposal.store import Ai, ProposalNotReady, Store, config, now_iso
 from engines.proposal.writer import write_sections
@@ -27,8 +29,8 @@ from server.shared.io import read_json_safe
 
 __all__ = ["Ai", "ConflictError", "ExportBlocked", "ProposalNotReady", "add_requirement", "approve_plan", "approve_section",
            "delete_proposal", "draft", "edit_section", "export_proposal", "gate_problems", "load_knowledge", "make_plan",
-           "overview", "prepare", "regenerate_section", "rewrite_all", "run_checks", "summary", "save_inputs", "update_plan",
-           "update_requirement"]
+           "overview", "prepare", "regenerate_section", "rewrite_all", "run_checks", "save_diagram_images", "summary",
+           "save_inputs", "update_plan", "update_requirement"]
 
 ARTIFACTS = ("02_compliance_matrix.md", "03_proposal_plan.md", "04_checks.md")  # human-readable copies Module 2 writes
 
@@ -106,13 +108,13 @@ def regenerate_section(workspace: Path, section_id: str, *, instruction: str = "
 
 def rewrite_all(workspace: Path, *, instruction: str = "", actor: str = "", knowledge=None,
                 ai: Optional[Ai] = None) -> Dict[str, Any]:
-    """Update: rewrites every written section (approved and edited ones too; old versions stay in each section's
-    history), optionally following one instruction, then re-runs the checks."""
+    """Update: rewrites every written section and redraws the diagrams (approved and edited ones too; old versions stay
+    in each section's history), optionally following one instruction, then re-runs the checks."""
     cfg = config()
     ai = ai or Ai(cfg=cfg)
     knowledge = knowledge if knowledge is not None else load_knowledge()
     plan = Store(workspace).need("plan.json", "Updating the proposal")
-    ids = [s["id"] for s in plan["sections"] if s["kind"] == "written"]
+    ids = [s["id"] for s in plan["sections"] if s["kind"] in AI_KINDS]
     write_sections(workspace, knowledge, ai, cfg, section_ids=ids, instruction=instruction,
                    author=f"ai (update asked by {actor})" if actor else "ai")
     checks = run_checks(workspace, knowledge, None, cfg)

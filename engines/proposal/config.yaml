@@ -8,6 +8,7 @@ models:                        # Groq model per step. Allowed: any Groq model id
   extract: null                # reads RFP chunks into requirements
   plan: null                   # proposes section goals, win themes and the brief
   write: null                  # writes one section
+  diagram: null                # writes one diagram of the Solution Diagrams section in Mermaid
   check: null                  # finds the sentence answering each requirement (after human edits)
 
 llm:
@@ -17,6 +18,7 @@ llm:
     extract: 8000
     plan: 8000
     write: 6000
+    diagram: 2500
     check: 2000
   json_retries: 1              # Allowed: 0-3 extra attempts when the AI returns invalid JSON
 
@@ -40,6 +42,7 @@ requirement_types: [eligibility, technical, functional, sla, deliverable, staffi
 
 # Outline used when the RFP prescribes none: the company's standard proposal structure (modelled on rfp-reference/).
 # Allowed per section: title (any text), goal (any text), kind: written (AI) | compliance_table | price_table (built by code, never by AI)
+#   | diagrams (the diagrams listed under `diagrams:` below, written by the AI in Mermaid)
 # Allowed per document: volume (cover-page subtitle), reading_guide: true = a "How to read this proposal" page after the cover,
 #   sign_off: true = a signature block for both parties at the end
 templates:
@@ -65,10 +68,10 @@ templates:
       - &poc {title: "Proof of Concept & Acceptance", kind: written, goal: "PoC scope, success criteria and the acceptance test procedure"}
       - &implementation {title: Implementation Plan, kind: written, goal: "Approach, phased timeline with milestones, workstreams, key personnel, training and knowledge transfer, risk register, assumptions and client dependencies"}
       - &deliverables {title: Deliverables, kind: written, goal: "Every deliverable with its description and phase"}
+      - &diagrams {title: Solution Diagrams, kind: diagrams, goal: "The proposed design at a glance: one captioned figure per diagram"}
       - &commercial {title: Commercial Approach, kind: written, goal: "Pricing principles, bill-of-quantities structure (category, line items, charge type), commercial terms and ownership/exit (no amounts: prices are in the financial proposal)"}
       - &compliance {title: Compliance Matrix, kind: compliance_table, goal: "Every RFP requirement with our response"}
       - &annexures {title: Annexures, kind: written, goal: "Lettered list of supporting documents attached separately, and a short closing statement"}
-      - &diagrams {title: Diagram Pack, kind: written, goal: "The diagrams of this proposal, each with purpose, components and flows"}
   financial:                   # a commercial framework (scope, delivery, terms) plus the price schedule
     title: Financial Proposal
     volume: "Volume II - Commercial & Financial Proposal"
@@ -93,8 +96,84 @@ templates:
     sign_off: true
     sections:                  # the technical outline above, with the price schedule after the commercial approach
       [*executive, *understanding, *overview, *modules, *stack, *performance, *integration, *security, *governance, *devops,
-       *analytics, *service, *questionnaire, *risk, *poc, *implementation, *deliverables, *commercial,
-       *price, *compliance, *annexures, *diagrams]
+       *analytics, *service, *questionnaire, *risk, *poc, *implementation, *deliverables, *diagrams, *commercial,
+       *price, *compliance, *annexures]
+
+# The Solution Diagrams section: the diagrams it may hold, in figure order. The AI writes each one in Mermaid from the same
+# sources as the written sections (RFP, brief, bid inputs, company evidence); code checks it; the app draws it in one house
+# style (brand colours, set by code, never by the AI) and uploads the image the Word export embeds. Nothing renders on the server.
+# Allowed per diagram:
+#   mermaid: the Mermaid diagram type and arrangement to use (flowchart ... | gantt | sequenceDiagram ...): an instruction to the AI;
+#     its first word is the type the diagram must start with (a gantt is written by code from the brief's phases when it has them)
+#   include: always | {any: [words]}   always, or only when a requirement of this tender mentions one of the words
+#   focus: text used to pick the requirements, RFP passages and company evidence the diagram is drawn from
+#   shows: what the diagram must show (an instruction to the AI)
+#   referenced_in: words of the section title that describes it in text ("see Figure N.k" points there)
+diagrams:
+  - id: reference_architecture
+    title: Reference Architecture
+    mermaid: "flowchart TB: one subgraph per layer from users and channels at the top to infrastructure at the bottom, chained with invisible links (L1 ~~~ L2), components as nodes, arrows only for the main request path"
+    include: always
+    focus: "solution architecture layers components channels application services data integration infrastructure"
+    shows: "The solution's layers from users and channels at the top to infrastructure at the bottom, with the main components in each layer."
+    referenced_in: "Solution Overview"
+  - id: system_context
+    title: System Context
+    mermaid: "flowchart LR: the proposed system as one central node, user groups on the left, outside systems on the right, labelled arrows"
+    include: always
+    focus: "users stakeholders external systems interfaces actors roles"
+    shows: "The proposed system in the centre with the people (user groups, administrators) and outside systems that use it or that it depends on."
+    referenced_in: "Understanding of Requirement"
+  - id: integration
+    title: Integration Architecture
+    mermaid: "flowchart LR: the proposed system in the centre, each connected system as a node, each arrow labelled with the protocol or data exchanged"
+    include: always
+    focus: "integration interface API protocol exchange third-party system gateway SSO data feed"
+    shows: "Each system the solution exchanges data with, the protocol or interface on each link and the direction of the data."
+    referenced_in: "Integration Architecture"
+  - id: deployment
+    title: Deployment Architecture
+    mermaid: "flowchart LR: one subgraph per zone or environment (e.g. users, DMZ, application tier, data tier), components inside, labelled connections"
+    include: always
+    focus: "hosting deployment environment server cloud on-premises data centre network tier production staging"
+    shows: "Where the solution runs: environments or network zones (e.g. users, DMZ, application tier, data tier) with their components and connections."
+    referenced_in: "Scalability, DevOps"
+  - id: security
+    title: Security Architecture
+    mermaid: "flowchart TB: one subgraph per security layer from the perimeter inwards, chained with invisible links (L1 ~~~ L2), the controls as nodes inside each"
+    # specific phrases: a bare "security" would also match "bid security" and "performance security" (financial instruments)
+    include: {any: [information security, cyber security, cybersecurity, data security, network security, application security, security controls, security audit, encryption, encrypt, encrypted, firewall, access control, authentication, data protection, privacy, vulnerability, penetration testing, ISO 27001]}
+    focus: "security encryption access control authentication firewall audit logging data protection vulnerability monitoring"
+    shows: "Defence in depth: the security layers from the perimeter inwards (perimeter, network, identity and access, application, data, monitoring) with the controls in each."
+    referenced_in: "Security"
+  - id: high_availability_dr
+    title: High Availability and Disaster Recovery
+    mermaid: "flowchart LR: a subgraph for the primary site and one for the DR or secondary site, redundant components inside, dotted arrows (-.->) for replication and backup"
+    include: {any: [availability, uptime, disaster recovery, DR site, backup, failover, redundancy, RPO, RTO, business continuity]}
+    focus: "high availability uptime disaster recovery DR site backup replication failover RPO RTO redundancy"
+    shows: "The primary site and the disaster recovery (or secondary) site, the redundant components in each, and replication and backup between them."
+    referenced_in: "Scalability, DevOps"
+  - id: implementation_timeline
+    title: Implementation Timeline
+    mermaid: "gantt: one section per phase group, tasks with durations in weeks or months, a milestone ending each phase"
+    include: always
+    focus: "implementation timeline phases milestones schedule duration weeks months delivery period"
+    shows: "The phases of delivery over time with the milestone that ends each phase."
+    referenced_in: "Implementation Plan"
+  - id: project_organisation
+    title: Project Organisation
+    mermaid: "flowchart TB: governance body at the top, the lead role below it, one node per workstream, the roles under each workstream"
+    include: always
+    focus: "project team roles key personnel project manager staffing governance steering committee"
+    shows: "The project's governance body, the lead role, the workstreams and the roles in each."
+    referenced_in: "Service Levels"
+  - id: support_escalation
+    title: Support and Escalation
+    mermaid: "flowchart TB: the support path from request logging down through each support level to management escalation, response or resolution times on the arrows where stated"
+    include: {any: [SLA, service level, support, helpdesk, help desk, escalation, response time, resolution time, severity, maintenance]}
+    focus: "support levels helpdesk escalation severity response time resolution time SLA maintenance"
+    shows: "The path of a support request from logging through each support level to management escalation, with response or resolution times where stated."
+    referenced_in: "Service Levels"
 
 checks:
   severity:                    # Allowed per rule: blocking | warning | info. Blocking issues stop Gate 3 and export only when export.require_clean is true
@@ -111,6 +190,9 @@ checks:
     internal_source: warning          # a table naming internal material ("Brief", "Headline commitment") as its source
     word_limit: warning
     banned_phrase: warning
+    diagram_failed: warning           # a diagram the AI could not write, or the app could not draw (rewrite the Solution Diagrams section)
+    diagram_not_rendered: warning     # a diagram with no image of its current version yet (open the Solution Diagrams section in the app)
+    diagram_review: info              # the proposed diagrams, for the technical team to review before submission
   certification_patterns:      # Allowed: regular expressions. Mentions must be held per company knowledge
     - 'ISO\s*/?\s*(?:IEC\s*)?\d{4,5}(?::\d{4})?'
     - 'CMMI(?:\s*(?:Level|ML)\s*\d)?'

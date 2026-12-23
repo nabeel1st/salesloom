@@ -34,7 +34,7 @@ from engines.discovery.agent.extractor import (
 )
 from engines.discovery.agent.fetcher import SearchBackendFn, download_tender_attachment, fetch_html_resilient, safe_url, web_search_tenders
 from engines.discovery.core.auth import get_portal_auth_headers_and_state, redact_secrets
-from engines.discovery.core.filters import evaluate_listing_pipeline
+from engines.discovery.core.filters import L1_MATCH_STRONG, evaluate_listing_pipeline
 from engines.discovery.core.repository import (
     append_discovery_log, ChangeProposalRow, create_change_proposal, init_discovery_database,
     load_discovery_dictionaries, load_discovery_settings, load_portal_recipe, load_portal_sources,
@@ -945,7 +945,7 @@ class DiscoveryScoutAgent:
                         with db_lock:
                             res_dl = self.runtime.tool_download_tender_files(dedup_key=item["dedup_key"])
                         dl_count += int(res_dl.get("downloaded_count", 0))
-                    elif item["l1_status"] != "IGNORED_OUT_OF_DOMAIN" and float(item.get("l1_score") or 0.0) >= 0.70:
+                    elif item["l1_status"] != "IGNORED_OUT_OF_DOMAIN" and float(item.get("l1_score") or 0.0) >= L1_MATCH_STRONG:
                         # Automatically collect lightweight attachment links + metadata for all Strong Fits (no binary bloat)
                         with db_lock:
                             self.runtime.tool_discover_tender_links(dedup_key=item["dedup_key"])

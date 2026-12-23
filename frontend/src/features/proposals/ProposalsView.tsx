@@ -1,14 +1,14 @@
 import { readableDate } from '../../shared/utils/formatting';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FiAlertCircle, FiArrowRight, FiCheckCircle, FiFileText, FiInbox, FiRefreshCw, FiSearch, FiZap } from 'react-icons/fi';
-import { fetchProposals, type ProposalSummary } from '../../api/proposalApi';
+import { toast } from '../../shared/ui/Toast';
+import { fetchProposals, type ProposalSummary, type RunningProposalJob } from '../../api/proposalApi';
+import { ProposalJobStrip } from './ProposalProgress';
 import { PageHeader } from '../../shared/ui/PageHeader';
 import { StatCard } from '../../shared/ui/StatCard';
 import { ProposalActions } from './ProposalActions';
 import { ProposalWorkspace, STEPS, stepIndex } from './ProposalWorkspace';
 import { errorText } from './ProposalTabs';
-import '../bids/workflow.css';
-import './proposals.css';
 
 /** The Proposals page: every bid past Gate 1 with its progress, and the guided workspace for one of them. */
 
@@ -37,9 +37,13 @@ interface Props {
   selectedId: string | null;
   onSelect: (rfpId: string | null) => void;
   onOpenQualification: (rfpId: string) => void;
+  /** Proposal jobs running in the background (watched app-wide), shown live in the list. */
+  runningJobs?: RunningProposalJob[];
+  /** Tells the app-wide watcher a job started or ended here. */
+  onJobsChanged?: () => void;
 }
 
-export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Props) {
+export function ProposalsView({ selectedId, onSelect, onOpenQualification, runningJobs = [], onJobsChanged }: Props) {
   const [proposals, setProposals] = useState<ProposalSummary[] | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -55,17 +59,12 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
     }
   }, []);
 
+  // loaded on open, when a proposal is closed, and when a background job starts or finishes (one effect: one request)
+  const runningKey = runningJobs.map((j) => j.rfp_id).sort().join(',');
   useEffect(() => {
-    if (!selectedId) void load();
-  }, [selectedId, load]);
-
-  // refresh while any proposal is being worked on in the background
-  const anyRunning = (proposals || []).some((p) => p.job === 'running');
-  useEffect(() => {
-    if (!anyRunning || selectedId) return;
-    const timer = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(timer);
-  }, [anyRunning, selectedId, load]);
+    void load();
+  }, [selectedId, runningKey, load]);
+  const jobOf = (rfpId: string) => runningJobs.find((j) => j.rfp_id === rfpId);
 
   const counts = useMemo(() => {
     const all = proposals || [];
@@ -84,18 +83,6 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
     const haystack = `${p.title || ''} ${p.client || ''} ${p.rfp_id}`.toLowerCase();
     return !search || haystack.includes(search.toLowerCase());
   });
-
-  if (selectedId) {
-    return (
-      <div className="wf-shell">
-        <div className="wf-body">
-          <div className="wf-inner">
-            <ProposalWorkspace rfpId={selectedId} onBack={() => onSelect(null)} onOpenQualification={onOpenQualification} />
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="wf-shell">
@@ -118,6 +105,8 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
           </div>
 
           {error && <div className="disc-alert error"><FiAlertCircle size={14} /><span>{error}</span></div>}
+
+          {runningJobs.map((job) => <ProposalJobStrip key={job.rfp_id} job={job} onOpen={() => onSelect(job.rfp_id)} />)}
 
           <section className="wf-workspace-panel">
             <div className="wf-workspace-filterbar">
@@ -142,7 +131,8 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
             ) : (
               <ul className="pr-list">
                 {shown.map((p) => {
-                  const next = nextAction(p);
+                  const live = jobOf(p.rfp_id)?.progress;
+                  const next = live ? { text: `${live.label || 'Working'} · ${live.percent}%`, needsYou: false } : nextAction(p);
                   const current = stepIndex(p.stage);
                   return (
                     <li key={p.rfp_id} className="pr-item">
@@ -167,7 +157,7 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
                         <FiArrowRight size={15} className="pr-row-go" />
                       </button>
                       <ProposalActions rfpId={p.rfp_id} title={p.title || p.rfp_id} running={p.job === 'running'}
-                        onDone={() => void load()} onError={setError} />
+                        onDone={() => void load()} onError={toast.error} />
                     </li>
                   );
                 })}
@@ -177,6 +167,11 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification }: Pro
           </section>
         </div>
       </div>
+      {/* an open proposal sits over the list in a centred dialog */}
+      {selectedId && (
+        <ProposalWorkspace rfpId={selectedId} onBack={() => onSelect(null)} onOpenQualification={onOpenQualification}
+          onJobChange={onJobsChanged} />
+      )}
     </div>
   );
 }

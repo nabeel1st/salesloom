@@ -2,7 +2,8 @@
 
 A record is a list item or object whose schema declares `x-key`, `x-card` or `x-fact`. Its level
 comes from `x-sensitivity` (inherited downwards); a list's `x-sensitivity-field` can raise an item's
-level, never lower it. `x-active-when` skips records that are not in force (e.g. unconfirmed policy).
+level, never lower it. `x-active-when` skips records that are not in force (e.g. unconfirmed policy);
+archived records (`archived: true`) are always skipped.
 Cards are rendered from `x-card` templates: only the listed fields enter a card.
 """
 
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 import re
 from typing import Any, Dict, List, Optional
 
-from engines.knowledge.pack import config, get_path, load_schema, matches, period
+from engines.knowledge.pack import config, get_path, is_archived, load_schema, matches, period
 
 EVIDENCE_FIELDS = ("evidence_ids", "completion_evidence_ids", "source_evidence_ids", "cv_evidence_id", "superseded_by")
 _PLACEHOLDER = re.compile(r"\{([\w.]+)(?:\|(\w+))?\}")
@@ -125,7 +126,7 @@ def records(pack: Dict[str, Any], cfg: Optional[Dict[str, Any]] = None) -> List[
             for idx, item in enumerate(data):
                 item_level = level
                 if isinstance(item, dict):
-                    if not matches(item, schema.get("x-active-when")):
+                    if is_archived(item) or not matches(item, schema.get("x-active-when")):
                         continue
                     item_level = raise_level(level, item.get(schema.get("x-sensitivity-field", "")))
                     if is_record(schema):

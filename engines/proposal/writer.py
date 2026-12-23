@@ -8,13 +8,15 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from engines.proposal import progress
+from engines.proposal import diagrams, progress
 from engines.proposal.citations import Citations, clean_brief, requirement_citations
+from engines.proposal.plan import AI_KINDS, section_number
 from engines.proposal.tidy import Tidy, company_name
 from engines.proposal.retrieval import (PROFILE, card_text, company_cards, load_rfp_index, pack_evidence, rfp_passages)
-from engines.proposal.store import Ai, ProposalNotReady, Store, config, now_iso, prompt
+from engines.proposal.store import Ai, ProposalNotReady, Store, config, now_iso, overlap, prompt
 
 KEEP_STATES = ("edited", "approved")
+GATE1_WORD = {"GREEN": "met", "YELLOW": "to confirm", "RED": "not met"}  # Gate 1's verdict on the company, for the writer
 
 
 def _evidence(section: Dict[str, Any], reqs: List[Dict[str, Any]], matrix_rows: Dict[str, Dict[str, Any]], knowledge,
@@ -36,8 +38,9 @@ def _evidence(section: Dict[str, Any], reqs: List[Dict[str, Any]], matrix_rows: 
     return pack_evidence([c for c in candidates if c["id"] not in excluded], int(r["evidence_tokens"]))
 
 
-def _outline_for(section: Dict[str, Any], plan: Dict[str, Any]) -> List[str]:
-    """The other sections, numbered as the exported document numbers them, so the writer can say "see Section 9"."""
+def _outline_for(section: Dict[str, Any], plan: Dict[str, Any], figures: Optional[Dict[str, str]] = None) -> List[str]:
+    """The other sections, numbered as the exported document numbers them, so the writer can say "see Section 9";
+    the diagrams section lists its figures, so the writer can say "see Figure 18.1"."""
     titles = {d["id"]: d["title"] for d in plan["documents"]}
     lines = []
     for doc in plan["documents"]:
@@ -45,14 +48,10 @@ def _outline_for(section: Dict[str, Any], plan: Dict[str, Any]) -> List[str]:
         for number, other in enumerate(own, start=1):
             if other["id"] == section["id"]:
                 continue
-            lines.append(f"Section {number}. {other['title']}" if doc["id"] == section["document"]
+            figs = f" ({(figures or {})[other['id']]})" if (figures or {}).get(other["id"]) else ""
+            lines.append(f"Section {number}. {other['title']}{figs}" if doc["id"] == section["document"]
                          else f"{titles[doc['id']]}: {other['title']}")
     return lines
-
-
-def _section_number(section: Dict[str, Any], plan: Dict[str, Any]) -> int:
-    own = [s["id"] for s in plan["sections"] if s["document"] == section["document"]]
-    return own.index(section["id"]) + 1 if section["id"] in own else 0
 
 
 def _section_prompt(section, plan, reqs, evidence, inputs, excerpts, others, instruction, brief=None) -> str:
@@ -60,11 +59,14 @@ def _section_prompt(section, plan, reqs, evidence, inputs, excerpts, others, ins
     safe_inputs = {k: v for k, v in inputs.items() if k not in ("pricing", "deferred")}
     document = next((d["title"] for d in plan["documents"] if d["id"] == section["document"]), section["document"])
     parts = [
-        f"## Section\nTitle: {section['title']}\nSection number: {_section_number(section, plan)}\nDocument: {document}"
+        f"## Section\nTitle: {section['title']}\nSection number: {section_number(section, plan)}\nDocument: {document}"
         f"\nGoal: {section['goal']}" + (f"\nWord limit: {section['word_limit']}" if section.get("word_limit") else ""),
         "## Brief\n" + json.dumps(brief, ensure_ascii=False) + "\nWin themes: " + "; ".join(plan["win_themes"]),
         "## Requirements to answer\n" + (json.dumps([{"id": q["id"], "priority": q["priority"], "text": q["text"],
-                                                       "rfp_quote": q.get("quote"), "rfp_reference": q.get("rfp_reference")}
+                                                       "rfp_quote": q.get("quote"), "rfp_reference": q.get("rfp_reference"),
+                                                       **({"gate1": GATE1_WORD[q["gate1_status"]]}
+                                                          if q.get("gate1_status") in GATE1_WORD else {}),
+                                                       **({"needs": q["needs"]} if q.get("needs") else {})}
                                                       for q in reqs],
                                                      ensure_ascii=False) if reqs else "(none: write to the goal)"),
         "## Company evidence\n" + ("\n\n".join(f"[{c['id']}]\n{c['text']}" for c in evidence)
@@ -100,6 +102,7 @@ def price_table(inputs: Dict[str, Any]) -> str:
 
 def compliance_table(package: Dict[str, Any], matrix: Dict[str, Any], plan: Dict[str, Any], sections: List[Dict[str, Any]]) -> str:
     support = {r["requirement_id"]: r["support"] for r in matrix["rows"]}
+    needs = {r["requirement_id"]: r.get("needs") for r in matrix["rows"]}
     titles = {d["id"]: d["title"] for d in plan["documents"]}
     where_is: Dict[str, str] = {}  # section id -> "Section 4" (or "Financial Proposal, Section 2" across documents)
     for doc in plan["documents"]:
@@ -117,7 +120,12 @@ def compliance_table(package: Dict[str, Any], matrix: Dict[str, Any], plan: Dict
             continue
         number += 1
         where = answered.get(req["id"])
-        if where:
+        if needs.get(req["id"]) == "proof":  # an eligibility requirement about the bidder, not confirmed yet
+            status = "To be confirmed"
+            response = (", ".join(dict.fromkeys(where)) + "; " if where else "") + "[INPUT NEEDED: attach proof]"
+        elif needs.get(req["id"]) == "attachment":
+            status, response = "Complied", "Annexures (mandatory attachments)"
+        elif where:
             status, response = "Complied", ", ".join(dict.fromkeys(where))
         elif support.get(req["id"]) == "bid_action":
             status, response = "Complied", "Bid submission documents"
@@ -132,6 +140,54 @@ def compliance_table(package: Dict[str, Any], matrix: Dict[str, Any], plan: Dict
               "answered where shown; \"To be confirmed\" items are completed before submission. Any qualification is stated "
               "where the requirement is answered.\n\n")
     return legend + "\n".join(rows) + "\n"
+
+
+def _annex_letter(n: int) -> str:
+    """1 -> A, 26 -> Z, 27 -> AA."""
+    letters = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def _short(text: str, limit: int = 160) -> str:
+    text = " ".join(str(text or "").split()).replace("|", "/")
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def attachments_table(package: Dict[str, Any], matrix: Dict[str, Any], plan: Dict[str, Any]) -> str:
+    """The mandatory attachments, built by code: proof for each eligibility requirement (on file or still to attach),
+    each mandatory submission document or form, then the other documents the plan's brief lists from the RFP.
+    A document counts as ready only when Gate 1 found company evidence for it; otherwise it is flagged for the bid team."""
+    rows = {r["requirement_id"]: r for r in matrix["rows"]}
+    cites = requirement_citations(package)
+    items: List[tuple] = []
+    for req in package["requirements"]:
+        need = (rows.get(req["id"]) or {}).get("needs")
+        if need == "proof":
+            status = "[INPUT NEEDED: attach proof]"
+        elif need == "attachment":
+            status = "On file: attach copy" if req.get("gate1_evidence") else "[INPUT NEEDED: prepare and attach]"
+        elif req.get("gate1_gate") and str(req.get("gate1_status") or "").upper() == "GREEN":
+            status = "On file: attach copy"  # an eligibility requirement met at Gate 1: its proof goes in the bid too
+        else:
+            continue
+        items.append((_short(req["text"]), (cites.get(req["id"]) or ", ".join(req.get("pages") or []) or "RFP").replace("|", "/"),
+                      status))
+    for doc in (plan.get("brief") or {}).get("annexures") or []:
+        text = doc if isinstance(doc, str) else str((doc or {}).get("document") or (doc or {}).get("name") or "")
+        if text.strip() and not any(overlap(text, existing) >= 0.5 for existing, _, _ in items):
+            items.append((_short(text), "RFP required documents", "[INPUT NEEDED: provide]"))
+    if not items:
+        return ""
+    lines = ["| Annexure | Document | RFP reference | Status |", "|---|---|---|---|"]
+    lines += [f"| {_annex_letter(n)} | {text} | {ref} | {status} |" for n, (text, ref, status) in enumerate(items, start=1)]
+    return "### Mandatory attachments\n\n" + "\n".join(lines) + "\n"
+
+
+def is_annexures(section: Dict[str, Any]) -> bool:
+    return section.get("kind") == "written" and "annex" in str(section.get("title") or "").lower()
 
 
 def write_sections(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optional[Dict[str, Any]] = None, *,
@@ -161,29 +217,38 @@ def write_sections(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Opt
     brief = clean_brief(plan["brief"], cites, citations.best_match)  # an older plan may hold made-up citations
     ai = ai or Ai(cfg=cfg)
     system = prompt("write")
-    tracker = progress.Tracker(workspace, "write", sum(1 for s in targets if s["kind"] == "written"))
+    figures = diagrams.figure_list(plan, package, cfg)
+    tracker = progress.Tracker(workspace, "write", sum(1 for s in targets if s["kind"] in AI_KINDS))
 
     def write_one(section: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        if section["kind"] != "written":
+        if section["kind"] not in AI_KINDS:
             return None  # price schedule and compliance matrix: built by code in refresh_code_sections
         try:
+            if section["kind"] == "diagrams":
+                return diagrams.build_section(workspace, section, plan, package, knowledge, ai, cfg, inputs=inputs,
+                                              rfp_index=rfp_index, citations=citations, cites=cites, brief=brief,
+                                              instruction=instruction)
             return _write_one(section)
         finally:
             tracker.tick()
 
     def _write_one(section: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         base = {k: section[k] for k in ("id", "document", "title", "kind")}
-        section_reqs = [{**reqs[r], "rfp_reference": cites.get(r)} for r in section["requirement_ids"] if r in reqs]
+        section_reqs = [{**reqs[r], "rfp_reference": cites.get(r), "needs": (rows.get(r) or {}).get("needs")}
+                        for r in section["requirement_ids"] if r in reqs]
         evidence = _evidence(section, section_reqs, rows, knowledge, cfg)
         query = " ".join([section["title"], section["goal"]] + [q["text"][:120] for q in section_reqs[:4]])
         excerpts = [{**p, "cite": citations.for_passage(p["page"], p["text"])}
                     for p in rfp_passages(rfp_index, query, int(cfg["retrieval"]["rfp_excerpts"]))]
-        user = _section_prompt(section, plan, section_reqs, evidence, inputs, excerpts, _outline_for(section, plan), instruction,
-                               brief)
+        user = _section_prompt(section, plan, section_reqs, evidence, inputs, excerpts, _outline_for(section, plan, figures),
+                               instruction, brief)
         result = ai.json("write", system, user)
         markdown = tidy.section(str(result.get("markdown") or "").strip())
         if knowledge is not None:
             markdown = knowledge.view(PROFILE).scrub_text(markdown)
+        if is_annexures(section):  # the attachments list is built by code, never by the AI
+            table = attachments_table(package, matrix, plan)
+            markdown = f"{markdown}\n\n{table}" if table else markdown
         return {**base, "markdown": markdown,
                 "claims": [c for c in result.get("claims") or [] if isinstance(c, dict)],
                 "requirements_answered": [a for a in result.get("requirements_answered") or [] if isinstance(a, dict)],
@@ -212,7 +277,7 @@ def refresh_code_sections(workspace: Path, force_ids: Optional[List[str]] = None
     written = [s for s in store.sections(plan) if s.get("kind") == "written"]
     saved = []
     for section in plan["sections"]:
-        if section["kind"] == "written":
+        if section["kind"] in AI_KINDS:
             continue
         current = store.section(section["id"]) or {}
         if current.get("edited") and section["id"] not in (force_ids or []):

@@ -6,6 +6,11 @@ import './styles/tokens.css';
 import './styles/layout.css';
 import './styles/components.css';
 import './styles/features.css';
+// page stylesheets load with the shell: pages share their classes (wf-*, disc-*, pp-*), and the page code itself loads on demand
+import './features/bids/workflow.css';
+import './features/discovery/discovery.css';
+import './features/proposals/proposals.css';
+import './features/knowledge/knowledge.css';
 
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();

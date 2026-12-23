@@ -10,13 +10,16 @@ venture / consortium may bid. And labels each Gate 1 gap with its kind (blocker,
 
 from __future__ import annotations
 
+import copy
+import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from engines.proposal.citations import Citations
 from engines.proposal.package import split_pages
 from engines.proposal.store import normalize
+from server.shared.io import file_stamp
 
 _STOP = {"the", "and", "for", "with", "that", "this", "shall", "must", "will", "are", "from", "have", "has", "any", "all",
          "its", "their", "which", "where", "such", "other", "into", "been", "bidder", "bidders", "should", "may"}
@@ -41,6 +44,39 @@ _IN_FAVOUR = re.compile(r"\b(?:in\s+(?:the\s+)?favou?r\s+of|in\s+the\s+name\s+of
 _JV = re.compile(r"\bjoint[\s-]?ventures?\b|\bconsortium\b|\bconsortia\b|\bJV\b", re.I)
 _JV_NO = re.compile(r"\bnot (?:be )?(?:allowed|permitted|eligible|acceptable|accepted)\b|\bshall not\b|\bno (?:joint venture|consortium)\b"
                     r"|\bnot open to\b|\bprohibited\b", re.I)
+_OBLIGATION = re.compile(r"\b(shall|must|required|mandatory|eligib\w*|disqualif\w*|reject\w*|minimum|at least|"
+                         r"not less than|should (?:have|be|submit|provide))\b", re.I)
+_STRONG_OBLIGATION = re.compile(r"\b(eligib\w*|mandatory|disqualif\w*|reject\w*|minimum|at least|not less than|must)\b", re.I)
+NOT_STATED = "Not stated in the tender documents"
+NOT_STATED_RE = re.compile(r"^\s*(not\b[\w\s]{0,25}?\b(stated|specified|mentioned|found|provided|given|available|"
+                           r"applicable)|n/?a|none|unknown|tbd|nil)\b", re.I)
+# Where each key fact of the snapshot is usually stated: lines to look at when the extraction did not find it
+KEY_FACT_HINTS: Dict[str, "re.Pattern[str]"] = {
+    "procuring_agency": re.compile(r"\b(procuring (agency|entity)|employer|purchaser|client)\b", re.I),
+    "tender_no": re.compile(r"\b(tender|bid|rfp|ifb|reference|ref\.?)\s*(no|number|#)\b", re.I),
+    "submission_method": re.compile(r"\b(e-?pads|e-?procurement|online|hard copy|sealed|single stage|two envelope)\b", re.I),
+    "submission_deadline": re.compile(r"\b(deadline|last date|closing (date|time)|submi\w+ (date|time|before|by))\b", re.I),
+    "bid_opening": re.compile(r"\b(bids?|tenders?|proposals?) (will|shall) be opened\b|\bopening (date|time)\b", re.I),
+    "bid_security": re.compile(r"\bbid security\b|\bearnest money\b|\btender security\b|\bbid bond\b", re.I),
+    "evaluation_method": re.compile(r"\b(evaluation (method|criteria|basis)|least cost|lowest evaluated|qcbs|quality and cost)\b", re.I),
+    "passing_score": re.compile(r"\b(passing|qualifying) (score|marks)\b|\bminimum (score|marks)\b", re.I),
+    "performance_guarantee": re.compile(r"\bperformance (security|guarantee|bond)\b", re.I),
+    "clarification_deadline": re.compile(r"\b(clarification|quer(y|ies)|questions?)\b.{0,60}\b(deadline|last date|before|"
+                                         r"latest by|no later than)\b", re.I),
+    "bid_validity": re.compile(r"\bbid validity\b|\bvalid(ity)? (for|period of)\s+\d+\s*days\b|\bremain valid\b", re.I),
+    "delivery_timeline": re.compile(r"\b(delivery|completion|implementation) (period|schedule|time(line)?)\b|\bwithin \d+\s*"
+                                    r"(days|weeks|months) (of|from|after)\b", re.I),
+    "warranty": re.compile(r"\bwarrant(y|ies)\b", re.I),
+    "payment_terms": re.compile(r"\bpayment terms?\b|\badvance payment\b|\binclusive of (all )?(applicable )?taxes\b|"
+                                r"\bcurrency of (the )?(bid|payment)\b", re.I),
+    "site_visit": re.compile(r"\bsite (visit|survey|inspection)\b", re.I),
+    "bidding_procedure": re.compile(r"\bsingle[\s-]stage\b|\btwo[\s-]stage\b|\b(one|two|single)[\s-]envelope\b", re.I),
+    "bid_security_form": _SECURITY,
+    "bid_security_in_favor_of": re.compile(rf"{_SECURITY.pattern}|{_IN_FAVOUR.pattern}", re.I),
+    "bid_security_submission": _SECURITY,
+    "pre_bid_meeting": _PRE_BID,
+    "joint_venture": _JV,
+}
 _JV_YES = re.compile(r"\bmay (?:participate|bid|apply|submit)\b|\ballowed\b|\bpermitted\b|\beligible\b|\bcan (?:participate|bid)\b"
                      r"|\bindependently or as\b|\bacceptable\b", re.I)
 
@@ -49,18 +85,48 @@ def _words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2 and w not in _STOP}
 
 
+def text_overlap(a: str, b: str) -> float:
+    """Share of the shorter text's words found in the other (0..1)."""
+    wa, wb = _words(a), _words(b)
+    return len(wa & wb) / min(len(wa), len(wb)) if wa and wb else 0.0
+
+
+def dedupe_by_text(items: List[Any], text_of: Callable[[Any], str], *, min_share: float = 0.8,
+                   keep: Optional[Callable[[Any, Any], Any]] = None) -> List[Any]:
+    """One item per meaning: items whose texts share at least `min_share` of the shorter one's words are duplicates.
+    `keep(kept, duplicate)` returns the item kept (default: the first seen), so it can merge the two."""
+    out: List[Any] = []
+    for item in items:
+        text = text_of(item)
+        twin = next((i for i, kept in enumerate(out) if text_overlap(text_of(kept), text) >= min_share), None)
+        if twin is None:
+            out.append(item)
+        elif keep is not None:
+            out[twin] = keep(out[twin], item)
+    return out
+
+
 def _clean_line(line: str) -> str:
     s = re.sub(r"<think>.*?</think>", "", line or "", flags=re.S)
     s = re.sub(r"^\s*(?:[-*+•◦▪·]|\d+[.)])\s+", "", s)  # list markers are layout, not RFP words
     return s.replace("**", "").strip().strip("|").strip()
 
 
+def _rfp_file(ws_dir: Path) -> Optional[Path]:
+    """The RFP text file of a bid: locked at Gate 1, or the reader's cache before that."""
+    return next((p for p in (ws_dir / "artifacts" / "00_parsed_rfp.md", ws_dir / "evidence" / ".reader_cache" / "raw_parsed_rfp.md")
+                 if p.is_file()), None)
+
+
 def rfp_markdown(ws_dir: Path) -> str:
     """The RFP text of a bid: locked at Gate 1, or the reader's cache before that."""
-    for path in (ws_dir / "artifacts" / "00_parsed_rfp.md", ws_dir / "evidence" / ".reader_cache" / "raw_parsed_rfp.md"):
-        if path.is_file():
-            return path.read_text(encoding="utf-8", errors="replace")
-    return ""
+    path = _rfp_file(ws_dir)
+    return path.read_text(encoding="utf-8", errors="replace") if path else ""
+
+
+# Built indexes per RFP file, reused while the file is unchanged (the qualification page reads them on every load).
+_INDEX_CACHE: Dict[str, tuple] = {}
+_INDEX_CACHE_MAX = 8
 
 
 class Sources:
@@ -75,11 +141,30 @@ class Sources:
                 line = _clean_line(raw)
                 if len(line) >= 12 and not line.startswith("#") and not re.match(r"^\[?page \d+\]?$", line, re.I):
                     self.lines.append((p_idx, line))
+        # words of each line and of each line + the next on its page, computed once (a passage's words are the
+        # union of its lines' words, since lines are joined with a space)
+        self.line_words = [_words(line) for _, line in self.lines]
+        self.pair_words = [self.line_words[i] | self.line_words[i + 1]
+                           if i + 1 < len(self.lines) and self.lines[i + 1][0] == p_idx else None
+                           for i, (p_idx, _) in enumerate(self.lines)]
 
     @classmethod
     def for_workspace(cls, ws_dir: Path) -> Optional["Sources"]:
-        text = rfp_markdown(ws_dir)
-        return cls(text) if text.strip() else None
+        """The index of a bid's RFP text, cached while the file is unchanged (same path, size and modified time)."""
+        path = _rfp_file(ws_dir)
+        if path is None:
+            return None
+        stat = path.stat()
+        key, stamp = str(path.resolve()), (stat.st_mtime_ns, stat.st_size)
+        cached = _INDEX_CACHE.get(key)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        text = path.read_text(encoding="utf-8", errors="replace")
+        built = cls(text) if text.strip() else None
+        if len(_INDEX_CACHE) >= _INDEX_CACHE_MAX:
+            _INDEX_CACHE.pop(next(iter(_INDEX_CACHE)))
+        _INDEX_CACHE[key] = (stamp, built)
+        return built
 
     def _find(self, quote: str) -> Optional[int]:
         needle = normalize(quote)
@@ -95,15 +180,14 @@ class Sources:
             return None
         best, hit = 0.0, None
         for i, (p_idx, line) in enumerate(self.lines):
-            candidates = [line]
-            if i + 1 < len(self.lines) and self.lines[i + 1][0] == p_idx:
-                candidates.append(f"{line} {self.lines[i + 1][1]}")
-            for passage in candidates:
-                shared = len(wanted & _words(passage))
-                score = shared / len(wanted) - (0.04 if passage is not line else 0)  # prefer the shorter quote
-                score += 0.05 if hint_pages and self.pages[p_idx]["label"] in hint_pages else 0
+            bonus = 0.05 if hint_pages and self.pages[p_idx]["label"] in hint_pages else 0
+            for words, paired in ((self.line_words[i], False), (self.pair_words[i], True)):
+                if words is None:
+                    continue
+                shared = len(wanted & words)
+                score = shared / len(wanted) - (0.04 if paired else 0) + bonus  # prefer the shorter quote
                 if shared >= 4 and score > best:
-                    best, hit = score, (p_idx, passage)
+                    best, hit = score, (p_idx, f"{line} {self.lines[i + 1][1]}" if paired else line)
         return hit if hit and best >= min_share else None
 
     def _hint_pages(self, citation: str) -> set:
@@ -223,6 +307,68 @@ class Sources:
             return self._fact(allowed[0], "Allowed", allowed[1])
         return self._fact(hits[0][0], "Mentioned (see the quote)", hits[0][1])
 
+    # ---------------------------------------------------------------- write-time checks of an extraction
+
+    def key_facts(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        """Fills the snapshot facts code can read itself (pre-bid meeting, joint venture, bid security form, payee and
+        submission) where the extraction left them empty or 'not stated', and adds code's date or figure to a stated
+        value that has none (a venue without its date); returns each fact found with its source."""
+        found: Dict[str, Any] = {}
+        for key, finder in (("pre_bid_meeting", self.pre_bid_meeting), ("joint_venture", self.joint_venture),
+                            ("bid_security_form", self.bid_security_form),
+                            ("bid_security_in_favor_of", self.bid_security_in_favor_of),
+                            ("bid_security_submission", self.bid_security_submission)):
+            given = str(snapshot.get(key) or "").strip()
+            hit = finder()
+            if hit:
+                found[key] = hit
+                if not given or NOT_STATED_RE.match(given):
+                    snapshot[key] = hit["value"]
+                elif re.search(r"\d", hit["value"]) and not re.search(r"\d", given) and text_overlap(given, hit["value"]) < 0.6:
+                    snapshot[key] = f"{hit['value']}; {given}"
+            elif key not in snapshot:
+                snapshot[key] = NOT_STATED
+        return found
+
+    def pages_text(self, citations: Iterable[str], max_chars: int = 16000) -> str:
+        """The text of the pages these citations name ("[Page 12 / 3.1]"), each page once, in order, up to max_chars."""
+        labels = set().union(*(self._hint_pages(c) for c in citations)) if citations else set()
+        out: List[str] = []
+        used = 0
+        for page in self.pages:
+            if page["label"] in labels:
+                chunk = f"### [{page['label']}]\n{page['text']}"
+                if used + len(chunk) > max_chars:
+                    break
+                out.append(chunk)
+                used += len(chunk)
+        return "\n\n".join(out)
+
+    def fact_lines(self, key: str, limit: int = 6) -> List[Dict[str, str]]:
+        """RFP lines where a key fact is usually stated (KEY_FACT_HINTS), for a targeted second look."""
+        pattern = KEY_FACT_HINTS.get(key)
+        return [{"page": self.pages[p]["label"], "text": line} for p, line in self._lines_matching(pattern, limit)] if pattern else []
+
+    def uncovered_obligations(self, covered_texts: Iterable[str], limit: int = 60, *,
+                              strong_only: bool = False) -> List[Dict[str, Any]]:
+        """The completeness net: RFP lines with an obligation or eligibility word that no extracted item covers (no
+        item shares at least half of the line's words). Strong ones (eligibility, mandatory, minimum, rejection) come
+        first, in page order; `strong_only` keeps only those."""
+        covered = [w for w in (_words(t) for t in covered_texts) if w]
+        out: List[Dict[str, Any]] = []
+        seen: set = set()
+        for p_idx, line in self.lines:
+            words = _words(line)
+            key = frozenset(words)
+            if len(words) < 5 or key in seen or not _OBLIGATION.search(line):
+                continue
+            seen.add(key)
+            strong = bool(_STRONG_OBLIGATION.search(line))
+            if (strong or not strong_only) and not any(len(words & c) >= 0.5 * len(words) for c in covered):
+                out.append({"page": self.pages[p_idx]["label"], "text": line, "strong": strong})
+        out.sort(key=lambda r: not r["strong"])
+        return out[:limit]
+
 
 GAP_KINDS = ("blocker", "action", "risk", "decision")
 
@@ -243,9 +389,31 @@ def gap_kind(gap: Dict[str, Any]) -> str:
     return "action"
 
 
+_REPORT_CACHE: Dict[str, tuple] = {}
+
+
+def enriched_report(report_path: Path, ws_dir: Path) -> Dict[str, Any]:
+    """The stored qualification report with its sources (`enrich`), computed once per version of the report and of
+    the RFP text: the page reads it on every load and while it polls. Each caller gets its own copy. Finding the
+    sources is never fatal to showing the report."""
+    rfp = _rfp_file(ws_dir)
+    key, stamp = str(Path(report_path).resolve()), (file_stamp(report_path), file_stamp(rfp) if rfp else None)
+    cached = _REPORT_CACHE.get(key)
+    if cached is None or cached[0] != stamp:
+        report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+        try:
+            report = enrich(report, ws_dir)
+        except Exception:  # noqa: BLE001 - the report is shown without sources
+            pass
+        if len(_REPORT_CACHE) >= _INDEX_CACHE_MAX:
+            _REPORT_CACHE.pop(next(iter(_REPORT_CACHE)))
+        cached = _REPORT_CACHE[key] = (stamp, report)
+    return copy.deepcopy(cached[1])
+
+
 def enrich(qualification: Dict[str, Any], ws_dir: Path) -> Dict[str, Any]:
-    """Adds `source` to every requirement and clause, pre-bid / joint-venture facts with their source, and a `kind`
-    to every gap. The stored report is not changed."""
+    """Adds `source` to every requirement and clause, the code-read snapshot facts with their source, and a `kind`
+    to every gap. The stored report is not changed. A quote the extraction marked `closest` stays marked for a check."""
     sources = Sources.for_workspace(ws_dir)
     facts = qualification.setdefault("key_facts_and_figures", {})
     for gap in facts.get("critical_gaps_and_remediation") or []:
@@ -253,26 +421,12 @@ def enrich(qualification: Dict[str, Any], ws_dir: Path) -> Dict[str, Any]:
             gap["kind"] = gap_kind(gap)
     if sources is None:
         return qualification
-    for req in qualification.get("requirements") or []:
-        if isinstance(req, dict):
-            req["source"] = sources.source(req.get("rfp_quote"), str(req.get("requirement_text") or ""), str(req.get("rfp_citation") or ""))
-    for clause in facts.get("clauses") or []:
-        if isinstance(clause, dict):
-            clause["source"] = sources.source(clause.get("rfp_quote"), f"{clause.get('title', '')} {clause.get('description', '')}",
-                                              str(clause.get("rfp_citation") or ""))
-    snap = facts.setdefault("opportunity_snapshot", {})
-    found: Dict[str, Any] = {}
-    for key, finder in (("pre_bid_meeting", sources.pre_bid_meeting), ("joint_venture", sources.joint_venture),
-                        ("bid_security_form", sources.bid_security_form),
-                        ("bid_security_in_favor_of", sources.bid_security_in_favor_of),
-                        ("bid_security_submission", sources.bid_security_submission)):
-        given = str(snap.get(key) or "").strip()
-        hit = finder()
-        if hit:
-            found[key] = hit
-            if not given or re.match(r"^not (stated|specified|mentioned)", given, re.I):
-                snap[key] = hit["value"]
-        elif key not in snap:
-            snap[key] = "Not stated in the tender documents"
-    facts["snapshot_sources"] = found
+    items = [(r, str(r.get("requirement_text") or "")) for r in qualification.get("requirements") or [] if isinstance(r, dict)]
+    items += [(c, f"{c.get('title', '')} {c.get('description', '')}") for c in facts.get("clauses") or [] if isinstance(c, dict)]
+    for item, text in items:
+        src = sources.source(item.get("rfp_quote"), text, str(item.get("rfp_citation") or ""))
+        if item.get("quote_match") == "closest" and src["match"] == "verified":
+            src["match"] = "closest"
+        item["source"] = src
+    facts["snapshot_sources"] = sources.key_facts(facts.setdefault("opportunity_snapshot", {}))
     return qualification

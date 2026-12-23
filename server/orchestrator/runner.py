@@ -1,4 +1,4 @@
-"""Pipeline stage runner: Gate 1 qualifier (Groq direct or optional OpenClaw) and the Module 2 proposal engine."""
+"""Pipeline stage runner: the Gate 1 qualifier and the Module 2 proposal engine (Groq)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from server.core.schemas import (
     normalize_pipeline_stage,
 )
 from server.core.state import StateManager
-from server.llm.drivers import invoke_openclaw_agent_cli
 from server.llm.groq_client import DEFAULT_GROQ_MODEL, GroqClient
 from server.orchestrator.stage_handlers import STAGE_HANDLERS, StageExecutionContext
 from server.shared.io import load_yaml_safe
@@ -33,10 +32,6 @@ class OrchestratorRunner:
 
         llm_cfg = self.global_cfg.get("llm", {})
         orch_cfg = self.cfg.get("orchestrator", {})
-        self.llm_mode = (
-            os.environ.get("LLM_MODE", "").strip()
-            or str(llm_cfg.get("mode") or orch_cfg.get("llm_mode") or "groq-direct").strip()
-        ).lower()
         self.model = (
             os.environ.get("GROQ_MODEL", "").strip()
             or str((llm_cfg.get("modules") or {}).get("module2_analysis") or orch_cfg.get("model")
@@ -47,7 +42,6 @@ class OrchestratorRunner:
             or str(llm_cfg.get("tier_profile") or orch_cfg.get("tier_profile") or "developer").strip()
         ).lower()
         self.timeout_seconds = int(orch_cfg.get("agent_timeout_seconds", 300))
-        self.agent_ids = {"qualifier": (self.cfg.get("agents") or {}).get("qualifier", "rfp-qualifier")}
         self.groq_client = GroqClient(root_dir=self.root_dir, model=self.model, timeout_seconds=self.timeout_seconds)
         # Module 2 AI calls (engines/proposal); None = Groq. Tests set a fake (model, system, user, max_tokens, temperature).
         self.proposal_ai_call = None
@@ -55,21 +49,10 @@ class OrchestratorRunner:
         from engines.proposal.store import config as proposal_config
         self.proposal_auto_write = bool(proposal_config().get("auto_write", True))
 
-    def _invoke_openclaw_agent(self, agent_id: str, prompt: str) -> str:
-        """Executes an optional OpenClaw agent turn (Gate 1 qualifier only) and returns captured stdout."""
-        return invoke_openclaw_agent_cli(root_dir=self.root_dir, agent_id=agent_id, prompt=prompt, timeout=self.timeout_seconds)
-
-    def _should_use_openclaw(self) -> bool:
-        """Uses OpenClaw when configured OR when a caller/test overrides _invoke_openclaw_agent."""
-        if getattr(self._invoke_openclaw_agent, "__func__", None) is not OrchestratorRunner._invoke_openclaw_agent:
-            return True
-        return self.llm_mode == "openclaw"
-
-    def _new_usage_acc(self, stage: PipelineStage) -> Dict[str, Any]:
-        is_oc = stage == PipelineStage.QUALIFICATION and self._should_use_openclaw()
+    def _new_usage_acc(self) -> Dict[str, Any]:
         return {
-            "provider": "openclaw" if is_oc else "groq",
-            "model": "openclaw" if is_oc else self.model,
+            "provider": "groq",
+            "model": self.model,
             "tier_profile": self.tier_profile,
             "calls": 0,
             "prompt_tokens": 0,
@@ -112,15 +95,13 @@ class OrchestratorRunner:
         sm.save(state)
         sm.append_event("STAGE_STARTED", {"rfp_id": rfp_id, "stage": target_stage.value, "attempt": run_rec.attempts})
 
-        use_openclaw = target_stage == PipelineStage.QUALIFICATION and self._should_use_openclaw()
-        usage_acc = self._new_usage_acc(target_stage)
+        usage_acc = self._new_usage_acc()
         ctx = StageExecutionContext(
             rfp_id=rfp_id,
             workspace_abs=workspace_abs,
             artifacts_abs=artifacts_abs,
             sm=sm,
             state=state,
-            use_openclaw=use_openclaw,
             usage_acc=usage_acc,
         )
 
@@ -170,7 +151,6 @@ class OrchestratorRunner:
                 "next_stage": next_stage,
                 "auto_advanced": did_auto_advance,
                 "awaiting_gate": is_gate,
-                "llm_mode": "openclaw" if use_openclaw else "groq-direct",
                 "model": usage_acc["model"],
                 "token_usage": usage_acc,
                 "workspace": str(workspace_abs),

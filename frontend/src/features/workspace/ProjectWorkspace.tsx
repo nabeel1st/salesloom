@@ -1,10 +1,12 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { Suspense, useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { FiActivity, FiDownload, FiFileText, FiRefreshCw, FiX } from 'react-icons/fi';
 import { DefinitionGateCard } from '../bids/DefinitionGateCard';
 import { ImportProjectModal } from './ImportProjectModal';
 import { AppShell } from './AppShell';
-import { Topbar } from './Topbar';
+import { Topbar, formatCleanToast } from './Topbar';
+import { toast } from '../../shared/ui/Toast';
+import { ErrorBoundary } from '../../shared/ui/ErrorBoundary';
 import { Sidebar } from './Sidebar';
 import { CommandCenterHeader } from './CommandCenterHeader';
 import { useChat } from '../chat/useChat';
@@ -16,20 +18,15 @@ import {
   markRfpNotificationsRead,
   type BidNotification,
 } from '../../api/bidsApi';
-import { WorkflowView } from '../bids/WorkflowView';
-import { TeamView } from '../agents/TeamView';
 import { AgentLiveInspectorCard } from '../agents/AgentLiveInspectorCard';
 import { SpecialistPodModal } from '../chat/SpecialistPodModal';
 import { DeliveryPipelineBar } from './DeliveryPipelineBar';
 import { detectInitiative } from '../../shared/utils/initiativeDetector';
-import { SettingsView } from '../settings/SettingsView';
-import { DiscoveryView } from '../discovery/DiscoveryView';
-import { ProfileView } from '../auth/ProfileView';
-import { KnowledgeView } from '../knowledge/KnowledgeView';
-import { ProposalsView } from '../proposals/ProposalsView';
-import { GatewayLogsDrawer } from '../settings/GatewayLogsDrawer';
+import { DiscoveryView, GatewayLogsDrawer, KnowledgeView, ProfileView, ProposalsView, SettingsView, WorkflowView, preloadPages } from './pages';
+import { useAuth } from '../../context/AuthContext';
+import { useBackgroundActivity } from './useBackgroundActivity';
 
-type Page = 'discovery' | 'portals' | 'chat' | 'workflow' | 'proposals' | 'knowledge' | 'team' | 'settings' | 'profile';
+type Page = 'discovery' | 'portals' | 'chat' | 'workflow' | 'proposals' | 'knowledge' | 'settings' | 'profile';
 
 export default function ProjectWorkspace() {
   const {
@@ -67,17 +64,22 @@ export default function ProjectWorkspace() {
   const [selectedPodId, setSelectedPodId] = useState<string>('rfp-qualifier');
   const [modalPodId, setModalPodId] = useState<string | null>(null);
   const [logsDrawerOpen, setLogsDrawerOpen] = useState(false);
+  const logsDrawerUsed = useRef(false);
+  if (logsDrawerOpen) logsDrawerUsed.current = true;
+  useEffect(() => { preloadPages(); }, []); // the other pages' code, fetched once the browser is idle
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [modalInitialFiles, setModalInitialFiles] = useState<File[] | undefined>(undefined);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [exportedFiles, setExportedFiles] = useState<string[]>([]);
-  const [exportStatusMsg, setExportStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [notifications, setNotifications] = useState<BidNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [activeToast, setActiveToast] = useState<BidNotification | null>(null);
   const seenNotifIdsRef = useRef<Set<string> | null>(null);
 
-  // Poll multi-RFP notifications & background intake completion alerts
+  // Poll multi-RFP notifications & background intake completion alerts: every 5 s while an intake runs, else 20 s.
+  // Restarted only when that rate changes (not on every projects refresh, which re-polled at once each time);
+  // the latest callbacks are read through a ref.
+  const hasActiveIntake = projects.some((p) => p.intake_status === 'QUEUED' || p.intake_status === 'GENERATING_DOCS');
+  const notifyRef = useRef({ show: (_n: BidNotification) => {}, refresh: () => {} });
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
@@ -94,8 +96,8 @@ export default function ProjectWorkspace() {
           const fresh = nextUnread.find((n) => !seenNotifIdsRef.current!.has(n.id));
           for (const n of res.notifications) seenNotifIdsRef.current!.add(n.id);
           if (fresh) {
-            setActiveToast(fresh);
-            refreshProjects();
+            notifyRef.current.show(fresh);
+            notifyRef.current.refresh();
           }
         }
       } catch {
@@ -103,15 +105,28 @@ export default function ProjectWorkspace() {
       }
     };
     void poll();
-    const hasActiveIntake = projects.some(
-      (p) => p.intake_status === 'QUEUED' || p.intake_status === 'GENERATING_DOCS'
-    );
     const interval = setInterval(() => void poll(), hasActiveIntake ? 5000 : 20000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [projects, refreshProjects]);
+  }, [hasActiveIntake]);
+
+  // Proposal jobs and knowledge requests, watched from every page (jobs run on the server, so leaving a page never
+  // stops them); a finished proposal raises a notification wherever you are.
+  const { user } = useAuth();
+  const background = useBackgroundActivity({
+    isAdmin: user?.systemRole === 'admin',
+    onProposalFinished: (job) => {
+      pushLocalNotification({ title: 'Proposal ready', message: `${job.title}: the proposal run finished. Open it to review.`,
+        kind: 'success', rfpId: job.rfp_id });
+      refreshProjects();
+    },
+  });
+  const openProposal = (rfpId: string) => {
+    setOpenProposalId(rfpId);
+    setActivePage('proposals');
+  };
 
   const unreadRfpIds = useMemo(
     () => new Set(notifications.filter((n) => !n.read).map((n) => n.rfp_id)),
@@ -130,8 +145,27 @@ export default function ProjectWorkspace() {
     };
     setNotifications((prev) => [item, ...prev].slice(0, 40));
     setUnreadCount((prev) => prev + 1);
-    setActiveToast(item);
+    showNotification(item);
   };
+
+  /** A new notification as a toast; one about a bid opens it in Qualification & Review. */
+  const showNotification = (n: BidNotification) => {
+    const clean = formatCleanToast(n);
+    toast.show({
+      title: clean.title,
+      message: clean.message,
+      tone: clean.isError ? 'error' : 'ok',
+      action: n.rfp_id ? {
+        label: 'Open review',
+        onSelect: () => {
+          handleMarkNotificationRead(n.id);
+          handleSelectRfpWithAck(n.rfp_id);
+          setActivePage('workflow');
+        },
+      } : undefined,
+    });
+  };
+  notifyRef.current = { show: showNotification, refresh: refreshProjects };
 
   const handleMarkNotificationRead = (id: string) => {
     setNotifications((prev) => {
@@ -232,20 +266,16 @@ export default function ProjectWorkspace() {
   const handleManualExport = async () => {
     if (!chatProjectId) return;
     setIsExportingDocx(true);
-    setExportStatusMsg(null);
     try {
       const manifest = await exportProposal(chatProjectId);
       const files = manifest.files.map((f) => f.file);
       setExportedFiles(files);
-      setExportStatusMsg({ type: 'ok', text: `Exported ${files.join(', ')}.` });
+      toast.success(`Exported ${files.join(', ')}.`);
     } catch (err) {
       const blocked = blockedIssues(err);
-      setExportStatusMsg({
-        type: 'err',
-        text: blocked.length
-          ? `Export blocked by ${blocked.length} check issue(s). Review them in Qualification & Review → Proposal → Checks & export.`
-          : err instanceof Error ? err.message : 'Export failed',
-      });
+      toast.error(blocked.length
+        ? `Export blocked by ${blocked.length} check issue(s). Review them in Qualification & Review → Proposal → Checks & export.`
+        : err instanceof Error ? err.message : 'Export failed');
     } finally {
       setIsExportingDocx(false);
     }
@@ -265,8 +295,6 @@ export default function ProjectWorkspace() {
           onOpenLogs={() => setLogsDrawerOpen(true)}
           notifications={notifications}
           unreadCount={unreadCount}
-          activeToast={activeToast}
-          onDismissToast={() => setActiveToast(null)}
           onOpenNotificationRfp={(rfpId) => {
             handleSelectRfpWithAck(rfpId);
             setActivePage('workflow');
@@ -299,6 +327,14 @@ export default function ProjectWorkspace() {
           onClose={() => setSidebarOpen(false)}
           isLoading={!hasLoadedSessions}
           unreadRfpIds={unreadRfpIds}
+          badges={{
+            discovery: { count: background.sweepRunning ? 1 : 0, live: true, title: 'A portal sweep is running' },
+            workflow: { count: background.qualifyRunning ? Math.max(projects.length, 1) : 0, live: true,
+              title: 'A qualification is running' },
+            proposals: { count: background.proposalJobs.length, live: true,
+              title: `${background.proposalJobs.length} proposal(s) being generated` },
+            knowledge: { count: background.pendingRequests, title: `${background.pendingRequests} request(s) waiting for review` },
+          }}
         />
       }
     >
@@ -328,6 +364,8 @@ export default function ProjectWorkspace() {
         )}
 
         <div className="workspace-main-view">
+          <ErrorBoundary resetKey={activePage} label="This page">
+          <Suspense fallback={<div className="page-loading">Loading…</div>}>
           {activePage === 'discovery' && (
             <div key="page-discovery" className="page-content full-bleed">
               <DiscoveryView
@@ -455,12 +493,6 @@ export default function ProjectWorkspace() {
                           Generates sanitized client-ready Word proposals once drafts are ready.
                         </p>
 
-                        {exportStatusMsg && (
-                          <div className={`surface-alert ${exportStatusMsg.type === 'ok' ? 'ok' : 'err'}`}>
-                            {exportStatusMsg.text}
-                          </div>
-                        )}
-
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                           <button
                             type="button"
@@ -480,7 +512,7 @@ export default function ProjectWorkspace() {
                               className="artifacts-back-btn"
                               style={{ justifyContent: 'center' }}
                               onClick={() => void downloadExport(chatProjectId, file).catch((err) =>
-                                setExportStatusMsg({ type: 'err', text: err instanceof Error ? err.message : 'Download failed' }))}
+                                toast.error(err instanceof Error ? err.message : 'Download failed'))}
                             >
                               <FiDownload size={13} />
                               <span>Download {file}</span>
@@ -535,9 +567,10 @@ export default function ProjectWorkspace() {
               initialViewMode={workflowViewMode}
               onViewModeChange={setWorkflowViewMode}
               onOpenProposal={(rfpId) => {
-                setOpenProposalId(rfpId);
-                setActivePage('proposals');
+                background.refresh(); // passing Gate 1 starts a proposal job
+                openProposal(rfpId);
               }}
+              proposalJobs={background.proposalJobs}
               onDiscuss={() => {
                 setWorkflowTab('gate1');
                 setActivePage('workflow');
@@ -561,6 +594,8 @@ export default function ProjectWorkspace() {
               <ProposalsView
                 selectedId={openProposalId}
                 onSelect={setOpenProposalId}
+                runningJobs={background.proposalJobs}
+                onJobsChanged={background.refresh}
                 onOpenQualification={(rfpId) => {
                   handleSelectRfpWithAck(rfpId);
                   setWorkflowTab('gate1');
@@ -572,17 +607,8 @@ export default function ProjectWorkspace() {
           )}
 
           {activePage === 'knowledge' && (
-            <div key="page-knowledge" className="page-content full-bleed kb-page-host">
-              <KnowledgeView />
-            </div>
-          )}
-
-          {activePage === 'team' && (
-            <div key="page-team" className="page-content full-bleed">
-              <TeamView
-                workflowState={workflowState}
-                onStartChat={() => { setActivePage('workflow'); }}
-              />
+            <div key="page-knowledge" className="page-content full-bleed">
+              <KnowledgeView onRequestsChanged={background.refresh} />
             </div>
           )}
 
@@ -599,6 +625,8 @@ export default function ProjectWorkspace() {
               />
             </div>
           )}
+          </Suspense>
+          </ErrorBoundary>
         </div>
       </div>
 
@@ -630,10 +658,17 @@ export default function ProjectWorkspace() {
       />
 
       {/* Real-time OpenClaw Gateway Logs Drawer */}
-      <GatewayLogsDrawer
-        isOpen={logsDrawerOpen}
-        onClose={() => setLogsDrawerOpen(false)}
-      />
+      {/* mounted from its first opening on (its code loads then), so closing keeps its state as before */}
+      {(logsDrawerOpen || logsDrawerUsed.current) && (
+        <ErrorBoundary label="The logs panel">
+          <Suspense fallback={null}>
+            <GatewayLogsDrawer
+              isOpen={logsDrawerOpen}
+              onClose={() => setLogsDrawerOpen(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
     </AppShell>
   );
 }

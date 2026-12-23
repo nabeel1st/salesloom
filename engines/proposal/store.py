@@ -20,6 +20,11 @@ def config() -> Dict[str, Any]:
     return load_yaml_safe(ENGINE_DIR / "config.yaml")
 
 
+def branding() -> Dict[str, Any]:
+    """Company look for exported proposals and diagrams (`branding.yaml`, edited from Settings > Templates)."""
+    return load_yaml_safe(ENGINE_DIR / "branding.yaml").get("branding", {})
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 

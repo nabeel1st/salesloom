@@ -7,7 +7,6 @@ Validates local PDF attachments (`MISSING_ATTACHMENT` gate), resolves generic la
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
@@ -23,6 +22,7 @@ from engines.qualifier.core.archive_unpacker import (
     is_readable_doc_path,
     unpack_and_collect_documents,
 )
+from engines.qualifier.core.doc_reader import compute_file_sha256
 from engines.discovery.core.repository import (
     TenderRow,
     load_discovery_settings,
@@ -35,6 +35,7 @@ from engines.discovery.core.schemas import TenderArchiveRecord, TenderLifecycleS
 from server.core.database import resolve_database_url, session_scope
 from server.core.pipeline import BidPipeline
 from server.core.state import StateManager
+from server.shared.io import atomic_write_json
 
 _GENERIC_ANCHORS = {"download now", "download", "advertisement", "view", "detail", "details", "click here"}
 
@@ -124,6 +125,34 @@ def _target_rfp_id(rec: TenderArchiveRecord, rfp_id: Optional[str] = None) -> st
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_slug).strip("-")[:64] or _make_rfp_slug(rec.portal_id, rec.title, rec.dedup_key)
 
 
+def workspace_with_documents(workspaces_dir: Path, files: List[Path]) -> Optional[str]:
+    """The bid workspace that already holds one of these documents (same bytes), if any. The same tender is often
+    listed on more than one portal (e.g. EPADS and PPRA): it must become one bid, not two."""
+    wanted = {compute_file_sha256(f) for f in files if f.is_file()}
+    if not wanted or not workspaces_dir.is_dir():
+        return None
+    for ws in sorted(workspaces_dir.iterdir()):
+        state_file = ws / "state.json"
+        if ws.name.startswith((".", "_")) or not state_file.is_file():
+            continue
+        try:
+            held = {str(f.get("sha256") or "") for f in json.loads(state_file.read_text(encoding="utf-8")).get("source_files") or []}
+        except (OSError, ValueError, AttributeError):
+            continue
+        if wanted & held:
+            return ws.name
+    return None
+
+
+def _bid_workspace_id(base: Path, rec: TenderArchiveRecord, files: List[Path], rfp_id: Optional[str]) -> str:
+    """The workspace a tender goes to: the caller's id, else its own (when it exists), else a workspace that already
+    holds the same documents from another portal, else a new one named after the tender."""
+    own = _target_rfp_id(rec, rfp_id)
+    if rfp_id or (BidPipeline(root_dir=base).workspaces_dir / own / "state.json").is_file():
+        return own
+    return workspace_with_documents(base / "workspaces", files) or own
+
+
 def planned_rfp_id(root_dir: Path | str, dedup_key: str, rfp_id: Optional[str] = None) -> Optional[str]:
     """The bid workspace id a tender will be promoted to, known before promotion starts (so the UI can open the bid's
     qualification page and follow its progress there). None when the tender is unknown."""
@@ -139,7 +168,9 @@ def planned_rfp_id(root_dir: Path | str, dedup_key: str, rfp_id: Optional[str] =
         if archive_dir is None or not (archive_dir / "tender_record.json").is_file():
             return None
         rec = TenderArchiveRecord.model_validate_json((archive_dir / "tender_record.json").read_text(encoding="utf-8"))
-        return _target_rfp_id(rec, rfp_id)
+        files_dir = archive_dir / "files"
+        files = sorted(p for p in files_dir.glob("*") if p.is_file()) if files_dir.is_dir() else []
+        return _bid_workspace_id(base, rec, files, rfp_id)
     except Exception:
         return None
 
@@ -159,6 +190,59 @@ def select_batch_for_promotion(root_dir: Path | str, *, limit: Optional[int] = N
         )
 
 
+class ReadingProgress:
+    """How far the reading of a bid is, across all its documents, as a share that never goes backwards. Each document
+    weighs its share of all pages (counted before reading starts); within a document, progress is its AI page checks;
+    documents are read one after another, so a document counts as done once the next one starts."""
+
+    def __init__(self) -> None:
+        self.weights: Dict[str, int] = {}
+        self.total_pages = 0
+        self.documents = 0
+        self.finished: List[str] = []
+        self.current = ""
+        self.share = 0.0
+
+    @staticmethod
+    def _pages(path: Path) -> int:
+        if path.suffix.lower() != ".pdf":
+            return 1
+        try:
+            import fitz
+
+            with fitz.open(str(path)) as doc:
+                return max(1, doc.page_count)
+        except Exception:
+            return 1
+
+    def plan(self, files: List[Path]) -> None:
+        from server.shared.paths import sanitize_filename
+
+        self.weights = {sanitize_filename(f.name): self._pages(f) for f in files}
+        self.total_pages = sum(self.weights.values()) or 1
+        self.documents = len(files)
+
+    def _weight(self, name: str) -> float:
+        known = self.weights.get(name)
+        if known is None and self.weights:  # an unpacked archive member: weigh it like an average document
+            known = self.total_pages / max(1, len(self.weights))
+        return (known or 1) / max(1, self.total_pages)
+
+    def update(self, kind: str, data: Dict[str, Any]) -> tuple:
+        name = str(data.get("document") or "")
+        if name and name != self.current:
+            if self.current and self.current not in self.finished:
+                self.finished.append(self.current)
+            self.current = name
+        done, total = int(data.get("done") or 0), int(data.get("total") or 0)
+        within = done / total if kind == "page_read" and total else 0.0
+        share = min(1.0, sum(self._weight(n) for n in self.finished) + self._weight(self.current) * within)
+        self.share = max(self.share, share)  # never backwards
+        position = f"document {len(self.finished) + 1} of {max(self.documents, len(self.finished) + 1)}"
+        detail = f": {done} of {total} pages checked by AI" if kind == "page_read" and total else ""
+        return self.share, f"Reading the tender, {position} ({name}){detail}..."
+
+
 def promote_tender_to_workspace(
     root_dir: Path | str,
     *,
@@ -166,10 +250,12 @@ def promote_tender_to_workspace(
     rfp_id: Optional[str] = None,
     download_if_missing: bool = False,
     cancel_event: Optional[threading.Event] = None,
-    on_reading: Optional[Callable[[], None]] = None,
+    on_reading: Optional[Callable[[List[Path]], None]] = None,
+    on_event: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Promotes a qualified discovery tender cleanly into `workspaces/<rfp_id>/` for Dept 2 -> Dept 4.
-    `on_reading` is called when the documents are ready and reading them starts (for progress reporting)."""
+    `on_reading` is called when the documents are ready and reading them starts; `on_event` receives the reader's
+    events (pages read, most relevant pages ready: see `doc_reader.ReadingEvent`)."""
     base = Path(root_dir).resolve()
     cfg = load_discovery_settings(base)
     handoff_cfg = cfg.get("handoff") or {}
@@ -202,14 +288,19 @@ def promote_tender_to_workspace(
     if (not local_files or not has_usable_local or pending_remote_links) and download_if_missing:
         from engines.discovery.agent.scout import DiscoveryToolRuntime
 
-        DiscoveryToolRuntime(base).tool_download_tender_files(dedup_key=dedup_key)
+        download_errors = list(DiscoveryToolRuntime(base).tool_download_tender_files(dedup_key=dedup_key).get("errors") or [])
         local_files = sorted(p for p in files_dir.glob("*") if p.is_file() and p.stat().st_size > 0) if files_dir.is_dir() else []
+    else:
+        download_errors = []
 
     if cancel_event is not None and cancel_event.is_set():
         return {"status": "STOPPED", "dedup_key": dedup_key}
 
     if require_att and not local_files:
-        return {"status": "MISSING_ATTACHMENT", "dedup_key": dedup_key, "title": row.title, "portal_id": row.portal_id}
+        reason = ("The tender's documents could not be downloaded: " + "; ".join(e[:200] for e in download_errors[:3])
+                  if download_errors else "No document of this tender is available: use Fetch Files on its card first.")
+        return {"status": "MISSING_ATTACHMENT", "dedup_key": dedup_key, "title": row.title, "portal_id": row.portal_id,
+                "reason": reason}
 
     unpack_res = unpack_and_collect_documents(local_files, extract_root=arch_dir / "unpacked")
     clean_files = list(unpack_res.files)
@@ -220,7 +311,7 @@ def promote_tender_to_workspace(
     rec_path = arch_dir / "tender_record.json"
     rec = TenderArchiveRecord.model_validate_json(rec_path.read_text(encoding="utf-8"))
     clean_files = _with_exact_names(clean_files, rec, arch_dir / "named")
-    target_rfp_id = _target_rfp_id(rec, rfp_id)
+    target_rfp_id = _bid_workspace_id(base, rec, clean_files, rfp_id)
 
     pipeline = BidPipeline(root_dir=base)
     ws_dir = (pipeline.workspaces_dir / target_rfp_id).resolve()
@@ -231,9 +322,9 @@ def promote_tender_to_workspace(
         existing_hashes: Dict[str, str] = {}
         for ex in in_dir.iterdir():
             if ex.is_file():
-                existing_hashes[ex.name] = hashlib.sha256(ex.read_bytes()).hexdigest()
+                existing_hashes[ex.name] = compute_file_sha256(ex)
         for cf in clean_files:
-            cf_hash = hashlib.sha256(cf.read_bytes()).hexdigest()
+            cf_hash = compute_file_sha256(cf)
             if cf_hash in existing_hashes.values():
                 continue
             dest_name = cf.name
@@ -269,9 +360,10 @@ def promote_tender_to_workspace(
         }
 
     if on_reading is not None:
-        on_reading()  # the documents are in hand; reading them (the long part) starts now
+        on_reading(clean_files)  # the documents are in hand; reading them (the long part) starts now
     try:
-        state = pipeline.create_workspace(rfp_id=target_rfp_id, input_files=clean_files, cancel_event=cancel_event)
+        state = pipeline.create_workspace(rfp_id=target_rfp_id, input_files=clean_files, cancel_event=cancel_event,
+                                          on_event=on_event)
     except InterruptedError:
         if ws_dir.exists() and not (ws_dir / "artifacts" / "01_qualification.json").exists():
             shutil.rmtree(ws_dir, ignore_errors=True)
@@ -368,6 +460,7 @@ def promote_and_qualify(
 
     from server.core.registry import append_notification
     from server.core.schemas import PipelineStage, StageRunStatus
+    from engines.qualifier.core.engine import PreliminaryVerdict
     from server.orchestrator.runner import OrchestratorRunner
 
     runner = OrchestratorRunner(root_dir=base)
@@ -380,7 +473,10 @@ def promote_and_qualify(
     stopped = False
     total_targets = len(targets)
 
+    prelim = None
     for idx, item in enumerate(targets):
+        if prelim is not None:
+            prelim.close()  # a skipped, failed or stopped bid's check must not report into the next bid
         if cancel_event is not None and cancel_event.is_set():
             stopped = True
             break
@@ -397,6 +493,25 @@ def promote_and_qualify(
                 progress_cb({"items_done": idx, "items_total": total_targets, "step_index": step, "steps_total": 4,
                              "progress_pct": pct, "current_title": clean_title, "current_step": text, "rfp_id": item_rfp})
 
+        if progress_cb:
+            progress_cb({"preliminary": None})  # the previous bid's preliminary verdict is not this one's
+        prelim = PreliminaryVerdict.create(base, title=clean_title, groq_client=groq_client,
+                                           on_result=lambda res: progress_cb and progress_cb({"preliminary": res}))
+        reading = ReadingProgress()
+
+        def on_reading_start(files: List[Path], _report=report, _start=step_pct_start, _reading=reading) -> None:
+            _reading.plan(files)
+            _report(2, max(20, _start + round(20 / max(1, total_targets))),
+                    f"Reading the tender: {_reading.documents} document(s), {_reading.total_pages} pages...")
+
+        def on_reading_event(kind: str, data: Dict[str, Any], _report=report, _start=step_pct_start,
+                             _reading=reading, _prelim=prelim) -> None:
+            if kind in {"page_read", "priority_ready"}:
+                share, text = _reading.update(kind, data)
+                _report(2, _start + round((20 + 40 * share) / max(1, total_targets)), text)
+            if _prelim is not None:
+                _prelim.on_event(kind, data)
+
         report(1, max(8, step_pct_start + round(8 / max(1, total_targets))),
                "Checking attachments, downloading missing files and unpacking archives...")
         promo = promote_tender_to_workspace(
@@ -405,8 +520,8 @@ def promote_and_qualify(
             rfp_id=rfp_id if dedup_key else None,
             download_if_missing=download_if_missing,
             cancel_event=cancel_event,
-            on_reading=lambda: report(2, max(20, step_pct_start + round(20 / max(1, total_targets))),
-                                      "Reading the tender documents, page by page..."),
+            on_reading=on_reading_start,
+            on_event=on_reading_event,
         )
         p_status = promo.get("status")
         if p_status == "STOPPED" or (cancel_event is not None and cancel_event.is_set()):
@@ -435,7 +550,8 @@ def promote_and_qualify(
                 in_files = sorted(p for p in in_dir.iterdir() if p.is_file()) if in_dir.is_dir() else []
                 if in_files:
                     bp._parse_and_write_artifacts(
-                        in_files, ws_dir / "artifacts", rfp_id=target_rfp, cancel_event=cancel_event
+                        in_files, ws_dir / "artifacts", rfp_id=target_rfp, cancel_event=cancel_event,
+                        on_event=on_reading_event,
                     )
                 if cancel_event is not None and cancel_event.is_set():
                     stopped = True
@@ -467,13 +583,20 @@ def promote_and_qualify(
             gate_rec = st.stage_runs.get(PipelineStage.QUALIFICATION.value)
             qual_payload = json.loads(qual_json.read_text(encoding="utf-8")) if qual_json.is_file() else {}
             rec_label = str(qual_payload.get("recommendation") or st.qualification_decision or "NO-GO")
+            early = prelim.close() if prelim is not None else None
+            changed = bool(early and early.get("verdict") and early["verdict"] != rec_label)
+            if early:
+                atomic_write_json(ws_dir / "evidence" / ".reader_cache" / "preliminary_verdict.json",
+                                  {**early, "final_verdict": rec_label, "changed": changed})
 
             try:
                 append_notification(
                     base,
                     target_rfp,
                     f"Qualification Ready: {target_rfp}",
-                    f"Discovery tender evaluated ({rec_label}). Review 01_overview_and_gaps.md & Compliance Matrix.",
+                    f"Discovery tender evaluated ({rec_label})."
+                    + (f" The preliminary verdict was {early['verdict']}: the full reading changed it." if changed else "")
+                    + " Review 01_overview_and_gaps.md & Compliance Matrix.",
                     kind="review_ready",
                 )
             except Exception:
@@ -495,6 +618,8 @@ def promote_and_qualify(
         except Exception as exc:
             errors.append({"dedup_key": dk, "rfp_id": target_rfp, "error": str(exc)})
 
+    if prelim is not None:
+        prelim.close()
     return {
         "status": "stopped" if stopped or (cancel_event is not None and cancel_event.is_set()) else "completed",
         "mode": mode,

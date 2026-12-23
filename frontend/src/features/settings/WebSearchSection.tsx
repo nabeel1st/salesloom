@@ -1,4 +1,4 @@
-import { FiAlertTriangle, FiCheck, FiEye, FiEyeOff, FiGlobe, FiRefreshCw, FiSave } from 'react-icons/fi';
+import { FiEye, FiEyeOff, FiGlobe, FiRefreshCw, FiSave } from 'react-icons/fi';
 
 interface WebSearchSectionProps {
   activeProvider?: string;
@@ -6,7 +6,6 @@ interface WebSearchSectionProps {
   webSearchKey: string;
   showKey: boolean;
   isSaving: boolean;
-  alert: { type: 'success' | 'error'; message: string } | null;
   onKeyChange: (val: string) => void;
   onToggleShowKey: () => void;
   onSave: (apiKey: string | null) => void;
@@ -18,7 +17,6 @@ export function WebSearchSection({
   webSearchKey,
   showKey,
   isSaving,
-  alert,
   onKeyChange,
   onToggleShowKey,
   onSave,
@@ -35,13 +33,6 @@ export function WebSearchSection({
       <p className="settings-card-desc">
         DuckDuckGo is used by default. Add an OpenRouter key to use Perplexity. Company facts never come from the web.
       </p>
-
-      {alert && (
-        <div className={`settings-alert ${alert.type}`}>
-          {alert.type === 'success' ? <FiCheck size={15} /> : <FiAlertTriangle size={15} />}
-          <span>{alert.message}</span>
-        </div>
-      )}
 
       <div className="settings-form-group settings-key-group">
         <label className="settings-label" htmlFor="settings-websearch-key">

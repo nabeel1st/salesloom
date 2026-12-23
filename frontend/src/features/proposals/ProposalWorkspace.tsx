@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { FiAlertCircle, FiArrowLeft, FiArrowRight, FiCheck, FiCheckCircle, FiDownload, FiFileText, FiPlay, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
+import { FiAlertCircle, FiArrowRight, FiCheck, FiCheckCircle, FiDownload, FiFileText, FiPlay, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
 import { advanceGate, rollbackGate } from '../../api/bidsApi';
 import {
   exportProposal,
@@ -8,8 +8,12 @@ import {
   type Overview,
 } from '../../api/proposalApi';
 import { askText } from '../../shared/ui/Dialog';
+import { Modal } from '../../shared/ui/Modal';
+import { toast } from '../../shared/ui/Toast';
 import { readableDate } from '../../shared/utils/formatting';
-import { ExportFiles, RequirementsTab, errorText, type Act } from './ProposalTabs';
+import { DocumentDownload, ProposalDocuments } from './ProposalDocuments';
+import { ProposalProgress, jobTitle } from './ProposalProgress';
+import { ExportFiles, errorText, type Act } from './ProposalTabs';
 
 /** One proposal, guided step by step: generate (analysis + recommended plan + writing, one run) -> review (Gate 3) -> export.
  *  MASTER_PLAN only appears when someone goes back to change the plan; it counts as the generate step. */
@@ -27,16 +31,16 @@ interface Props {
   rfpId: string;
   onBack: () => void;
   onOpenQualification: (rfpId: string) => void;
+  /** A job started or ended here (the app-wide watcher re-reads at once). */
+  onJobChange?: () => void;
 }
 
-export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props) {
+export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobChange }: Props) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
-  const [blockingFocus, setBlockingFocus] = useState(0);
-  const showBlocking = () => setBlockingFocus((n) => n + 1); // opens the Blocking issues view of the list below
+  const [docTab, setDocTab] = useState<string>(''); // the open document tab ('' = the first document)
 
   const reload = useCallback(async () => {
     try {
@@ -63,17 +67,16 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
     return () => window.clearTimeout(timer);
   }, [jobRunning, busy, overview, reload]);
 
+  // action results are toasts; error stays for a page that cannot load
   const act: Act = async (work, done) => {
-    setError('');
-    setNotice('');
     try {
       await work();
-      setNotice(done);
+      toast.success(done);
       await reload();
       setRefreshKey((k) => k + 1);
       return true;
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
       return false;
     }
   };
@@ -81,7 +84,8 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
   /** Runs a long step (minutes) with a visible "working" state. */
   const runStep = (label: string, work: () => Promise<unknown>, done: string) => {
     setBusy(label);
-    return act(work, done).finally(() => setBusy(''));
+    window.setTimeout(() => onJobChange?.(), 800); // the job is registered on the server by then
+    return act(work, done).finally(() => { setBusy(''); onJobChange?.(); });
   };
 
   const runStage = (label: string, done: string) =>
@@ -127,60 +131,51 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
 
   if (!overview) {
     return (
-      <div className="pr-page">
-        <button type="button" className="pp-link" onClick={onBack}><FiArrowLeft size={13} /> All proposals</button>
+      <Modal size="xl" label="Proposal" eyebrow="Proposal" title={rfpId} onClose={onBack}>
         {error ? <div className="disc-alert error"><FiAlertCircle size={14} /><span>{error}</span></div> : <div className="pp-empty">Loading…</div>}
-      </div>
+      </Modal>
     );
   }
 
   const tender = (overview.tender || {}) as Record<string, string | undefined>;
   const counts = overview.checks?.counts;
   const gaps = overview.support.gap || 0;
-  const JOB_TITLES: Record<string, string> = {
-    ANALYSIS: 'Generating the proposal', DRAFTING: 'Writing the proposal', MASTER_PLAN: 'Re-making the plan',
-    FINAL_REVIEW: 'Re-running the checks', UPDATE: 'Updating the proposal',
-  };
-  const working = busy || (jobRunning ? JOB_TITLES[overview.job?.stage || ''] || 'Working on the proposal' : '');
+  const working = busy || (jobRunning ? jobTitle(overview.job?.stage) : '');
   const progress = jobRunning ? overview.job?.progress : null;
+  const documents = overview.plan?.documents || [];
+  const openTab = docTab && documents.some((d) => d.id === docTab) ? docTab : documents[0]?.id || '';
+  const downloadable = overview.has_package && documents.some((d) => d.id === openTab) && !working
+    && overview.sections.some((s) => s.document === openTab && s.state !== 'not_written');
+
+  const requirementCount = overview.package_stats
+    ? (overview.package_stats.gate1_requirements || 0) + (overview.package_stats.extracted_requirements || 0) : 0;
+  const stepLabel = STEPS[Math.max(0, stepIndex(stage))]?.label;
 
   return (
-    <div className="pr-page">
-      <div className="pr-head">
-        <button type="button" className="pp-link" onClick={onBack}><FiArrowLeft size={13} /> All proposals</button>
-        <h2 className="pr-title">{tender.title || rfpId}</h2>
-        <div className="pp-muted">
-          {[tender.client, tender.deadline && `Deadline ${readableDate(tender.deadline)}`, overview.package_stats &&
-            `${(overview.package_stats.gate1_requirements || 0) + (overview.package_stats.extracted_requirements || 0)} requirements`]
-            .filter(Boolean).join(' · ')}
-        </div>
-      </div>
-
+    <Modal
+      size="xl"
+      label="Proposal"
+      eyebrow="Proposal"
+      title={tender.title || rfpId}
+      subtitle={tender.client || undefined}
+      badges={<>
+        {stepLabel && <span className={`pr-md-chip ${stage === 'COMPLETED' ? 'done' : 'accent'}`}>{stage === 'COMPLETED' ? 'Ready to submit' : stepLabel}</span>}
+        {working && <span className="pr-md-chip accent">Working…</span>}
+        {tender.deadline && <span>Deadline {readableDate(tender.deadline)}</span>}
+        {requirementCount > 0 && <span>{requirementCount} requirements</span>}
+        {counts?.blocking ? <span className="pr-md-chip warn">{counts.blocking} input(s) to complete</span> : null}
+      </>}
+      headerActions={downloadable && <DocumentDownload rfpId={rfpId} overview={overview} documentId={openTab} act={act} onError={toast.error} />}
+      onClose={onBack}
+    >
+    <div className="pr-page pr-in-modal">
       {error && <div className="disc-alert error"><FiAlertCircle size={14} /><span>{error}</span></div>}
-      {notice && !working && <div className="disc-alert success"><FiCheckCircle size={14} /><span>{notice}</span></div>}
 
-      <section className="pr-next">
-        {working ? (
-          <div className="pr-working">
-            <FiRefreshCw className="spin-icon" size={18} />
-            <div className="pr-working-body">
-              <div className="pr-working-head">
-                <strong>{working}…</strong>
-                {progress && <span className="pr-progress-pct">{progress.percent}%</span>}
-              </div>
-              {/* no percentage yet (the job is starting, or the server does not report one): a moving bar instead */}
-              <div className="pr-progress" role="progressbar" aria-label="Proposal progress"
-                aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ? progress.percent : undefined}>
-                <div className={`pr-progress-fill ${progress ? '' : 'indeterminate'}`}
-                  style={progress ? { width: `${progress.percent}%` } : undefined} />
-              </div>
-              <div className="pp-muted">
-                {progress?.label && `${progress.label}${progress.total > 1 ? ` (${progress.done} of ${progress.total})` : ''} · `}
-                This can take a few minutes; you can leave this page.
-              </div>
-            </div>
-          </div>
-        ) : stage === 'ANALYSIS' || stage === 'DRAFTING' ? (
+      {working && <ProposalProgress title={working} progress={progress} />}
+
+      {/* once final, the header download and the documents below carry everything */}
+      <section className="pr-next" hidden={Boolean(working) || (stage === 'COMPLETED' && Boolean(overview.plan?.documents?.length))}>
+        {working ? null : stage === 'ANALYSIS' || stage === 'DRAFTING' ? (
           <NextStep icon={overview.job?.status === 'failed' || error ? <FiAlertCircle size={16} /> : <FiPlay size={15} />}
             tone={overview.job?.status === 'failed' || error ? 'danger' : 'accent'}
             title={overview.job?.status === 'failed' || error ? 'Generation stopped' : 'Starting generation'}
@@ -202,7 +197,7 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
             } />
         ) : stage === 'FINAL_REVIEW' ? (
           <NextStep icon={<FiFileText size={16} />} tone={counts?.blocking ? 'warning' : 'accent'} title="Review the proposal"
-            text="Check the requirements below, then export the Word documents. You can export at any time."
+            text="Read the documents below and download them in Word at any time; the requirements tab lists what is still open."
             actions={<>
               <button type="button" className="wf-btn secondary" onClick={() => void goBackTo('MASTER_PLAN', 'Change the plan?',
                 'The proposal goes back to the plan step. Written sections are kept, and earlier versions stay in each section\'s history.')}>
@@ -216,8 +211,10 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
               </button>
             </>}>
             <ul className="pr-checklist">
-              <Check ok={!counts?.blocking} warn onClick={counts?.blocking ? showBlocking : undefined}
-                text={counts?.blocking ? `${counts.blocking} action item(s) to complete before you submit (attachments and inputs)` : 'No actions left'} />
+              <Check ok={!counts?.blocking} warn
+                text={counts?.blocking
+                  ? `${counts.blocking} input(s) to complete before you submit: highlighted in the documents below`
+                  : 'No inputs left to complete'} />
               {counts?.warning ? <Check ok={false} warn text={`${counts.warning} warning(s)`} /> : null}
             </ul>
           </NextStep>
@@ -239,15 +236,14 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
               </button>
             </>}>
             {overview.exports?.blocking_open ? (
-              <button type="button" className="pr-next-warning" onClick={showBlocking}>
+              <div className="pr-next-warning">
                 <FiAlertCircle size={14} />
                 <span><strong>Action required:</strong> {overview.exports.blocking_open} item(s) still open, such as attachments
                   to add and details to fill in. Make sure they are done before you submit.
                   {overview.exports.override_reason ? ` Note: ${overview.exports.override_reason}.` : ''}</span>
-                <span className="pr-next-warning-cta">View actions <FiArrowRight size={13} /></span>
-              </button>
+              </div>
             ) : null}
-            <ExportFiles rfpId={rfpId} overview={overview} onError={setError} hideMeta />
+            <ExportFiles rfpId={rfpId} overview={overview} onError={toast.error} hideMeta />
           </NextStep>
         ) : (
           <NextStep icon={<FiAlertCircle size={16} />} tone="warning" title="Qualification first" text="This bid has not passed Gate 1 yet."
@@ -255,14 +251,11 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification }: Props)
         )}
       </section>
 
-      {overview.has_package && (
-        <section className="wf-pane pr-tabs-pane">
-          <h3 className="pp-h">Requirements</h3>
-          <RequirementsTab rfpId={rfpId} refreshKey={refreshKey} act={act} sections={overview.sections}
-            focusBlocking={blockingFocus} />
-        </section>
+      {overview.has_package && documents.length > 0 && (
+        <ProposalDocuments rfpId={rfpId} overview={overview} refreshKey={refreshKey} tab={openTab} onTabChange={setDocTab} />
       )}
     </div>
+    </Modal>
   );
 }
 

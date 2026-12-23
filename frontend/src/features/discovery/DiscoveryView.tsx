@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   FiArchive,
   FiArrowDown,
-  FiArrowLeft,
   FiArrowUp,
   FiCalendar,
   FiCheck,
@@ -31,6 +29,7 @@ import {
   FiTrendingUp,
   FiX,
 } from 'react-icons/fi';
+import { SweepMonitor } from './SweepMonitor';
 import {
   approveProposal,
   applyDiscoveryRetention,
@@ -38,6 +37,7 @@ import {
   cleanupDiscoveryTenders,
   deletePortalSource,
   downloadTenderAttachments,
+  downloadTenderFile,
   fetchCrawlStatus,
   fetchDiscoveryGovernance,
   fetchDiscoveryOverview,
@@ -62,10 +62,10 @@ import {
   type HtmlSnapshotItem,
   type SweepTimeWindow,
 } from '../../api/discoveryApi';
+import { Modal, ModalCard, ModalFacts } from '../../shared/ui/Modal';
 import { PageHeader } from '../../shared/ui/PageHeader';
 import { StatCard } from '../../shared/ui/StatCard';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
-import './discovery.css';
 
 type DiscoveryTab = 'triage' | 'portals' | 'governance';
 
@@ -142,16 +142,6 @@ function formatRelativeUpload(uploadDate?: string | null, fallbackIso?: string |
   return { label: months <= 1 ? '1 month ago' : exact, exact };
 }
 
-function formatElapsed(startedAt?: string | null, tickNow?: number): string {
-  if (!startedAt) return '00:00';
-  const start = new Date(startedAt).getTime();
-  if (Number.isNaN(start)) return '00:00';
-  const sec = Math.max(0, Math.floor(((tickNow || Date.now()) - start) / 1000));
-  const mins = String(Math.floor(sec / 60)).padStart(2, '0');
-  const rem = String(sec % 60).padStart(2, '0');
-  return `${mins}:${rem}`;
-}
-
 function slugifyPortalId(text: string): string {
   return text
     .toLowerCase()
@@ -170,6 +160,13 @@ function pctNum(score?: number | null): number {
   if (score === null || score === undefined || Number.isNaN(Number(score))) return 0;
   return Math.round(Math.max(0, Math.min(1, Number(score))) * 100);
 }
+
+/** Match tiers on the normalized L1 score (a weighted mean of keyword, tech-term, capability, semantic and context
+ *  signals): the best fits sit around 0.6-0.85, a typical in-domain tender around 0.4. */
+const MATCH_STRONG = 0.6;
+const MATCH_MODERATE = 0.35;
+const matchTier = (score: number): 'strong' | 'moderate' | 'weak' =>
+  score >= MATCH_STRONG ? 'strong' : score >= MATCH_MODERATE ? 'moderate' : 'weak';
 
 function renderDomainBadge(tender: DiscoveredTender): { label: string; cls: string; title: string } {
   const scorePct = formatPct(tender.l1_score);
@@ -191,7 +188,8 @@ function renderDomainBadge(tender: DiscoveredTender): { label: string; cls: stri
     };
   }
   const scoreVal = Number(tender.l1_score ?? 0);
-  const tierCls = scoreVal >= 0.70 ? 'strong' : scoreVal >= 0.45 ? 'moderate' : 'review';
+  const tier = matchTier(scoreVal);
+  const tierCls = tier === 'weak' ? 'review' : tier;
   return {
     label: tender.l1_score && tender.l1_score > 0 ? scorePct : 'In-Domain',
     cls: tierCls,
@@ -210,10 +208,11 @@ function getCardMatchMeta(tender: DiscoveredTender): {
     return { badgeLabel: 'Review', pillTone: 'warn' };
   }
   const scoreVal = Number(tender.l1_score ?? 0);
-  if (scoreVal >= 0.70) {
+  const tier = matchTier(scoreVal);
+  if (tier === 'strong') {
     return { badgeLabel: `${pctNum(tender.l1_score)}% Match`, pillTone: 'success' };
   }
-  if (scoreVal >= 0.45) {
+  if (tier === 'moderate') {
     return { badgeLabel: `${pctNum(tender.l1_score)}% Match`, pillTone: 'warn' };
   }
   return {
@@ -267,7 +266,8 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   // Live Jobs State
   const [crawlJob, setCrawlJob] = useState<DiscoveryJobState | null>(null);
   const [promoteJob, setPromoteJob] = useState<DiscoveryJobState | null>(null);
-  const [showMonitorAfterFinish, setShowMonitorAfterFinish] = useState(false);
+  // the finished sweep's summary shows only after a sweep seen running on this visit (never on a later visit)
+  const [sweepSeenRunning, setSweepSeenRunning] = useState(false);
   const [tickNow, setTickNow] = useState<number>(() => Date.now());
   const [busyAction, setBusyAction] = useState<Record<string, string>>({});
   const [confirmDeletePortalId, setConfirmDeletePortalId] = useState<string | null>(null);
@@ -461,10 +461,13 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
     crawlJob?.status === 'running' ||
     promoteJob?.status === 'running';
 
+  useEffect(() => {
+    if (crawlJob?.status === 'running') setSweepSeenRunning(true);
+  }, [crawlJob?.status]);
+
   // Live 1s elapsed timer while any discovery stage runs
   useEffect(() => {
     if (!anyJobRunning) return;
-    setShowMonitorAfterFinish(true);
     const id = window.setInterval(() => setTickNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [anyJobRunning]);
@@ -624,7 +627,6 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   ) => {
     setError(null);
     setShowSweepSetup(false);
-    setShowMonitorAfterFinish(true);
 
     let portalIds = overridePortalIds;
     let province: string | undefined;
@@ -903,9 +905,6 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   const { pageItems: pagedPortals, safePage: safePortalsPage } = slicePage(sources, portalsPage, PAGE_SIZE);
   const { pageItems: pagedRuns, safePage: safeRunsPage } = slicePage(recentRuns, runsPage, PAGE_SIZE);
 
-  const crawlTotal = crawlJob?.progress?.portals_total || 0;
-  const crawlDone = crawlJob?.progress?.portals_done || 0;
-  const crawlPct = crawlTotal > 0 ? Math.min(100, Math.round((crawlDone / crawlTotal) * 100)) : 0;
   const portalStates = crawlJob?.progress?.portal_states || {};
   const liveEvents = crawlJob?.progress?.live_events || [];
 
@@ -1283,108 +1282,14 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
           )}
 
           {/* Portal sweep monitor. Qualification progress shows on the bid's own Qualification & Review page. */}
-          {(crawlJob?.status === 'running' || (showMonitorAfterFinish && crawlJob?.status !== 'idle' && (liveEvents.length > 0 || Object.keys(portalStates).length > 0))) && (
-            <section className="disc-monitor" aria-label="Live pipeline telemetry">
-              {(crawlJob?.status === 'running' || Object.keys(portalStates).length > 0) && (
-                <>
-                  <div className="disc-monitor-top">
-                    <div className="disc-monitor-title">
-                      {crawlJob?.status === 'running' ? (
-                        <FiRefreshCw size={14} className="spin-icon" />
-                      ) : (
-                        <span className="disc-live-indicator" />
-                      )}
-                      <span>
-                        {crawlJob?.status === 'running'
-                          ? crawlJob.stop_requested
-                            ? 'Stopping sweep gracefully…'
-                            : crawlingPortalId
-                              ? `Sweeping ${portalLabelMap[crawlingPortalId] || crawlingPortalId}`
-                              : `Sweeping ${crawlTotal} portals (${crawlDone} completed)`
-                          : crawlJob?.status === 'stopped'
-                            ? 'Sweep paused cleanly — partial results saved'
-                            : `Last sweep finished (${crawlDone}/${crawlTotal} portals)`}
-                      </span>
-                    </div>
-
-                    <div className="disc-monitor-stats">
-                      <span>{formatNumber(crawlJob?.progress?.listings_found)} scanned</span>
-                      <span>{formatNumber(crawlJob?.progress?.in_domain_count)} in domain</span>
-                      {crawlJob?.started_at && (
-                        <span className="disc-timer">
-                          {formatElapsed(
-                            crawlJob.started_at,
-                            crawlJob.status === 'running' ? tickNow : crawlJob.finished_at ? new Date(crawlJob.finished_at).getTime() : tickNow
-                          )}
-                        </span>
-                      )}
-                      {crawlJob?.status === 'running' ? (
-                        <button
-                          type="button"
-                          className="disc-btn danger sm"
-                          disabled={Boolean(crawlJob.stop_requested)}
-                          onClick={() => void handleStopJob('crawl')}
-                        >
-                          <FiSquare size={11} />
-                          <span>Stop</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="disc-btn ghost sm"
-                          onClick={() => setShowMonitorAfterFinish(false)}
-                        >
-                          <FiX size={13} />
-                          <span>Hide</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="disc-progress-bar">
-                    <div
-                      className={`disc-progress-fill ${crawlJob?.status === 'running' && crawlPct === 0 ? 'indeterminate' : ''}`}
-                      style={crawlPct > 0 || crawlJob?.status !== 'running' ? { width: `${crawlJob?.status === 'running' ? crawlPct : 100}%` } : undefined}
-                    />
-                  </div>
-
-                  {Object.keys(portalStates).length > 0 && (
-                    <div className="disc-portal-chips">
-                      {Object.entries(portalStates).map(([pid, st]) => (
-                        <span key={pid} className={`disc-pchip ${st.status}`} title={st.error || st.label}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                            {st.status === 'fetching' && <FiRefreshCw size={11} className="spin-icon" />}
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{st.label}</span>
-                          </span>
-                          <span style={{ flexShrink: 0, fontWeight: 600 }}>
-                            {st.listings > 0
-                              ? `+${st.in_domain}/${st.listings}`
-                              : st.status === 'blocked'
-                                ? 'blocked'
-                                : st.status === 'fetch_failed'
-                                  ? 'timeout'
-                                  : st.status === 'fetching'
-                                    ? '…'
-                                    : 'ok'}
-                          </span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {liveEvents.length > 0 && (
-                    <div className="disc-live-feed">
-                      {liveEvents.slice(0, 5).map((ev, i) => (
-                        <div key={`${ev.time}-${i}`} className="disc-feed-line">
-                          <span className="disc-feed-time">{ev.time}</span>
-                          <span>{ev.message}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
+          {crawlJob && (crawlJob.status === 'running' || (sweepSeenRunning && crawlJob.status !== 'idle'
+            && (liveEvents.length > 0 || Object.keys(portalStates).length > 0))) && (
+            <SweepMonitor
+              job={crawlJob}
+              tickNow={tickNow}
+              title={crawlingPortalId ? `Sweeping ${portalLabelMap[crawlingPortalId] || crawlingPortalId}` : undefined}
+              onHide={() => setSweepSeenRunning(false)}
+            />
           )}
 
           {/* Tab 1: Tenders Workbench */}
@@ -1721,8 +1626,8 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                 </div>
               </section>
 
-              {/* Right Slide-Over Tender Details Drawer (Portaled to document.body to prevent ancestor transform clipping) */}
-              {inspectedTender && createPortal((() => {
+              {/* Tender details: a wide dialog centred on the page (shared/ui/Modal, portaled to the body) */}
+              {inspectedTender && (() => {
                 const domain = renderDomainBadge(inspectedTender);
                 const domainLabel =
                   inspectedTender.l1_status === 'CANDIDATE_IN_DOMAIN'
@@ -1746,277 +1651,169 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                   .join(' ');
                 const savedDocsCount = inspectedTender.attachments.filter((a) => a.downloaded !== false && a.size_bytes > 0).length;
 
+                const busy = busyAction[inspectedTender.dedup_key];
+                const close = () => setInspectedKey(null);
+                const deadlineText = `${formatDeadline(inspectedTender.deadline_iso || inspectedTender.deadline)}${cd ? ` (${cd.label})` : ''}`;
                 return (
-                <div
-                  className="disc-drawer-overlay"
-                  onClick={(e) => {
-                    if (e.target === e.currentTarget) setInspectedKey(null);
-                  }}
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Tender details"
-                >
-                  <aside className="disc-drawer">
-                    <div className="disc-drawer-header">
-                      <div className="disc-drawer-top-bar">
-                        <button
-                          type="button"
-                          className="disc-btn secondary sm disc-drawer-back-btn"
-                          onClick={() => setInspectedKey(null)}
-                          aria-label="Back to tenders"
-                        >
-                          <FiArrowLeft size={14} />
-                          <span>Back</span>
-                        </button>
-                        <a
-                          href={inspectedTender.detail_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="disc-btn sm disc-portal-notice-btn"
-                        >
-                          <span>Open Portal Notice</span>
-                          <FiExternalLink size={12} />
-                        </a>
-                      </div>
-                      <h3 className="disc-drawer-title">{inspectedTender.title}</h3>
-                    </div>
-
-                    <div className="disc-drawer-body">
-                      {/* Section 1: Notice & Timeline Summary */}
-                      <section className="disc-drawer-card">
-                        <div className="disc-drawer-card-head">
-                          <span>Notice &amp; Timeline</span>
-                          <span className="disc-drawer-stage-chip">{stageLabel}</span>
-                        </div>
-                        <div className="disc-drawer-kv-grid">
-                          <div className="disc-kv-item">
-                            <span className="disc-kv-k">Submission Deadline</span>
-                            <span className={`disc-kv-v ${cd?.tone === 'urgent' ? 'is-warn' : ''}`}>
-                              {formatDeadline(inspectedTender.deadline_iso || inspectedTender.deadline)}
-                              {cd ? ` (${cd.label})` : ''}
-                            </span>
-                          </div>
-                          <div className="disc-kv-item">
-                            <span className="disc-kv-k">Reference ID</span>
-                            <span className="disc-kv-v" style={{ fontFamily: 'var(--font-mono)' }}>
-                              {inspectedTender.tender_ref || '—'}
-                            </span>
-                          </div>
-                          <div className="disc-kv-item" style={{ gridColumn: '1 / -1' }}>
-                            <span className="disc-kv-k">Issuing Organization</span>
-                            <span className="disc-kv-v">{inspectedTender.organization || 'Not specified'}</span>
-                          </div>
-                          <div className="disc-kv-item">
-                            <span className="disc-kv-k">Procurement Portal</span>
-                            <span className="disc-kv-v">{portalLabelMap[inspectedTender.portal_id] || inspectedTender.portal_id}</span>
-                          </div>
-                          <div className="disc-kv-item">
-                            <span className="disc-kv-k">Category</span>
-                            <span className="disc-kv-v">{inspectedTender.category || 'IT & Procurement'}</span>
-                          </div>
-                          <div className="disc-kv-item">
-                            <span className="disc-kv-k">Published Date</span>
-                            <span className="disc-kv-v">
-                              {inspectedTender.published_date ? formatDeadline(inspectedTender.published_date) : '—'}
-                            </span>
-                          </div>
-                          <div className="disc-kv-item">
-                            <span className="disc-kv-k">Indexed / Sweep Time</span>
-                            <span className="disc-kv-v">
-                              {uploadedInfo.label === uploadedInfo.exact ? uploadedInfo.label : `${uploadedInfo.label} (${uploadedInfo.exact})`}
-                            </span>
-                          </div>
-                        </div>
-                      </section>
-
-                      {/* Section 2: Domain Screening & Capabilities */}
-                      <section className="disc-drawer-card">
-                        <div className="disc-drawer-card-head">
-                          <span>Domain Screening &amp; Match</span>
-                          <span className={`disc-score-v ${domainCls}`}>
-                            {inspectedTender.l1_score && inspectedTender.l1_score > 0
-                              ? `${formatPct(inspectedTender.l1_score)} Match`
-                              : domainLabel}
-                          </span>
-                        </div>
-                        <div className="disc-score-bar">
-                          <span
-                            className={domainCls}
-                            style={{ width: `${pctNum(inspectedTender.l1_score)}%` }}
-                          />
-                        </div>
-                        <p className="disc-insp-copy">{inspectedTender.l1_reason || domain.title}</p>
-                      </section>
-
-                      {/* Section 3: Qualification Status (If Promoted) */}
-                      {inspectedTender.promoted_rfp_id && (
-                        <section className="disc-drawer-card is-accent">
-                          <div className="disc-drawer-card-head">
-                            <span>Qualification Workspace</span>
-                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                              {inspectedTender.promoted_rfp_id}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: '12.5px', color: 'var(--text-primary)', fontWeight: 500, lineHeight: 1.5 }}>
-                            Decision:{' '}
-                            <strong>{inspectedTender.qualification_decision || 'Ready'}</strong>
-                            {typeof inspectedTender.qualification_green_count === 'number' && typeof inspectedTender.qualification_total_count === 'number' && (
-                              <>
-                                {' '}·{' '}
-                                <strong>
-                                  {inspectedTender.qualification_green_count}/{inspectedTender.qualification_total_count} GREEN
-                                </strong>
-                                {typeof inspectedTender.qualification_red_count === 'number' && inspectedTender.qualification_red_count > 0 && (
-                                  <span> ({inspectedTender.qualification_red_count} RED)</span>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </section>
-                      )}
-
-                      {/* Section 4: Tender Documents */}
-                      <section className="disc-drawer-card">
-                        <div className="disc-drawer-card-head">
-                          <span>
-                            Documents ({inspectedTender.attachment_count})
-                            {inspectedTender.attachment_count > 0 && (
-                              <span className="disc-drawer-doc-sub"> · {savedDocsCount} saved locally</span>
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            className="disc-insp-inline-btn"
-                            disabled={Boolean(busyAction[inspectedTender.dedup_key])}
-                            onClick={() => void handleDownloadFiles(inspectedTender)}
-                          >
+                  <Modal
+                    label="Tender details"
+                    eyebrow={portalLabelMap[inspectedTender.portal_id] || inspectedTender.portal_id}
+                    title={inspectedTender.title}
+                    subtitle={inspectedTender.organization || undefined}
+                    badges={
+                      <>
+                        <span className="disc-drawer-stage-chip">{stageLabel}</span>
+                        <span className={`disc-md-chip ${domainCls || 'muted'}`}>
+                          {inspectedTender.l1_score && inspectedTender.l1_score > 0 ? `${formatPct(inspectedTender.l1_score)} match` : domainLabel}
+                        </span>
+                        {cd && <span className={`disc-md-chip ${cd.tone === 'urgent' ? 'warn' : 'muted'}`}>Due {cd.label}</span>}
+                      </>
+                    }
+                    onClose={close}
+                    aside={
+                      <ModalCard
+                        title={`Documents (${inspectedTender.attachment_count})`}
+                        action={
+                          <button type="button" className="disc-insp-inline-btn" disabled={Boolean(busy)}
+                            onClick={() => void handleDownloadFiles(inspectedTender)}>
                             <FiDownload size={11} />
-                            <span>{busyAction[inspectedTender.dedup_key] === 'fetching' ? 'Fetching…' : 'Fetch Files'}</span>
+                            <span>{busy === 'fetching' ? 'Fetching…' : 'Fetch Files'}</span>
                           </button>
-                        </div>
+                        }
+                      >
+                        {/* the notice itself first, then the files it lists */}
+                        <a href={inspectedTender.detail_url} target="_blank" rel="noreferrer" className="disc-md-notice">
+                          <FiExternalLink size={13} />
+                          <span>Open Portal Notice</span>
+                        </a>
+                        {inspectedTender.attachment_count > 0 && (
+                          <span className="disc-drawer-doc-sub">{savedDocsCount} of {inspectedTender.attachment_count} saved locally</span>
+                        )}
                         {inspectedTender.attachments.length === 0 ? (
-                          <p className="disc-insp-copy">
-                            No portal document links indexed yet. Click Fetch Files to scan the notice page.
-                          </p>
+                          <p className="disc-insp-copy">No portal document links indexed yet. Use Fetch Files to scan the notice page.</p>
                         ) : (
                           <ul className="disc-att-ul">
-                            {inspectedTender.attachments.map((att, idx) => (
-                              <li key={`${att.version}-${att.sha256 || att.source_url || idx}`}>
-                                {att.source_url ? (
-                                  <a
-                                    className="disc-att-link"
-                                    href={att.source_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title={`Open source document: ${att.source_url}`}
-                                  >
-                                    <span className="disc-att-name">
-                                      <FiFileText size={13} />
-                                      <span>{att.filename}</span>
-                                    </span>
-                                    <span className="disc-att-meta">
-                                      <span className={`disc-att-badge ${att.downloaded !== false && att.size_bytes > 0 ? 'saved' : ''}`}>
-                                        {att.downloaded !== false && att.size_bytes > 0
-                                          ? `${formatBytes(att.size_bytes)} · Saved`
-                                          : 'Portal Link'}
+                            {inspectedTender.attachments.map((att, idx) => {
+                              const saved = att.downloaded !== false && att.size_bytes > 0;
+                              return (
+                                <li key={`${att.version}-${att.sha256 || att.source_url || idx}`}>
+                                  {att.source_url ? (
+                                    <a className="disc-att-link" href={att.source_url} target="_blank" rel="noopener noreferrer"
+                                      title={`Open source document: ${att.source_url}`}>
+                                      <span className="disc-att-name"><FiFileText size={13} /><span>{att.filename}</span></span>
+                                      <span className="disc-att-meta">
+                                        <span className={`disc-att-badge ${saved ? 'saved' : ''}`}>{saved ? `${formatBytes(att.size_bytes)} · Saved` : 'Portal Link'}</span>
+                                        <FiExternalLink size={11} />
                                       </span>
-                                      <FiExternalLink size={11} />
-                                    </span>
-                                  </a>
-                                ) : (
-                                  <div className="disc-att-link is-static">
-                                    <span className="disc-att-name">
-                                      <FiFileText size={13} />
-                                      <span>{att.filename}</span>
-                                    </span>
-                                    <span className="disc-cell-muted">{formatBytes(att.size_bytes)}</span>
-                                  </div>
-                                )}
-                              </li>
-                            ))}
+                                    </a>
+                                  ) : (
+                                    <div className="disc-att-link is-static">
+                                      <span className="disc-att-name"><FiFileText size={13} /><span>{att.filename}</span></span>
+                                      <span className="disc-cell-muted">{formatBytes(att.size_bytes)}</span>
+                                    </div>
+                                  )}
+                                  {saved && att.version > 0 && (
+                                    <button type="button" className="disc-att-save" title={`Download ${att.filename} to this computer`}
+                                      aria-label={`Download ${att.filename}`}
+                                      onClick={() => void downloadTenderFile(inspectedTender.dedup_key, att.version, att.filename)
+                                        .catch((err) => setError(err instanceof Error ? err.message : 'Download failed.'))}>
+                                      <FiDownload size={13} />
+                                    </button>
+                                  )}
+                                </li>
+                              );
+                            })}
                           </ul>
                         )}
-                      </section>
-                    </div>
-
-                    <div className="disc-drawer-footer">
-                      <div className="disc-drawer-primary-actions">
+                      </ModalCard>
+                    }
+                    footer={
+                      <>
+                        {inspectedTender.l1_status !== 'CANDIDATE_IN_DOMAIN' && (
+                          <button type="button" className="disc-btn secondary"
+                            onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'approve_in_domain')}>
+                            <FiCheck size={13} /><span>Approve as in-domain</span>
+                          </button>
+                        )}
+                        {!inspectedTender.promoted_rfp_id && inspectedTender.l1_status !== 'IGNORED_OUT_OF_DOMAIN' && (
+                          <button type="button" className="disc-btn secondary"
+                            onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'dismiss')}>
+                            <FiX size={13} /><span>Out of Domain</span>
+                          </button>
+                        )}
+                        <button type="button" className="disc-btn danger-outline"
+                          onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'delete')}>
+                          <FiTrash2 size={13} /><span>Delete</span>
+                        </button>
+                        <span style={{ flex: 1 }} />
                         {inspectedTender.promoted_rfp_id ? (
                           <>
-                            <button
-                              type="button"
-                              className="disc-btn primary"
-                              style={{ flex: 1 }}
-                              onClick={() => onOpenBid(inspectedTender.promoted_rfp_id!, 'workflow')}
-                            >
-                              <FiLayers size={14} />
-                              <span>Open Qualification Review</span>
+                            <button type="button" className="disc-btn secondary"
+                              disabled={Boolean(busy) || promoteJob?.status === 'running'}
+                              onClick={() => void handlePromote(inspectedTender, true)}>
+                              <FiRefreshCw size={13} className={busy === 'promoting' ? 'spin-icon' : ''} />
+                              <span>{busy === 'promoting' ? 'Re-generating…' : 'Re-generate'}</span>
                             </button>
-                            <button
-                              type="button"
-                              className="disc-btn secondary"
-                              disabled={Boolean(busyAction[inspectedTender.dedup_key]) || promoteJob?.status === 'running'}
-                              onClick={() => void handlePromote(inspectedTender, true)}
-                            >
-                              <FiRefreshCw size={13} className={busyAction[inspectedTender.dedup_key] === 'promoting' ? 'spin-icon' : ''} />
-                              <span>
-                                {busyAction[inspectedTender.dedup_key] === 'promoting' ? 'Re-generating…' : 'Re-generate'}
-                              </span>
+                            <button type="button" className="disc-btn primary"
+                              onClick={() => onOpenBid(inspectedTender.promoted_rfp_id!, 'workflow')}>
+                              <FiLayers size={14} /><span>Open Qualification Review</span>
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            className="disc-btn primary"
-                            style={{ flex: 1 }}
-                            disabled={Boolean(busyAction[inspectedTender.dedup_key]) || promoteJob?.status === 'running' || inspectedTender.l1_status === 'IGNORED_OUT_OF_DOMAIN'}
-                            onClick={() => void handlePromote(inspectedTender, false)}
-                          >
-                            <FiShield size={14} />
-                            <span>
-                              {busyAction[inspectedTender.dedup_key] === 'promoting' ? 'Qualifying…' : 'Qualify Tender'}
-                            </span>
+                          <button type="button" className="disc-btn primary"
+                            disabled={Boolean(busy) || promoteJob?.status === 'running' || inspectedTender.l1_status === 'IGNORED_OUT_OF_DOMAIN'}
+                            onClick={() => void handlePromote(inspectedTender, false)}>
+                            <FiShield size={14} /><span>{busy === 'promoting' ? 'Qualifying…' : 'Qualify Tender'}</span>
                           </button>
                         )}
+                      </>
+                    }
+                  >
+                    <ModalCard title="Notice & timeline">
+                      <ModalFacts items={[
+                        { label: 'Submission deadline', value: deadlineText, tone: cd?.tone === 'urgent' ? 'warn' : undefined },
+                        { label: 'Published', value: inspectedTender.published_date ? formatDeadline(inspectedTender.published_date) : '—' },
+                        { label: 'Indexed', value: uploadedInfo.label === uploadedInfo.exact ? uploadedInfo.label : `${uploadedInfo.label} (${uploadedInfo.exact})` },
+                        { label: 'Issuing organization', value: inspectedTender.organization || 'Not specified', wide: true },
+                        { label: 'Procurement portal', value: portalLabelMap[inspectedTender.portal_id] || inspectedTender.portal_id },
+                        { label: 'Category', value: inspectedTender.category || 'IT & Procurement' },
+                        { label: 'Reference ID', value: <span style={{ fontFamily: 'var(--font-mono)' }}>{inspectedTender.tender_ref || '—'}</span> },
+                      ]} />
+                    </ModalCard>
+
+                    <ModalCard
+                      title="Domain screening & match"
+                      action={
+                        <span className={`disc-score-v ${domainCls}`}>
+                          {inspectedTender.l1_score && inspectedTender.l1_score > 0 ? `${formatPct(inspectedTender.l1_score)} Match` : domainLabel}
+                        </span>
+                      }
+                    >
+                      <div className="disc-score-bar">
+                        <span className={domainCls} style={{ width: `${pctNum(inspectedTender.l1_score)}%` }} />
                       </div>
+                      <p className="disc-insp-copy">{inspectedTender.l1_reason || domain.title}</p>
+                    </ModalCard>
 
-                      <div className="disc-drawer-secondary-actions">
-                        {inspectedTender.l1_status !== 'CANDIDATE_IN_DOMAIN' && (
-                          <button
-                            type="button"
-                            className="disc-btn secondary sm"
-                            onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'approve_in_domain')}
-                          >
-                            <FiCheck size={12} />
-                            <span>Approve</span>
-                          </button>
-                        )}
-
-                        {!inspectedTender.promoted_rfp_id && inspectedTender.l1_status !== 'IGNORED_OUT_OF_DOMAIN' && (
-                          <button
-                            type="button"
-                            className="disc-btn secondary sm"
-                            onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'dismiss')}
-                          >
-                            <FiX size={12} />
-                            <span>Out of Domain</span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          className="disc-btn danger-outline sm"
-                          onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'delete')}
-                        >
-                          <FiTrash2 size={12} />
-                          <span>Delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  </aside>
-                </div>
+                    {inspectedTender.promoted_rfp_id && (
+                      <ModalCard title="Qualification" tone="accent"
+                        action={<span className="disc-md-mono">{inspectedTender.promoted_rfp_id}</span>}>
+                        <ModalFacts columns={3} items={[
+                          { label: 'Decision', value: <strong>{inspectedTender.qualification_decision || 'Ready'}</strong> },
+                          ...(typeof inspectedTender.qualification_total_count === 'number' ? [{
+                            label: 'Requirements met',
+                            value: `${inspectedTender.qualification_green_count ?? 0} of ${inspectedTender.qualification_total_count}`,
+                          }] : []),
+                          ...(typeof inspectedTender.qualification_red_count === 'number' ? [{
+                            label: 'Not met', value: String(inspectedTender.qualification_red_count),
+                            tone: inspectedTender.qualification_red_count > 0 ? 'warn' as const : undefined,
+                          }] : []),
+                        ]} />
+                      </ModalCard>
+                    )}
+                  </Modal>
                 );
-              })(), document.body)}
+              })()}
             </div>
           )}
 
