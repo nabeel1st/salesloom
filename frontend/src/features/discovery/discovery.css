@@ -555,12 +555,59 @@
   box-shadow: 0 0 0 1px var(--accent-border), var(--shadow-sm);
 }
 
+.disc-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-lg);
+}
+
+.disc-sel-check-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.disc-sel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .disc-gc-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
+}
+
+.disc-gc-top-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.disc-gc-checkbox {
+  position: relative;
+  z-index: 2;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .disc-gc-portal {

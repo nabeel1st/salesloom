@@ -755,7 +755,10 @@ def write_filtered_snapshots(session: Session, data_root: Path) -> Dict[str, Any
 
     active_rows = session.execute(
         select(TenderRow)
-        .where(TenderRow.l1_status != DomainFilterStatus.IGNORED_OUT_OF_DOMAIN.value)
+        .where(
+            (TenderRow.l1_status != DomainFilterStatus.IGNORED_OUT_OF_DOMAIN.value)
+            & (TenderRow.lifecycle_status != TenderLifecycleStatus.IGNORED.value)
+        )
         .order_by(TenderRow.l1_score.desc(), TenderRow.updated_at.desc())
     ).scalars().all()
     in_domain_items: List[Dict[str, Any]] = []
@@ -1143,12 +1146,15 @@ def cleanup_discovery_tenders(
     tenders_root: Path,
     scope: str,
 ) -> Dict[str, Any]:
-    """Deletes unpromoted tenders matching a cleanup scope (`expired_deadline`, `out_of_domain`, `expired_and_ignored`)."""
+    """Deletes tenders matching a cleanup scope (`expired_deadline`, `out_of_domain`, `expired_and_ignored`, `all_unpromoted`, `all_tenders`)."""
     clean_scope = (scope or "").strip().lower()
     today_iso = date.today().isoformat()
-    base_filter = TenderRow.promoted_rfp_id.is_(None)
+    base_filter = TenderRow.promoted_rfp_id.is_(None) & (TenderRow.lifecycle_status != TenderLifecycleStatus.PROMOTED.value)
     expired_cond = (TenderRow.deadline_iso.is_not(None)) & (TenderRow.deadline_iso != "") & (TenderRow.deadline_iso < today_iso)
-    ignored_cond = TenderRow.l1_status == DomainFilterStatus.IGNORED_OUT_OF_DOMAIN.value
+    ignored_cond = (
+        (TenderRow.l1_status == DomainFilterStatus.IGNORED_OUT_OF_DOMAIN.value)
+        | (TenderRow.lifecycle_status == TenderLifecycleStatus.IGNORED.value)
+    )
 
     if clean_scope == "expired_deadline":
         stmt = select(TenderRow).where(base_filter, expired_cond)
@@ -1156,8 +1162,12 @@ def cleanup_discovery_tenders(
         stmt = select(TenderRow).where(base_filter, ignored_cond)
     elif clean_scope == "expired_and_ignored":
         stmt = select(TenderRow).where(base_filter, expired_cond | ignored_cond)
+    elif clean_scope == "all_unpromoted":
+        stmt = select(TenderRow).where(base_filter)
+    elif clean_scope == "all_tenders":
+        stmt = select(TenderRow)
     else:
-        raise ValueError("Unsupported cleanup scope. Use expired_deadline, out_of_domain, or expired_and_ignored.")
+        raise ValueError("Unsupported cleanup scope. Use expired_deadline, out_of_domain, expired_and_ignored, all_unpromoted, or all_tenders.")
 
     rows = session.execute(stmt).scalars().all()
     portals_root = (Path(tenders_root) / "portals").resolve()

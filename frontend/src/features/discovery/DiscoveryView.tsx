@@ -237,6 +237,11 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
   const [isRetentionBusy, setIsRetentionBusy] = useState(false);
 
   const [inspectedKey, setInspectedKey] = useState<string | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickKeyRef = useRef<string | null>(null);
 
   // Sweep Setup Tray (floating dropdown anchored to Sweep Settings button)
   const [showSweepSetup, setShowSweepSetup] = useState(false);
@@ -671,6 +676,85 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
     }
   };
 
+  useEffect(() => {
+    const visible = new Set(tenders.map((t) => t.dedup_key));
+    setSelectedKeys((prev) => {
+      const next = prev.filter((k) => visible.has(k));
+      return next.length === prev.length ? prev : next;
+    });
+    if (tenders.length === 0) {
+      setIsSelectionMode(false);
+    }
+  }, [tenders]);
+
+  useEffect(() => {
+    if (!isSelectionMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsSelectionMode(false);
+        setSelectedKeys([]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSelectionMode]);
+
+  useEffect(() => () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+    }
+  }, []);
+
+  const exitSelectionMode = () => {
+    setIsSelectionMode(false);
+    setSelectedKeys([]);
+  };
+
+  const toggleSelectTender = (key: string) => {
+    setSelectedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const cancelCardLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  };
+
+  const startCardLongPress = (key: string, e: React.PointerEvent<HTMLElement>) => {
+    if (isSelectionMode || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea')) return;
+    cancelCardLongPress();
+    longPressOriginRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressOriginRef.current = null;
+      suppressClickKeyRef.current = key;
+      setIsSelectionMode(true);
+      setSelectedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+    }, 450);
+  };
+
+  const moveCardLongPress = (e: React.PointerEvent<HTMLElement>) => {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 8) {
+      cancelCardLongPress();
+    }
+  };
+
+  const allPageSelected = tenders.length > 0 && tenders.every((t) => selectedKeys.includes(t.dedup_key));
+
+  const toggleSelectAllOnPage = () => {
+    if (allPageSelected) {
+      setSelectedKeys([]);
+    } else {
+      setSelectedKeys(tenders.map((t) => t.dedup_key));
+    }
+  };
+
   const handleTriageAction = async (keys: string[], action: 'approve_in_domain' | 'dismiss' | 'restore' | 'delete') => {
     if (keys.length === 0) return;
     if (action === 'delete') {
@@ -688,8 +772,12 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
     setError(null);
     try {
       const res = await batchTriageTenders(keys, action);
-      if (action === 'delete' && inspectedKey && keys.includes(inspectedKey)) {
-        setInspectedKey(null);
+      if (action === 'delete') {
+        setSelectedKeys((prev) => prev.filter((k) => !keys.includes(k)));
+        setIsSelectionMode(false);
+        if (inspectedKey && keys.includes(inspectedKey)) {
+          setInspectedKey(null);
+        }
       }
       const labelMap = {
         approve_in_domain: {
@@ -716,15 +804,20 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
     }
   };
 
-  const handleCleanup = async (scope: 'expired_deadline' | 'out_of_domain' | 'expired_and_ignored') => {
+  const handleCleanup = async (scope: 'expired_deadline' | 'out_of_domain' | 'expired_and_ignored' | 'all_unpromoted' | 'all_tenders') => {
     const what = {
       expired_deadline: 'every tender past its deadline that was not qualified',
       out_of_domain: 'every tender marked Ignored or Out of Domain',
       expired_and_ignored: 'every tender past its deadline that was not qualified, and every tender marked Ignored or Out of Domain',
+      all_unpromoted: 'every unpromoted tender',
+      all_tenders: 'every tender in Discovery, including qualified ones',
     }[scope];
+    const keepNote = scope === 'all_tenders'
+      ? 'Existing bid workspaces under Bids are kept.'
+      : 'Qualified tenders are kept.';
     if (!(await askConfirm({
       title: 'Clean up tenders?',
-      message: <p>This permanently deletes {what}. Qualified tenders are kept. This can't be undone.</p>,
+      message: <p>This permanently deletes {what}. {keepNote} This can't be undone.</p>,
       confirmLabel: 'Delete tenders',
       tone: 'danger',
     }))) return;
@@ -737,7 +830,11 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
           ? 'expired-deadline'
           : scope === 'out_of_domain'
             ? 'out-of-domain'
-            : 'expired and out-of-domain';
+            : scope === 'all_unpromoted'
+              ? 'unpromoted'
+              : scope === 'all_tenders'
+                ? 'discovered (including qualified)'
+                : 'expired and out-of-domain';
       notifyAction({
         title: 'Cleanup Complete',
         message: `Removed ${res.deleted_count} ${scopeLabel} tender(s).`,
@@ -1184,12 +1281,24 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
                         label="Cleanup options"
                         minWidth={280}
                         items={[
+                          { id: 'select-manually', label: isSelectionMode ? 'Exit manual selection' : 'Select manually', description: isSelectionMode ? 'Hide checkboxes and cancel selection' : 'Pick individual tender cards to delete',
+                            onSelect: () => {
+                              if (isSelectionMode) {
+                                exitSelectionMode();
+                              } else {
+                                setIsSelectionMode(true);
+                              }
+                            } },
                           { id: 'expired', label: 'Remove expired tenders', description: 'Past their deadline and not qualified',
                             onSelect: () => void handleCleanup('expired_deadline') },
                           { id: 'out-of-domain', label: 'Remove out-of-domain tenders', description: 'Marked out of domain or ignored',
                             onSelect: () => void handleCleanup('out_of_domain') },
                           { id: 'both', label: 'Remove both', description: 'Expired and out-of-domain tenders',
                             tone: 'danger', onSelect: () => void handleCleanup('expired_and_ignored') },
+                          { id: 'all-unpromoted', label: 'Remove all unpromoted', description: 'Clear all tenders except qualified ones',
+                            tone: 'danger', onSelect: () => void handleCleanup('all_unpromoted') },
+                          { id: 'all-tenders', label: 'Remove all (including qualified)', description: 'Clear every discovery tender, including qualified ones',
+                            tone: 'danger', onSelect: () => void handleCleanup('all_tenders') },
                         ]}
                         trigger={(props) => (
                           <Button {...props} icon={<FiTrash2 size={13} />} loading={isCleaning}>
@@ -1222,7 +1331,43 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
                     {hasFilters ? 'Try another status, portal or time window.' : 'Run a portal sweep to find new tenders.'}
                   </EmptyState>
                 ) : (
-                  <div className="disc-card-grid" role="list">
+                  <>
+                    {isSelectionMode && (
+                      <div className="disc-selection-bar" role="region" aria-label="Selected tender actions">
+                        <label className="disc-sel-check-all">
+                          <input
+                            type="checkbox"
+                            className="disc-gc-checkbox"
+                            checked={allPageSelected}
+                            onChange={toggleSelectAllOnPage}
+                          />
+                          <span>
+                            {selectedKeys.length > 0
+                              ? `${selectedKeys.length} tender${selectedKeys.length === 1 ? '' : 's'} selected`
+                              : 'Select tenders to delete'}
+                          </span>
+                        </label>
+                        <div className="disc-sel-actions">
+                          <Button
+                            variant="danger-secondary"
+                            size="sm"
+                            icon={<FiTrash2 size={13} />}
+                            disabled={selectedKeys.length === 0}
+                            onClick={() => void handleTriageAction(selectedKeys, 'delete')}
+                          >
+                            Delete selected{selectedKeys.length > 0 ? ` (${selectedKeys.length})` : ''}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={exitSelectionMode}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="disc-card-grid" role="list">
                     {tenders.map((t) => {
                       const domain = renderDomainBadge(t);
                       const matchMeta = getCardMatchMeta(t);
@@ -1230,6 +1375,7 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
                       const uploaded = formatRelativeUpload(t.upload_date, t.created_at);
                       const rowBusy = busyAction[t.dedup_key];
                       const isPromoted = Boolean(t.promoted_rfp_id);
+                      const isSelected = isSelectionMode && selectedKeys.includes(t.dedup_key);
                       const cd = getDeadlineCountdown(t.days_until_deadline);
                       const deadlineDate = formatDeadline(t.deadline_iso || t.deadline);
                       const deadlineText = cd ? `${deadlineDate} (${cd.label})` : deadlineDate;
@@ -1239,11 +1385,28 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
                         <Card
                           key={t.dedup_key}
                           role="listitem"
-                          className={`disc-grid-card tone-${matchMeta.pillTone} ${isPromoted ? 'is-promoted' : ''} ${inspectedKey === t.dedup_key ? 'is-inspected' : ''}`}
+                          className={`disc-grid-card tone-${matchMeta.pillTone} ${isPromoted ? 'is-promoted' : ''} ${inspectedKey === t.dedup_key ? 'is-inspected' : ''} ${isSelected ? 'is-checked' : ''}`}
+                          onPointerDown={(e) => startCardLongPress(t.dedup_key, e)}
+                          onPointerMove={moveCardLongPress}
+                          onPointerUp={cancelCardLongPress}
+                          onPointerLeave={cancelCardLongPress}
+                          onPointerCancel={cancelCardLongPress}
                         >
-                          {/* Row 1: Portal · Match Badge */}
+                          {/* Row 1: Select (when active) + Portal · Match Badge */}
                           <div className="disc-gc-top">
-                            <span className="disc-gc-portal">{portalName}</span>
+                            <div className="disc-gc-top-left">
+                              {isSelectionMode && (
+                                <input
+                                  type="checkbox"
+                                  className="disc-gc-checkbox"
+                                  checked={isSelected}
+                                  aria-label={`Select ${t.title}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() => toggleSelectTender(t.dedup_key)}
+                                />
+                              )}
+                              <span className="disc-gc-portal">{portalName}</span>
+                            </div>
                             <span
                               className={`disc-gc-match-pill ${matchMeta.pillTone}`}
                               title={domain.title}
@@ -1255,7 +1418,22 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
                           {/* Row 2: Single-Line Title & Organization */}
                           <div className="disc-gc-body">
                             <h3 className="disc-gc-title">
-                              <CardLink title={t.title} onClick={() => setInspectedKey(t.dedup_key)}>{t.title}</CardLink>
+                              <CardLink
+                                title={t.title}
+                                onClick={() => {
+                                  if (suppressClickKeyRef.current === t.dedup_key) {
+                                    suppressClickKeyRef.current = null;
+                                    return;
+                                  }
+                                  if (isSelectionMode) {
+                                    toggleSelectTender(t.dedup_key);
+                                    return;
+                                  }
+                                  setInspectedKey(t.dedup_key);
+                                }}
+                              >
+                                {t.title}
+                              </CardLink>
                             </h3>
                             <div className="disc-gc-org">
                               <FiHome size={12} />
@@ -1340,6 +1518,7 @@ export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPo
                       );
                     })}
                   </div>
+                  </>
                 )}
 
                 <Pagination

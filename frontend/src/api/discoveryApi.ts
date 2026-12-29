@@ -355,14 +355,14 @@ export async function batchTriageTenders(
 }
 
 export async function cleanupDiscoveryTenders(
-  scope: 'expired_deadline' | 'out_of_domain' | 'expired_and_ignored'
+  scope: 'expired_deadline' | 'out_of_domain' | 'expired_and_ignored' | 'all_unpromoted' | 'all_tenders'
 ): Promise<{ scope: string; deleted_count: number }> {
   const res = await gatewayRequest<{ scope: string; deleted_count: number }>(
     '/discovery/cleanup',
     {
       method: 'POST',
       body: { scope },
-      timeoutMs: 20000,
+      timeoutMs: 60000,
     }
   );
   return res.data;

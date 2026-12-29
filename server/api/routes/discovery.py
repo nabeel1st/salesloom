@@ -139,7 +139,7 @@ class TriageActionRequest(BaseModel):
 
 
 class CleanupTendersRequest(BaseModel):
-    scope: str = Field(..., pattern="^(expired_deadline|out_of_domain|expired_and_ignored)$")
+    scope: str = Field(..., pattern="^(expired_deadline|out_of_domain|expired_and_ignored|all_unpromoted|all_tenders)$")
 
 
 class SearchTendersRequest(BaseModel):
@@ -421,7 +421,7 @@ def _update_progress(job_key: str, data: Dict[str, Any], *, expected_job_id: Opt
 
 def _matches_bucket(row: TenderRow, bucket: str) -> bool:
     b = (bucket or "shortlist").strip().lower()
-    is_ignored = row.l1_status == "IGNORED_OUT_OF_DOMAIN"
+    is_ignored = row.l1_status == "IGNORED_OUT_OF_DOMAIN" or row.lifecycle_status == "IGNORED"
     is_promoted = row.lifecycle_status == "PROMOTED" or bool(row.promoted_rfp_id)
     score = float(getattr(row, "l1_score", 0.0) or 0.0)
     if b == "all":
@@ -541,7 +541,9 @@ def _compute_summary(
     # "Qualified" counts bid workspaces: drop promotions whose workspace is gone before counting.
     release_orphaned_promotions(session, ROOT_DIR / "workspaces", resolve_discovery_data_dir(ROOT_DIR))
     total_count_stmt = select(func.count(TenderRow.id))
-    ignored_count_stmt = select(func.count(TenderRow.id)).where(TenderRow.l1_status == "IGNORED_OUT_OF_DOMAIN")
+    ignored_count_stmt = select(func.count(TenderRow.id)).where(
+        (TenderRow.l1_status == "IGNORED_OUT_OF_DOMAIN") | (TenderRow.lifecycle_status == "IGNORED")
+    )
     promoted_count_stmt = select(func.count(TenderRow.id)).where(promoted_clause())
     att_stmt = select(func.count(func.distinct(AttachmentRow.tender_id)))
     if portal_id:
@@ -557,7 +559,9 @@ def _compute_summary(
         # Fast SQL path: load ONLY non-ignored shortlist rows (~50) while computing ignored/promoted totals in SQL
         ignored = int(session.execute(ignored_count_stmt).scalar() or 0)
         promoted_cnt = int(session.execute(promoted_count_stmt).scalar() or 0)
-        active_stmt = select(TenderRow).where(TenderRow.l1_status != "IGNORED_OUT_OF_DOMAIN")
+        active_stmt = select(TenderRow).where(
+            (TenderRow.l1_status != "IGNORED_OUT_OF_DOMAIN") & (TenderRow.lifecycle_status != "IGNORED")
+        )
         if portal_id:
             active_stmt = active_stmt.where(TenderRow.portal_id == portal_id)
         active_raw = session.execute(active_stmt).scalars().all()
@@ -569,8 +573,8 @@ def _compute_summary(
             stmt = stmt.where(TenderRow.portal_id == portal_id)
         all_portal_rows = session.execute(stmt).scalars().all()
         scoped_rows = _sort_tender_rows(_filter_by_timeframe(all_portal_rows, timeframe), sort_by, sort_order)
-        ignored = sum(1 for r in scoped_rows if r.l1_status == "IGNORED_OUT_OF_DOMAIN")
-        active_all = [r for r in scoped_rows if r.l1_status != "IGNORED_OUT_OF_DOMAIN"]
+        ignored = sum(1 for r in scoped_rows if r.l1_status == "IGNORED_OUT_OF_DOMAIN" or r.lifecycle_status == "IGNORED")
+        active_all = [r for r in scoped_rows if r.l1_status != "IGNORED_OUT_OF_DOMAIN" and r.lifecycle_status != "IGNORED"]
         promoted_cnt = sum(
             1 for r in scoped_rows if r.lifecycle_status == "PROMOTED" or bool(r.promoted_rfp_id)
         )
