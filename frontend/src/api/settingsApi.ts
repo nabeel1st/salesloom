@@ -98,18 +98,6 @@ export async function saveAgentSettings(params: {
   return response.data;
 }
 
-export async function savePrimaryModel(model: string): Promise<SaveSettingsResponse> {
-  const response = await gatewayRequest<SaveSettingsResponse>('/settings/models/primary', {
-    method: 'POST',
-    body: { model },
-    timeoutMs: 20_000,
-  });
-  if (!response.data || !response.data.success) {
-    throw new Error(response.data?.message || 'Failed to change model');
-  }
-  return response.data;
-}
-
 export async function saveWebSearch(apiKey: string | null): Promise<SaveSettingsResponse> {
   const response = await gatewayRequest<SaveSettingsResponse>('/settings/models/web-search', {
     method: 'POST',
@@ -118,18 +106,6 @@ export async function saveWebSearch(apiKey: string | null): Promise<SaveSettings
   });
   if (!response.data || !response.data.success) {
     throw new Error(response.data?.message || 'Failed to change web search');
-  }
-  return response.data;
-}
-
-export async function saveThinkingLevel(level: string): Promise<SaveSettingsResponse> {
-  const response = await gatewayRequest<SaveSettingsResponse>('/settings/models/thinking', {
-    method: 'POST',
-    body: { level },
-    timeoutMs: 20_000,
-  });
-  if (!response.data || !response.data.success) {
-    throw new Error(response.data?.message || 'Failed to set reasoning effort');
   }
   return response.data;
 }

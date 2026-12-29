@@ -31,33 +31,3 @@ export interface Project {
   risk_acknowledged?: boolean;
   stage_runs?: Record<string, StageRunInfo>;
 }
-
-export interface ProjectState {
-  projects: Project[];
-  activeProjectId: string | null;
-  isLoading: boolean;
-  error: string | null;
-}
-
-export interface ProjectFileNode {
-  name: string;
-  path: string;
-  type: 'file' | 'dir';
-  sizeBytes?: number;
-  children?: ProjectFileNode[];
-}
-
-export interface ProjectFileContent {
-  path: string;
-  content: string;
-  language: string;
-  sizeBytes: number;
-  isBinary: boolean;
-  isTooLarge?: boolean;
-}
-
-export interface ImportGitPayload {
-  name?: string;
-  repoUrl: string;
-  branch?: string;
-}

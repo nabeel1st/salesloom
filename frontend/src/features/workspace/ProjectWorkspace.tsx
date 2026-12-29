@@ -1,76 +1,43 @@
 import { Suspense, useState, useMemo, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { FiActivity, FiDownload, FiFileText, FiRefreshCw, FiX } from 'react-icons/fi';
-import { DefinitionGateCard } from '../bids/DefinitionGateCard';
 import { ImportProjectModal } from './ImportProjectModal';
 import { AppShell } from './AppShell';
 import { Topbar, formatCleanToast } from './Topbar';
 import { toast } from '../../shared/ui/Toast';
 import { ErrorBoundary } from '../../shared/ui/ErrorBoundary';
-import { Sidebar } from './Sidebar';
-import { CommandCenterHeader } from './CommandCenterHeader';
-import { useChat } from '../chat/useChat';
+import { Sidebar, type SidebarPage } from './Sidebar';
 import { useProjects } from './useProjects';
-import { useWorkflow, useGatewayStatus } from '../bids/useWorkflow';
-import { blockedIssues, downloadExport, exportProposal } from '../../api/proposalApi';
+import { useGatewayStatus } from './useGatewayStatus';
 import {
   fetchBidNotifications,
   markRfpNotificationsRead,
   type BidNotification,
 } from '../../api/bidsApi';
-import { AgentLiveInspectorCard } from '../agents/AgentLiveInspectorCard';
-import { SpecialistPodModal } from '../chat/SpecialistPodModal';
-import { DeliveryPipelineBar } from './DeliveryPipelineBar';
-import { detectInitiative } from '../../shared/utils/initiativeDetector';
 import { DiscoveryView, GatewayLogsDrawer, KnowledgeView, ProfileView, ProposalsView, SettingsView, WorkflowView, preloadPages } from './pages';
 import { useAuth } from '../../context/AuthContext';
 import { useBackgroundActivity } from './useBackgroundActivity';
 
-type Page = 'discovery' | 'portals' | 'chat' | 'workflow' | 'proposals' | 'knowledge' | 'settings' | 'profile';
+type Page = SidebarPage;
 
 export default function ProjectWorkspace() {
   const {
     projects,
     activeProjectId,
-    error: projectsError,
+    isLoading: projectsLoading,
     selectProject,
     refresh: refreshProjects,
   } = useProjects();
 
-  const {
-    activeConversation,
-    activeConversationId,
-    isGenerating,
-    liveState,
-    hasLoadedSessions,
-    activity,
-    createConversation,
-    setConversationProject,
-    sendMessage,
-  } = useChat(activeProjectId);
-
-  const { workflowState, isPolling } = useWorkflow(activeConversationId, isGenerating);
   const gatewayStatus = useGatewayStatus();
 
   const [activePage, setActivePage] = useState<Page>('discovery');
-  const [workflowTab, setWorkflowTab] = useState<'gate1' | 'deliverables'>('gate1');
   const [workflowViewMode, setWorkflowViewMode] = useState<'directory' | 'detail'>('directory');
   const [openProposalId, setOpenProposalId] = useState<string | null>(null);
-  const [rightPanelOpen, setRightPanelOpen] = useState(false);
-  const [rightSidebarTab, setRightSidebarTab] = useState<'inspector' | 'export'>('inspector');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isApproving, setIsApproving] = useState(false);
-  const [approvalStatus, setApprovalStatus] = useState<'pending' | 'approved' | 'rejected'>('pending');
-  const [selectedPodId, setSelectedPodId] = useState<string>('rfp-qualifier');
-  const [modalPodId, setModalPodId] = useState<string | null>(null);
   const [logsDrawerOpen, setLogsDrawerOpen] = useState(false);
   const logsDrawerUsed = useRef(false);
   if (logsDrawerOpen) logsDrawerUsed.current = true;
   useEffect(() => { preloadPages(); }, []); // the other pages' code, fetched once the browser is idle
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [modalInitialFiles, setModalInitialFiles] = useState<File[] | undefined>(undefined);
-  const [isExportingDocx, setIsExportingDocx] = useState(false);
-  const [exportedFiles, setExportedFiles] = useState<string[]>([]);
   const [notifications, setNotifications] = useState<BidNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const seenNotifIdsRef = useRef<Set<string> | null>(null);
@@ -159,8 +126,7 @@ export default function ProjectWorkspace() {
         label: 'Open review',
         onSelect: () => {
           handleMarkNotificationRead(n.id);
-          handleSelectRfpWithAck(n.rfp_id);
-          setActivePage('workflow');
+          openBid(n.rfp_id);
         },
       } : undefined,
     });
@@ -184,7 +150,6 @@ export default function ProjectWorkspace() {
 
   const handleSelectRfpWithAck = (rfpId: string) => {
     selectProject(rfpId);
-    handleProjectTagChange(rfpId);
     if (unreadRfpIds.has(rfpId)) {
       setNotifications((prev) => prev.map((n) => (n.rfp_id === rfpId ? { ...n, read: true } : n)));
       setUnreadCount((prev) => Math.max(0, prev - notifications.filter((n) => !n.read && n.rfp_id === rfpId).length));
@@ -192,93 +157,11 @@ export default function ProjectWorkspace() {
     }
   };
 
-  const activeRunningAgent = liveState?.activeAgent || (isGenerating ? 'rfp-qualifier' : null);
-
-  // Automatically select whichever agent is currently running
-  useEffect(() => {
-    if (activeRunningAgent) {
-      setSelectedPodId(activeRunningAgent);
-    }
-  }, [activeRunningAgent]);
-
-  // Reset to RFP Qualifier when switching to a different idle conversation
-  useEffect(() => {
-    if (!activeRunningAgent) {
-      setSelectedPodId('rfp-qualifier');
-    }
-  }, [activeConversationId]);
-
-  const initiative = useMemo(() => detectInitiative(activeConversation), [activeConversation]);
-  const detectedProjectId =
-    initiative.type === 'new-project' || initiative.type === 'change-request'
-      ? initiative.name.toLowerCase()
-      : undefined;
-  const chatProjectId = activeConversation?.projectTag || detectedProjectId || activeProjectId || undefined;
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === (chatProjectId || activeProjectId)) || null,
-    [projects, chatProjectId, activeProjectId]
-  );
-
-  // Tagging applies to an empty conversation; with none open, start one so the choice has a home.
-  const handleProjectTagChange = (projectTag: string | null) => {
-    const targetId =
-      activeConversation && activeConversation.messages.length === 0
-        ? activeConversation.id
-        : createConversation();
-    setConversationProject(targetId, projectTag);
-  };
-
-  const handleApproveGate = async () => {
-    setIsApproving(true);
-    try {
-      setApprovalStatus('approved');
-      await sendMessage('I approve the Definition Gate and requirements. Please proceed to Technical Planning.');
-    } finally {
-      setIsApproving(false);
-    }
-  };
-
-  const handleRejectGate = async (feedback: string) => {
-    setIsApproving(true);
-    try {
-      setApprovalStatus('rejected');
-      await sendMessage(`Changes requested on Definition Gate: ${feedback}`);
-    } finally {
-      setIsApproving(false);
-    }
-  };
-
-  // Detect if Definition Gate is active in workflow
-  // Once Technical Planning is running or completed (or explicitly approved), the gate is passed
-  const isTechPlanningActiveOrDone =
-    workflowState?.agents?.technicalPlanner?.status === 'done' ||
-    workflowState?.agents?.technicalPlanner?.status === 'active' ||
-    workflowState?.stages?.['technical-planning'] === 'done' ||
-    workflowState?.stages?.['technical-planning'] === 'active' ||
-    activeConversation?.messages?.some((m) => m.agent === 'technical-planner');
-
-  const showDefinitionGate =
-    !isTechPlanningActiveOrDone &&
-    approvalStatus !== 'approved' &&
-    (workflowState?.agents?.businessAnalyst?.status === 'done' ||
-      workflowState?.agents?.businessAnalyst?.status === 'active');
-
-  const handleManualExport = async () => {
-    if (!chatProjectId) return;
-    setIsExportingDocx(true);
-    try {
-      const manifest = await exportProposal(chatProjectId);
-      const files = manifest.files.map((f) => f.file);
-      setExportedFiles(files);
-      toast.success(`Exported ${files.join(', ')}.`);
-    } catch (err) {
-      const blocked = blockedIssues(err);
-      toast.error(blocked.length
-        ? `Export blocked by ${blocked.length} check issue(s). Review them in Qualification & Review → Proposal → Checks & export.`
-        : err instanceof Error ? err.message : 'Export failed');
-    } finally {
-      setIsExportingDocx(false);
-    }
+  /** Opens one bid's Qualification & Review page. */
+  const openBid = (rfpId: string) => {
+    handleSelectRfpWithAck(rfpId);
+    setWorkflowViewMode('detail');
+    setActivePage('workflow');
   };
 
   return (
@@ -286,7 +169,6 @@ export default function ProjectWorkspace() {
       topbar={
         <Topbar
           activePage={activePage}
-          activeProject={activeProject}
           gatewayStatus={gatewayStatus}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
@@ -295,10 +177,7 @@ export default function ProjectWorkspace() {
           onOpenLogs={() => setLogsDrawerOpen(true)}
           notifications={notifications}
           unreadCount={unreadCount}
-          onOpenNotificationRfp={(rfpId) => {
-            handleSelectRfpWithAck(rfpId);
-            setActivePage('workflow');
-          }}
+          onOpenNotificationRfp={openBid}
           onMarkNotificationRead={handleMarkNotificationRead}
           onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         />
@@ -308,24 +187,17 @@ export default function ProjectWorkspace() {
           projects={projects}
           activeProjectId={activeProjectId}
           onSelectProject={handleSelectRfpWithAck}
-          onUploadRfp={() => {
-            setModalInitialFiles(undefined);
-            setUploadModalOpen(true);
-          }}
+          onUploadRfp={() => setUploadModalOpen(true)}
           activePage={activePage}
           onNavigate={(page) => {
-            const targetPage = page === 'chat' ? 'workflow' : page;
-            if (targetPage === 'workflow') {
-              setWorkflowTab('gate1');
-              setWorkflowViewMode('directory');
-            }
-            if (targetPage === 'proposals') setOpenProposalId(null);
-            setActivePage(targetPage);
+            if (page === 'workflow') setWorkflowViewMode('directory');
+            if (page === 'proposals') setOpenProposalId(null);
+            setActivePage(page);
             setSidebarOpen(false);
           }}
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
-          isLoading={!hasLoadedSessions}
+          isLoading={projectsLoading && projects.length === 0}
           unreadRfpIds={unreadRfpIds}
           badges={{
             discovery: { count: background.sweepRunning ? 1 : 0, live: true, title: 'A portal sweep is running' },
@@ -339,231 +211,26 @@ export default function ProjectWorkspace() {
       }
     >
       <div className="workspace-main-wrapper">
-        {activePage === 'chat' && (
-          <CommandCenterHeader
-            onUploadRfp={() => setUploadModalOpen(true)}
-            stagesSlot={
-              <DeliveryPipelineBar
-                workflowState={workflowState}
-                isGenerating={isGenerating}
-                liveState={liveState}
-                currentStage={activeProject?.current_stage}
-                qualificationDecision={activeProject?.qualification_decision}
-                stageRuns={activeProject?.stage_runs}
-                hasActiveProject={Boolean(activeProject)}
-                messages={activeConversation?.messages || []}
-                compact
-                onSelectStage={(stageId) => {
-                  setSelectedPodId(stageId === 'QUALIFICATION' ? 'rfp-qualifier' : 'proposal-engine');
-                  setRightSidebarTab('inspector');
-                  setRightPanelOpen(true);
-                }}
-              />
-            }
-          />
-        )}
-
         <div className="workspace-main-view">
           <ErrorBoundary resetKey={activePage} label="This page">
           <Suspense fallback={<div className="page-loading">Loading…</div>}>
-          {activePage === 'discovery' && (
-            <div key="page-discovery" className="page-content full-bleed">
+          {(activePage === 'discovery' || activePage === 'portals') && (
+            <div key={`page-${activePage}`} className="page-content full-bleed">
               <DiscoveryView
-                mode="discovery"
-                onOpenBid={(rfpId) => {
-                  handleSelectRfpWithAck(rfpId);
-                  setWorkflowTab('gate1');
-                  setWorkflowViewMode('detail');
-                  setActivePage('workflow');
-                }}
+                mode={activePage}
+                onOpenBid={openBid}
                 onBidsUpdated={() => refreshProjects()}
                 onNotify={pushLocalNotification}
               />
             </div>
           )}
-
-          {activePage === 'portals' && (
-            <div key="page-portals" className="page-content full-bleed">
-              <DiscoveryView
-                mode="portals"
-                onOpenBid={(rfpId) => {
-                  handleSelectRfpWithAck(rfpId);
-                  setWorkflowTab('gate1');
-                  setWorkflowViewMode('detail');
-                  setActivePage('workflow');
-                }}
-                onBidsUpdated={() => refreshProjects()}
-                onNotify={pushLocalNotification}
-              />
-            </div>
-          )}
-
-          {activePage === 'chat' && (
-            <div key="page-chat-locked" className="page-content full-bleed" style={{ padding: '24px' }}>
-              <div className="wf-command-card" style={{ maxWidth: '640px', margin: '40px auto', textAlign: 'center', padding: '28px' }}>
-                <h3 style={{ marginTop: 0 }}>Bid Workspace Locked</h3>
-                <p style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
-                  Bid Workspace is locked while focusing on qualification. Review solicitations and compliance inside Qualification &amp; Review.
-                </p>
-                <button
-                  type="button"
-                  className="wf-btn primary"
-                  onClick={() => setActivePage('workflow')}
-                >
-                  Open Qualification &amp; Review
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activePage === 'chat' &&
-            rightPanelOpen &&
-            createPortal(
-              <div
-                className="workspace-drawer-backdrop"
-                onClick={() => setRightPanelOpen(false)}
-                role="dialog"
-                aria-modal="true"
-                aria-label="Workspace Inspector and Export Drawer"
-              >
-                <aside
-                  className="workspace-drawer-panel"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <header className="workspace-drawer-header">
-                    <div className="workspace-drawer-tabs" role="tablist" aria-label="Drawer tabs">
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={rightSidebarTab === 'inspector'}
-                        className={`workspace-drawer-tab ${rightSidebarTab === 'inspector' ? 'active' : ''}`}
-                        onClick={() => setRightSidebarTab('inspector')}
-                      >
-                        <FiActivity size={13} />
-                        <span>Agent Inspector</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={rightSidebarTab === 'export'}
-                        className={`workspace-drawer-tab ${rightSidebarTab === 'export' ? 'active' : ''}`}
-                        onClick={() => setRightSidebarTab('export')}
-                      >
-                        <FiFileText size={13} />
-                        <span>Export .docx</span>
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      className="workspace-collapse-btn"
-                      onClick={() => setRightPanelOpen(false)}
-                      title="Close drawer"
-                      aria-label="Close drawer"
-                    >
-                      <FiX size={15} />
-                    </button>
-                  </header>
-
-                  <div className="workspace-drawer-body">
-                    {rightSidebarTab === 'inspector' ? (
-                      <AgentLiveInspectorCard
-                        podId={selectedPodId}
-                        projectId={chatProjectId}
-                        projectName={chatProjectId || activeConversation?.title || 'RFP Bid Workspace'}
-                        onSelectPod={(podId) => setSelectedPodId(podId)}
-                        messages={activeConversation?.messages || []}
-                        liveState={liveState}
-                        workflowState={workflowState}
-                        stageRuns={activeProject?.stage_runs}
-                        isGenerating={isGenerating}
-                      />
-                    ) : (
-                      <div className="surface-section-card" style={{ margin: '14px' }}>
-                        <div className="surface-card-header-row">
-                          <FiFileText size={16} className="surface-accent-icon" />
-                          <strong className="surface-card-title">
-                            Deliverables &amp; .docx Export
-                          </strong>
-                        </div>
-                        <p className="surface-muted-copy">
-                          Workspace: <strong className="surface-strong-text">{chatProjectId || 'No active RFP selected'}</strong>
-                          {activeProject?.current_stage ? ` (${activeProject.current_stage})` : ''}
-                        </p>
-                        <p className="surface-muted-subcopy">
-                          Generates sanitized client-ready Word proposals once drafts are ready.
-                        </p>
-
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <button
-                            type="button"
-                            className="settings-btn settings-btn-primary"
-                            style={{ justifyContent: 'center', height: 34, fontSize: 12.5 }}
-                            onClick={() => void handleManualExport()}
-                            disabled={!chatProjectId || isExportingDocx}
-                          >
-                            <FiRefreshCw size={13} className={isExportingDocx ? 'spin-icon' : ''} />
-                            <span>{isExportingDocx ? 'Generating .docx…' : 'Generate .docx Proposals'}</span>
-                          </button>
-
-                          {chatProjectId && exportedFiles.map((file) => (
-                            <button
-                              key={file}
-                              type="button"
-                              className="artifacts-back-btn"
-                              style={{ justifyContent: 'center' }}
-                              onClick={() => void downloadExport(chatProjectId, file).catch((err) =>
-                                toast.error(err instanceof Error ? err.message : 'Download failed'))}
-                            >
-                              <FiDownload size={13} />
-                              <span>Download {file}</span>
-                            </button>
-                          ))}
-                          <button
-                            type="button"
-                            className="artifacts-back-btn"
-                            style={{ justifyContent: 'center' }}
-                            onClick={() => {
-                              setRightPanelOpen(false);
-                              setWorkflowTab('deliverables');
-                              setWorkflowViewMode('detail');
-                              setActivePage('workflow');
-                            }}
-                          >
-                            <span>Open All Bid Deliverables</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </aside>
-              </div>,
-              document.body
-            )}
 
           {activePage === 'workflow' && (
             <WorkflowView
-              key={activeConversationId || 'workspace-workflow'}
-              project={
-                chatProjectId
-                  ? ({
-                      id: chatProjectId,
-                      name: chatProjectId,
-                      description: initiative.description,
-                    } as any)
-                  : null
-              }
+              project={activeProjectId ? { id: activeProjectId, name: activeProjectId } : null}
               projects={projects}
-              projectsError={projectsError}
               onRefreshProjects={refreshProjects}
               onSelectProject={selectProject}
-              conversationId={activeConversationId}
-              activeConversation={activeConversation}
-              initiative={initiative}
-              workflowState={workflowState}
-              isPolling={isPolling}
-              messages={activeConversation?.messages || []}
-              activity={activity}
-              defaultTab={workflowTab}
               initialViewMode={workflowViewMode}
               onViewModeChange={setWorkflowViewMode}
               onOpenProposal={(rfpId) => {
@@ -571,21 +238,6 @@ export default function ProjectWorkspace() {
                 openProposal(rfpId);
               }}
               proposalJobs={background.proposalJobs}
-              onDiscuss={() => {
-                setWorkflowTab('gate1');
-                setActivePage('workflow');
-              }}
-              isLoading={!hasLoadedSessions}
-              approvalCard={
-                showDefinitionGate ? (
-                  <DefinitionGateCard
-                    isSubmitting={isApproving}
-                    approvalStatus={approvalStatus}
-                    onApprove={handleApproveGate}
-                    onReject={handleRejectGate}
-                  />
-                ) : undefined
-              }
             />
           )}
 
@@ -596,12 +248,7 @@ export default function ProjectWorkspace() {
                 onSelect={setOpenProposalId}
                 runningJobs={background.proposalJobs}
                 onJobsChanged={background.refresh}
-                onOpenQualification={(rfpId) => {
-                  handleSelectRfpWithAck(rfpId);
-                  setWorkflowTab('gate1');
-                  setWorkflowViewMode('detail');
-                  setActivePage('workflow');
-                }}
+                onOpenQualification={openBid}
               />
             </div>
           )}
@@ -630,35 +277,17 @@ export default function ProjectWorkspace() {
         </div>
       </div>
 
-      {/* Specialist Pod Executive Modal */}
-      <SpecialistPodModal
-        isOpen={Boolean(modalPodId)}
-        podId={modalPodId}
-        onClose={() => setModalPodId(null)}
-        messages={activeConversation?.messages || []}
-        liveState={liveState}
-        workflowState={workflowState}
-      />
-
       {/* Upload New RFP Modal */}
       <ImportProjectModal
         isOpen={uploadModalOpen}
-        initialFiles={modalInitialFiles}
-        onClose={() => {
-          setUploadModalOpen(false);
-          setModalInitialFiles(undefined);
-        }}
+        onClose={() => setUploadModalOpen(false)}
         onImported={(proj) => {
           refreshProjects();
           selectProject(proj.id);
-          if (activeConversation && activeConversation.messages.length === 0) {
-            setConversationProject(activeConversation.id, proj.id);
-          }
         }}
       />
 
-      {/* Real-time OpenClaw Gateway Logs Drawer */}
-      {/* mounted from its first opening on (its code loads then), so closing keeps its state as before */}
+      {/* Gateway logs drawer: mounted from its first opening on (its code loads then), so closing keeps its state */}
       {(logsDrawerOpen || logsDrawerUsed.current) && (
         <ErrorBoundary label="The logs panel">
           <Suspense fallback={null}>

@@ -22,9 +22,7 @@ import type { Project } from '../workspace/project.types';
 import { Modal } from '../../shared/ui/Modal';
 import { PageHeader } from '../../shared/ui/PageHeader';
 import { StatCard } from '../../shared/ui/StatCard';
-import type { ActivityEvent, ChatConversation, ChatMessage } from '../chat/chat.types';
-import { WORKFLOW_STAGES, normalizeStageId, type WorkflowState } from './workflow.types';
-import type { InitiativeInfo } from '../../shared/utils/initiativeDetector';
+import { WORKFLOW_STAGES, normalizeStageId } from './workflow.types';
 import {
   advanceGate,
   deleteBidWorkspace,
@@ -43,7 +41,6 @@ import {
 import { runProposalStage } from '../../api/proposalApi';
 import { askConfirm } from '../../shared/ui/Dialog';
 import { ScopeSummary, TrafficLightMatrix, levelOf, type TrafficLightRequirement } from './TrafficLightMatrix';
-import { ArtifactsView } from './ArtifactsView';
 import { ImportProjectModal } from '../workspace/ImportProjectModal';
 import { QualifyProgress, QualifyingCard, QualifyingStrip, jobRfpId, qualifyOutcome, useQualifyJob } from './QualifyProgress';
 import { CitationsToggle, SourceCite, useShowCitations } from './SourceCite';
@@ -56,29 +53,17 @@ import { ProposalJobStrip } from '../proposals/ProposalProgress';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
 
 export interface WorkflowViewProps {
-  project: Project | null;
+  /** The bid to select when the page opens (the app's selected project). */
+  project: Pick<Project, 'id' | 'name'> | null;
   projects?: Project[];
-  projectsError?: string | null;
   onRefreshProjects?: () => void;
   onSelectProject?: (id: string) => void;
-  conversationId: string | null;
-  activeConversation?: ChatConversation | null;
-  initiative?: InitiativeInfo;
-  workflowState: WorkflowState | null;
-  isPolling: boolean;
-  messages: ChatMessage[];
-  activity: ActivityEvent[];
-  onDiscuss: (text: string) => void;
-  onOpenRequests?: () => void;
-  defaultTab?: 'gate1' | 'deliverables';
   initialViewMode?: 'directory' | 'detail';
   onViewModeChange?: (mode: 'directory' | 'detail') => void;
   /** Opens the bid's proposal on the Proposals page. */
   onOpenProposal?: (rfpId: string) => void;
   /** Proposal jobs running in the background (watched app-wide): shown as strips so they stay visible here. */
   proposalJobs?: RunningProposalJob[];
-  approvalCard?: ReactNode;
-  isLoading?: boolean;
 }
 
 const SHOWN_OPEN_ITEMS = 4;
@@ -131,14 +116,8 @@ function ConditionalGoSummary({ requirements }: { requirements: TrafficLightRequ
 export function WorkflowView({
   project,
   projects = [],
-  projectsError = null,
   onRefreshProjects,
   onSelectProject,
-  onDiscuss,
-  messages = [],
-  initiative,
-  activeConversation,
-  defaultTab = 'gate1',
   initialViewMode = 'directory',
   onViewModeChange,
   onOpenProposal,
@@ -155,7 +134,6 @@ export function WorkflowView({
   const [humanNotes, setHumanNotes] = useState('');
   const [gapResolutions, setGapResolutions] = useState<Record<string, GapResolutionInput>>({});
   const [detailTab, setDetailTab] = useState<'overview' | 'requirements' | 'clauses'>('overview');
-  const [activeTab, setActiveTab] = useState<'gate1' | 'deliverables'>(defaultTab);
   const [viewMode, setViewMode] = useState<'directory' | 'detail'>(initialViewMode);
   const [dirSearch, setDirSearch] = useState('');
   const [dirVerdictFilter, setDirVerdictFilter] = useState<'all' | 'go' | 'review' | 'nogo'>('all');
@@ -166,10 +144,6 @@ export function WorkflowView({
   // action results (ok / error) as site-wide toasts
   const notifyResult = (result: { type: 'ok' | 'err'; text: string }) =>
     (result.type === 'ok' ? toast.success : toast.error)(result.text);
-
-  useEffect(() => {
-    setActiveTab(defaultTab);
-  }, [defaultTab]);
 
   useEffect(() => {
     setViewMode(initialViewMode);
@@ -225,8 +199,7 @@ export function WorkflowView({
     await loadBidsAndSelection(id);
   };
 
-  const handleOpenBidCard = async (id: string, tab: 'gate1' | 'deliverables' = 'gate1') => {
-    setActiveTab(tab);
+  const handleOpenBidCard = async (id: string) => {
     setViewMode('detail');
     onViewModeChange?.('detail');
     await handleSelectBid(id);
@@ -589,7 +562,7 @@ export function WorkflowView({
                   <>
                     <div className="wf-bids-grid">
                       {qualifyingNewBid && promoteJob && safeDirPage === 1 && (
-                        <QualifyingCard job={promoteJob} onOpen={() => void handleOpenBidCard(qualifyingId, 'gate1')} />
+                        <QualifyingCard job={promoteJob} onOpen={() => void handleOpenBidCard(qualifyingId)} />
                       )}
                       {pagedDirectoryBids.map((b) => {
                         const cardId = b.rfp_id || b.id;
@@ -611,7 +584,7 @@ export function WorkflowView({
                           <article
                             key={cardId}
                             className="wf-bid-dir-card"
-                            onClick={() => void handleOpenBidCard(cardId, 'gate1')}
+                            onClick={() => void handleOpenBidCard(cardId)}
                           >
                             <div className="wf-bid-dir-main">
                               <div className="wf-bid-dir-top">
@@ -737,35 +710,13 @@ export function WorkflowView({
           onClose={() => setIsImportOpen(false)}
           onImported={(proj) => {
             onRefreshProjects?.();
-            void handleOpenBidCard(proj.id, 'gate1');
+            void handleOpenBidCard(proj.id);
           }}
         />
       </div>
   );
 
   if (viewMode === 'directory') return directoryView;
-
-  if (activeTab === 'deliverables') {
-    return (
-    <div className="wf-shell">
-        <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          <ArtifactsView
-            projectId={selectedBidId || project?.id}
-            projectName={initiative?.name || activeConversation?.title || selectedBidId || 'RFP Bid Workspace'}
-            projects={projects}
-            projectsError={projectsError}
-            onRefreshProjects={() => {
-              onRefreshProjects?.();
-              void loadBidsAndSelection(selectedBidId);
-            }}
-            messages={messages}
-            onStartChat={onDiscuss}
-            embedded
-          />
-        </div>
-    </div>
-    );
-  }
 
   return (
     <>
@@ -815,7 +766,7 @@ export function WorkflowView({
 
           {qualifyJob && <QualifyProgress job={qualifyJob} onError={(text) => notifyResult({ type: 'err', text })} />}
           {promoteJob && qualifyingId && qualifyingId !== selectedBidId && (
-            <QualifyingStrip job={promoteJob} onOpen={() => void handleOpenBidCard(qualifyingId, 'gate1')} />
+            <QualifyingStrip job={promoteJob} onOpen={() => void handleOpenBidCard(qualifyingId)} />
           )}
           {onOpenProposal && proposalJobs.map((job) => (
             <ProposalJobStrip key={job.rfp_id} job={job} onOpen={() => onOpenProposal(job.rfp_id)} />

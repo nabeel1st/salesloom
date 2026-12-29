@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { FiBell, FiChevronRight, FiHome, FiLogOut, FiMenu, FiMoon, FiSun, FiTerminal } from 'react-icons/fi';
 import type { BidNotification } from '../../api/bidsApi';
 import type { GatewayStatus } from '../../api/workflowApi';
-import type { Project } from './project.types';
 import type { SidebarPage } from './Sidebar';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -10,7 +9,6 @@ import { useTheme } from '../../context/ThemeContext';
 const PAGE_TITLES: Record<SidebarPage, string> = {
   discovery: 'Tender Discovery',
   portals: 'Procurement Portals',
-  chat: 'Bid Workspace',
   workflow: 'Qualification & Review',
   proposals: 'Proposals',
   knowledge: 'Company Knowledge',
@@ -20,7 +18,6 @@ const PAGE_TITLES: Record<SidebarPage, string> = {
 
 interface TopbarProps {
   activePage: SidebarPage;
-  activeProject?: Project | null;
   gatewayStatus: GatewayStatus & { isConnecting?: boolean; refresh: () => void };
   sidebarOpen?: boolean;
   onToggleSidebar: () => void;
@@ -55,7 +52,6 @@ export function formatCleanToast(n: BidNotification): { title: string; message: 
 
 export function Topbar({
   activePage,
-  activeProject,
   gatewayStatus,
   sidebarOpen = false,
   onToggleSidebar,
@@ -121,7 +117,7 @@ export function Topbar({
               <FiChevronRight size={13} />
             </span>
             <span className="rfp-breadcrumb-current">
-              {activePage === 'chat' && activeProject ? activeProject.id : pageTitle}
+              {pageTitle}
             </span>
           </nav>
         </div>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { fetchProjects, createProject as apiCreateProject } from '../../api/projectsApi';
+import { fetchProjects } from '../../api/projectsApi';
 import type { Project } from './project.types';
 
 const STORAGE_KEY = 'ai_office_active_project';
@@ -40,17 +40,6 @@ export function useProjects() {
     localStorage.setItem(STORAGE_KEY, id);
   }, []);
 
-  const createNewProject = useCallback(async (name: string) => {
-    try {
-      const project = await apiCreateProject(name);
-      setProjects((prev) => [...prev, project]);
-      selectProject(project.id);
-      return project;
-    } catch (err) {
-      throw err;
-    }
-  }, [selectProject]);
-
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;
 
   return {
@@ -60,7 +49,6 @@ export function useProjects() {
     isLoading,
     error,
     selectProject,
-    createNewProject,
     refresh: loadProjects,
   };
 }

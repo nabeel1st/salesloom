@@ -1,76 +1,4 @@
-export type AgentStatus =
-  | 'not_started'
-  | 'pending_approval'
-  | 'active'
-  | 'working'
-  | 'done'
-  | 'failed'
-  | 'error'
-  | 'unknown';
-
-export interface PendingApproval {
-  gate: string;
-  stage: 'definition-gate' | 'human-approval' | 'runtime-fix';
-  timestamp: string | null;
-  fingerprint?: string | null;
-}
-
-export interface AgentSession {
-  status: AgentStatus;
-  sessionId: string | null;
-  startedAt: string | null;
-  lastInteractionAt: string | null;
-}
-
-export interface WorkflowState {
-  conversationId: string;
-  parentSessionKey?: string;
-  runStartedAt?: string | null;
-  pendingApproval?: PendingApproval | null;
-  stageOutcomes?: Record<string, string>;
-  previewUrl?: string | null;
-  lastError?: string | null;
-  stages?: Record<string, AgentStatus>;
-  manager?: AgentSession;
-  agents?: {
-    productDiscovery?: AgentSession;
-    businessAnalyst?: AgentSession;
-    technicalPlanner?: AgentSession;
-    developer?: AgentSession;
-    codeReviewer?: AgentSession;
-    qaTesting?: AgentSession;
-    debugger?: AgentSession;
-  };
-  childSessions?: ChildSession[];
-  timestamp?: string;
-}
-
-/**
- * Filter messages to the current workflow run using backend `runStartedAt`.
- * Preserves all messages when `runStartedAt` is not set.
- */
-export function filterCurrentRunMessages<T extends { timestamp?: string }>(
-  messages: T[],
-  runStartedAt?: string | null
-): T[] {
-  if (!runStartedAt) return messages;
-  const cutoffMs = Date.parse(runStartedAt);
-  if (Number.isNaN(cutoffMs)) return messages;
-  const threshold = cutoffMs - 1000;
-  return messages.filter((m) => {
-    if (!m.timestamp) return true;
-    const ms = Date.parse(m.timestamp);
-    return Number.isNaN(ms) || ms >= threshold;
-  });
-}
-
-export interface ChildSession {
-  agentId: string | null;
-  key: string | null;
-  status: string;
-  startedAt: string | null;
-  lastInteractionAt: string | null;
-}
+/** The bid pipeline stages (Gate 1 qualification through Gate 3 review) and stage-id normalisation. */
 
 export interface WorkflowStage {
   id: string;
@@ -81,7 +9,6 @@ export interface WorkflowStage {
   gateName: string | null;
   autoAdvance: boolean;
   agentKey?: string;
-  status: AgentStatus;
   implemented: boolean;
 }
 
@@ -99,7 +26,7 @@ export function normalizeStageId(stage?: string | null): string {
   return LEGACY_STAGE_ALIASES[key] || key;
 }
 
-export const WORKFLOW_STAGES: Omit<WorkflowStage, 'status'>[] = [
+export const WORKFLOW_STAGES: WorkflowStage[] = [
   {
     id: 'QUALIFICATION',
     stepNumber: 1,

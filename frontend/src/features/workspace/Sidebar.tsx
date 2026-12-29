@@ -16,7 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
 import type { Project } from './project.types';
 
-export type SidebarPage = 'discovery' | 'portals' | 'chat' | 'workflow' | 'proposals' | 'knowledge' | 'settings' | 'profile';
+export type SidebarPage = 'discovery' | 'portals' | 'workflow' | 'proposals' | 'knowledge' | 'settings' | 'profile';
 
 interface SidebarProps {
   projects?: Project[];

@@ -1,19 +1,4 @@
 import { gatewayRequest } from './gatewayClient';
-import type { WorkflowState } from '../features/bids/workflow.types';
-
-export async function fetchWorkflowStatus(
-  conversationId: string,
-): Promise<WorkflowState | null> {
-  try {
-    const response = await gatewayRequest<WorkflowState>(
-      `/workflow-status/${encodeURIComponent(conversationId)}`,
-      { timeoutMs: 15000 },
-    );
-    return response.data;
-  } catch {
-    return null;
-  }
-}
 
 export interface GatewayStatus {
   connected: boolean;
