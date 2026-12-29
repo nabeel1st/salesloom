@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FiDownload, FiFileText, FiLoader } from 'react-icons/fi';
+import { FiDownload, FiFileText } from 'react-icons/fi';
 import {
   downloadExport,
   exportProposal,
@@ -11,6 +11,7 @@ import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
 import { drawPendingDiagrams, errorText, type Act } from './ProposalTabs';
 import { DiagramFigure, syncDiagramImages } from './SolutionDiagrams';
 
+import { Button, Tabs } from '../../shared/ui/primitives';
 /**
  * The proposal itself, document by document (Technical, Financial, or the single Proposal): each tab shows the draft
  * as it reads, section by section with its figures and the bid team's open inputs highlighted; its Word download
@@ -41,10 +42,7 @@ export function DocumentDownload({ rfpId, overview, documentId, act, onError }: 
     }
   };
   return (
-    <button type="button" className="wf-btn primary" disabled={busy} onClick={() => void download()}>
-      {busy ? <FiLoader size={13} className="spin-icon" /> : <FiDownload size={13} />}
-      <span>{busy ? 'Exporting…' : `Download ${doc.title}`}</span>
-    </button>
+    <Button variant="primary" icon={<FiDownload size={13} />} loading={busy} disabled={busy} onClick={() => void download()}>{busy ? 'Exporting…' : `Download ${doc.title}`}</Button>
   );
 }
 
@@ -98,17 +96,11 @@ export function ProposalDocuments({ rfpId, overview, refreshKey, tab, onTabChang
   return (
     <section className="wf-pane pr-tabs-pane">
       <div className="pd-tabs-row">
-        <nav className="wf-dtabs pd-tabs" role="tablist" aria-label="Proposal documents">
-          {documents.map((d) => (
-            <button key={d.id} type="button" role="tab" aria-selected={tab === d.id}
-              className={`wf-dtab ${tab === d.id ? 'active' : ''}`} onClick={() => onTabChange(d.id)}>
-              <FiFileText size={13} /> {d.title}
-            </button>
-          ))}
-        </nav>
+        <Tabs id="pd-docs" className="pd-tabs" label="Proposal documents" value={tab} onChange={onTabChange}
+          items={documents.map((d) => ({ id: d.id, label: <><FiFileText size={13} aria-hidden="true" /> {d.title}</> }))} />
       </div>
 
-      <article className="pd-doc" aria-label={current?.title}>
+      <article className="pd-doc" role="tabpanel" id="pd-docs-panel" aria-labelledby={`pd-docs-tab-${tab}`}>
         <header className="pd-doc-head">
           <span className="pd-doc-kicker">Draft</span>
           <h2>{current?.title}</h2>

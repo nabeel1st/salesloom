@@ -1,16 +1,7 @@
-import {
-  FiCpu,
-  FiEye,
-  FiEyeOff,
-  FiGlobe,
-  FiRefreshCw,
-  FiRotateCcw,
-  FiSave,
-  FiShield,
-  FiSliders,
-} from 'react-icons/fi';
+import { FiCpu, FiEye, FiEyeOff, FiGlobe, FiRotateCcw, FiSave, FiShield, FiSliders, FiCheck } from 'react-icons/fi';
 import type { AgentModelSetting, ProviderConfig } from './settings.types';
 
+import { Badge, Button, IconButton, Input, SegmentedControl, Select } from '../../shared/ui/primitives';
 const AGENT_ICON_MAP: Record<string, any> = {
   'rfp-qualifier': FiShield,
 };
@@ -112,24 +103,16 @@ export function AgentOverridesSection({
                   )}
                 </div>
 
-                <div className="agent-segmented-toggle">
-                  <button
-                    type="button"
-                    className={`agent-toggle-btn ${agState.isInherited ? 'active' : ''}`}
-                    onClick={() => onToggleInheritance(agent.id, true)}
-                  >
-                    <FiGlobe size={12} />
-                    <span>Use Global</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`agent-toggle-btn ${!agState.isInherited ? 'active' : ''}`}
-                    onClick={() => onToggleInheritance(agent.id, false)}
-                  >
-                    <FiSliders size={12} />
-                    <span>Custom Model</span>
-                  </button>
-                </div>
+                <SegmentedControl
+                  label={`Model for ${agent.name}`}
+                  size="sm"
+                  value={agState.isInherited ? 'global' : 'custom'}
+                  onChange={(v) => onToggleInheritance(agent.id, v === 'global')}
+                  options={[
+                    { value: 'global', label: 'Use Global', icon: <FiGlobe size={12} aria-hidden="true" /> },
+                    { value: 'custom', label: 'Custom Model', icon: <FiSliders size={12} aria-hidden="true" /> },
+                  ]}
+                />
               </div>
 
               {hasPendingInheritReset && (
@@ -140,20 +123,7 @@ export function AgentOverridesSection({
                       Switching <strong>{agent.name}</strong> to inherit the global model ({globalPrimaryModel}). Click apply to finalize.
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className="settings-btn settings-btn-primary"
-                    style={{ height: 32, padding: '0 12px', fontSize: 12 }}
-                    onClick={() => onSaveAgent(agent.id)}
-                    disabled={agState.isSaving}
-                  >
-                    {agState.isSaving ? (
-                      <FiRefreshCw size={12} style={{ animation: 'spin 0.8s linear infinite' }} />
-                    ) : (
-                      <FiSave size={12} />
-                    )}
-                    <span>Apply &amp; Save</span>
-                  </button>
+                  <Button variant="primary" icon={<FiSave size={12} />} loading={agState.isSaving} onClick={() => onSaveAgent(agent.id)}>Apply and save</Button>
                 </div>
               )}
 
@@ -169,9 +139,8 @@ export function AgentOverridesSection({
                     <label className="settings-label" htmlFor={`agent-model-${agent.id}`}>
                       Dedicated Specialist Model
                     </label>
-                    <select
+                    <Select
                       id={`agent-model-${agent.id}`}
-                      className="settings-select"
                       value={agState.model}
                       onChange={(e) => onModelChange(agent.id, e.target.value)}
                     >
@@ -179,29 +148,28 @@ export function AgentOverridesSection({
                         <optgroup key={p.id} label={`${p.name} Models`}>
                           {p.models.map((m) => (
                             <option key={m.id} value={m.id}>
-                              {m.name} ({m.id}) {m.isRecommended ? '★' : ''}
+                              {m.name} ({m.id}) {m.isRecommended ? ' (recommended)' : ''}
                             </option>
                           ))}
                         </optgroup>
                       ))}
-                    </select>
+                    </Select>
                   </div>
 
                   <div className="settings-form-group">
                     <label className="settings-label" htmlFor={`agent-key-${agent.id}`}>
                       Dedicated API Key (Optional)
                       {agent.hasCustomKey && (
-                        <span style={{ marginLeft: 6, color: 'var(--success)', fontSize: 11, fontWeight: 600 }}>
-                          ✓ {agent.maskedCustomKey}
-                        </span>
+                        <Badge tone="success" className="settings-key-badge" icon={<FiCheck size={11} aria-hidden="true" />}>
+                          Key set · {agent.maskedCustomKey}
+                        </Badge>
                       )}
                     </label>
                     <div className="settings-key-wrapper">
-                      <input
+                      <Input
                         id={`agent-key-${agent.id}`}
                         type={showKey ? 'text' : 'password'}
                         autoComplete="new-password"
-                        className="settings-input"
                         placeholder={
                           agent.hasCustomKey
                             ? 'Enter new key to update or leave blank to keep existing'
@@ -210,31 +178,12 @@ export function AgentOverridesSection({
                         value={agState.apiKey}
                         onChange={(e) => onApiKeyChange(agent.id, e.target.value)}
                       />
-                      <button
-                        type="button"
-                        className="settings-key-toggle-btn"
-                        onClick={() => onToggleShowKey(agent.id)}
-                        title={showKey ? 'Hide key' : 'Show key'}
-                      >
-                        {showKey ? <FiEyeOff size={14} /> : <FiEye size={14} />}
-                      </button>
+                      <IconButton label={showKey ? 'Hide key' : 'Show key'} icon={showKey ? <FiEyeOff size={14} /> : <FiEye size={14} />} size="sm" onClick={() => onToggleShowKey(agent.id)} />
                     </div>
                   </div>
 
                   <div className="agent-override-actions">
-                    <button
-                      type="submit"
-                      className="settings-btn settings-btn-primary"
-                      disabled={agState.isSaving}
-                      style={{ height: 40 }}
-                    >
-                      {agState.isSaving ? (
-                        <FiRefreshCw size={13} style={{ animation: 'spin 0.8s linear infinite' }} />
-                      ) : (
-                        <FiSave size={13} />
-                      )}
-                      <span>Save Override</span>
-                    </button>
+                    <Button type="submit" variant="primary" icon={<FiSave size={13} />} loading={agState.isSaving}>Save override</Button>
                   </div>
                 </form>
               )}

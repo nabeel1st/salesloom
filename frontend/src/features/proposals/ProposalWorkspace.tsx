@@ -7,14 +7,16 @@ import {
   runProposalStage,
   type Overview,
 } from '../../api/proposalApi';
-import { askText } from '../../shared/ui/Dialog';
-import { Modal } from '../../shared/ui/Modal';
+import { askConfirm, askText } from '../../shared/ui/Dialog';
 import { toast } from '../../shared/ui/Toast';
 import { readableDate } from '../../shared/utils/formatting';
 import { DocumentDownload, ProposalDocuments } from './ProposalDocuments';
 import { ProposalProgress, jobTitle } from './ProposalProgress';
 import { ExportFiles, errorText, type Act } from './ProposalTabs';
 
+import { Button } from '../../shared/ui/primitives';
+import { Alert, LoadingState } from '../../shared/ui/feedback';
+import { DetailPage } from '../../shared/ui/layout/PageLayout';
 /** One proposal, guided step by step: generate (analysis + recommended plan + writing, one run) -> review (Gate 3) -> export.
  *  MASTER_PLAN only appears when someone goes back to change the plan; it counts as the generate step. */
 
@@ -111,11 +113,18 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
       await runProposalStage(rfpId);
     }, 'The proposal is written. Review each section, then approve it.');
 
-  const finishAndExport = () =>
-    runStep('Finishing the review and exporting', async () => {
+  const finishAndExport = async () => {
+    const blocking = overview?.checks?.counts?.blocking || 0;
+    if (blocking && !(await askConfirm({
+      title: 'Finish with inputs still open?',
+      message: `The proposal is exported with ${blocking} input(s) still to complete. They stay highlighted in the documents; make sure they are done before you submit.`,
+      confirmLabel: 'Finish & export anyway',
+    }))) return;
+    return runStep('Finishing the review and exporting', async () => {
       await advanceGate(rfpId, false, '');
       await exportProposal(rfpId);
     }, 'The proposal is final. Download the Word documents below.');
+  };
 
   const goBackTo = async (target: string, title: string, message: string) => {
     const reason = await askText({
@@ -131,9 +140,11 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
 
   if (!overview) {
     return (
-      <Modal size="xl" label="Proposal" eyebrow="Proposal" title={rfpId} onClose={onBack}>
-        {error ? <div className="disc-alert error"><FiAlertCircle size={14} /><span>{error}</span></div> : <div className="pp-empty">Loading…</div>}
-      </Modal>
+      <DetailPage backLabel="Proposals" onBack={onBack} title={rfpId}>
+        {error
+          ? <Alert tone="danger" title="This proposal could not be loaded" action={<Button size="sm" onClick={() => void reload()}>Retry</Button>}>{error}</Alert>
+          : <LoadingState label="Loading the proposal" />}
+      </DetailPage>
     );
   }
 
@@ -152,10 +163,9 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
   const stepLabel = STEPS[Math.max(0, stepIndex(stage))]?.label;
 
   return (
-    <Modal
-      size="xl"
-      label="Proposal"
-      eyebrow="Proposal"
+    <DetailPage
+      backLabel="Proposals"
+      onBack={onBack}
       title={tender.title || rfpId}
       subtitle={tender.client || undefined}
       badges={<>
@@ -165,11 +175,10 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
         {requirementCount > 0 && <span>{requirementCount} requirements</span>}
         {counts?.blocking ? <span className="pr-md-chip warn">{counts.blocking} input(s) to complete</span> : null}
       </>}
-      headerActions={downloadable && <DocumentDownload rfpId={rfpId} overview={overview} documentId={openTab} act={act} onError={toast.error} />}
-      onClose={onBack}
+      actions={downloadable && <DocumentDownload rfpId={rfpId} overview={overview} documentId={openTab} act={act} onError={toast.error} />}
     >
     <div className="pr-page pr-in-modal">
-      {error && <div className="disc-alert error"><FiAlertCircle size={14} /><span>{error}</span></div>}
+      {error && <Alert tone="danger">{error}</Alert>}
 
       {working && <ProposalProgress title={working} progress={progress} />}
 
@@ -183,32 +192,22 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
               ? `The last run failed: ${overview.job.error || 'unknown error'}. Fix the cause, then try again.`
               : 'Each requirement is matched to company knowledge and the full proposal is written. Missing details become [placeholders].'}
             actions={
-              <button type="button" className="wf-btn primary" onClick={() => void generate()}>
-                <FiPlay size={13} /><span>{overview.job?.status === 'failed' || error ? 'Try again' : 'Generate now'}</span>
-              </button>
+              <Button variant="primary" icon={<FiPlay size={13} />} onClick={() => void generate()}>{overview.job?.status === 'failed' || error ? 'Try again' : 'Generate now'}</Button>
             } />
         ) : stage === 'MASTER_PLAN' ? (
           <NextStep icon={<FiFileText size={16} />} tone="accent" title="Write the proposal"
             text={`The recommended plan is ready.${gaps ? ` ${gaps} requirement(s) have no company evidence: they get recommended text or [placeholders].` : ''}`}
             actions={
-              <button type="button" className="wf-btn primary" onClick={() => void approvePlanAndWrite()}>
-                <FiPlay size={13} /><span>Write proposal</span>
-              </button>
+              <Button variant="primary" icon={<FiPlay size={13} />} onClick={() => void approvePlanAndWrite()}>Write proposal</Button>
             } />
         ) : stage === 'FINAL_REVIEW' ? (
           <NextStep icon={<FiFileText size={16} />} tone={counts?.blocking ? 'warning' : 'accent'} title="Review the proposal"
             text="Read the documents below and download them in Word at any time; the requirements tab lists what is still open."
             actions={<>
-              <button type="button" className="wf-btn secondary" onClick={() => void goBackTo('MASTER_PLAN', 'Change the plan?',
-                'The proposal goes back to the plan step. Written sections are kept, and earlier versions stay in each section\'s history.')}>
-                <FiRotateCcw size={13} /><span>Change the plan</span>
-              </button>
-              <button type="button" className="wf-btn secondary" onClick={() => void runStage('Re-running the checks', 'Checks re-run.')}>
-                <FiRefreshCw size={13} /><span>Re-run checks</span>
-              </button>
-              <button type="button" className="wf-btn primary" onClick={() => void finishAndExport()}>
-                <FiDownload size={13} /><span>Finish &amp; export</span>
-              </button>
+              <Button icon={<FiRotateCcw size={13} />} onClick={() => void goBackTo('MASTER_PLAN', 'Change the plan?',
+                'The proposal goes back to the plan step. Written sections are kept, and earlier versions stay in each section\'s history.')}>Change the plan</Button>
+              <Button icon={<FiRefreshCw size={13} />} onClick={() => void runStage('Re-running the checks', 'Checks re-run.')}>Re-run checks</Button>
+              <Button variant="primary" icon={<FiDownload size={13} />} onClick={() => void finishAndExport()}>Finish &amp; export</Button>
             </>}>
             <ul className="pr-checklist">
               <Check ok={!counts?.blocking} warn
@@ -226,28 +225,24 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
               ? `Exported ${readableDate(overview.exports.exported_at)}${overview.exports.actor ? ` by ${overview.exports.actor}` : ''}. Export again after any change.`
               : 'Create the Word documents for submission.'}
             actions={<>
-              <button type="button" className="wf-btn secondary" onClick={() => void goBackTo('FINAL_REVIEW', 'Reopen the review?',
-                'The proposal goes back to review so sections can be changed. Export again when you are done.')}>
-                <FiRotateCcw size={13} /><span>Reopen review</span>
-              </button>
-              <button type="button" className={`wf-btn ${overview.exports ? 'secondary' : 'primary'}`}
+              <Button icon={<FiRotateCcw size={13} />} onClick={() => void goBackTo('FINAL_REVIEW', 'Reopen the review?',
+                'The proposal goes back to review so sections can be changed. Export again when you are done.')}>Reopen review</Button>
+              <Button variant={overview.exports ? 'secondary' : 'primary'} icon={<FiRefreshCw size={13} />}
                 onClick={() => void runStep('Exporting', () => exportProposal(rfpId), 'Exported. Download the files below.')}>
-                <FiRefreshCw size={13} /><span>{overview.exports ? 'Export again' : 'Export Word documents'}</span>
-              </button>
+                {overview.exports ? 'Export again' : 'Export Word documents'}
+              </Button>
             </>}>
             {overview.exports?.blocking_open ? (
-              <div className="pr-next-warning">
-                <FiAlertCircle size={14} />
-                <span><strong>Action required:</strong> {overview.exports.blocking_open} item(s) still open, such as attachments
-                  to add and details to fill in. Make sure they are done before you submit.
-                  {overview.exports.override_reason ? ` Note: ${overview.exports.override_reason}.` : ''}</span>
-              </div>
+              <Alert tone="warning" title="Action required before you submit">
+                {overview.exports.blocking_open} item(s) are still open, such as attachments to add and details to fill in.
+                {overview.exports.override_reason ? ` Note: ${overview.exports.override_reason}.` : ''}
+              </Alert>
             ) : null}
             <ExportFiles rfpId={rfpId} overview={overview} onError={toast.error} hideMeta />
           </NextStep>
         ) : (
           <NextStep icon={<FiAlertCircle size={16} />} tone="warning" title="Qualification first" text="This bid has not passed Gate 1 yet."
-            actions={<button type="button" className="wf-btn primary" onClick={() => onOpenQualification(rfpId)}>Open qualification</button>} />
+            actions={<Button variant="primary" onClick={() => onOpenQualification(rfpId)}>Open qualification</Button>} />
         )}
       </section>
 
@@ -255,7 +250,7 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
         <ProposalDocuments rfpId={rfpId} overview={overview} refreshKey={refreshKey} tab={openTab} onTabChange={setDocTab} />
       )}
     </div>
-    </Modal>
+    </DetailPage>
   );
 }
 
@@ -285,7 +280,7 @@ function Check({ ok, text, warn = false, onClick }: { ok: boolean; text: string;
     <li className={`pr-check ${ok ? 'ok' : warn ? 'warn' : 'todo'}`}>
       {ok ? <FiCheckCircle size={13} /> : <FiAlertCircle size={13} />}
       {onClick ? (
-        <button type="button" className="pr-check-link" onClick={onClick}>{text} <FiArrowRight size={12} /></button>
+        <Button variant="link" iconEnd={<FiArrowRight size={12} />} onClick={onClick}>{text}</Button>
       ) : <span>{text}</span>}
     </li>
   );

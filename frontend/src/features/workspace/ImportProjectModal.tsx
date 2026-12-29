@@ -1,16 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  FiAlertCircle,
-  FiFile,
-  FiFolderPlus,
-  FiRefreshCw,
-  FiTrash2,
-  FiUploadCloud,
-  FiX,
-} from 'react-icons/fi';
+import { FiFile, FiTrash2, FiUploadCloud } from 'react-icons/fi';
 import { uploadRfpFiles } from '../../api/projectsApi';
 import type { Project } from './project.types';
 
+import { Button, Checkbox, Field, IconButton, Input } from '../../shared/ui/primitives';
+import { Modal } from '../../shared/ui/Modal';
+import { Alert } from '../../shared/ui/feedback';
 interface ImportProjectModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -41,16 +36,12 @@ export function ImportProjectModal({
   const handleFilesPick = (incoming: FileList | File[] | null | undefined) => {
     if (!incoming || incoming.length === 0) return;
     const arr = Array.from(incoming);
-    const valid: File[] = [];
-    for (const file of arr) {
-      const lower = file.name.toLowerCase();
-      if (!ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-        setError(`Unsupported format for "${file.name}". Supported: .pdf, .docx, .xlsx, .md, or .txt.`);
-        return;
-      }
-      valid.push(file);
-    }
-    setError(null);
+    const valid = arr.filter((file) => ACCEPTED_EXTENSIONS.some((ext) => file.name.toLowerCase().endsWith(ext)));
+    const skipped = arr.filter((file) => !valid.includes(file)).map((file) => file.name);
+    setError(skipped.length
+      ? `Not added (only PDF, Word, Excel, Markdown or text files): ${skipped.join(', ')}.`
+      : null);
+    if (valid.length === 0) return;
     setSelectedFiles((prev) => {
       const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
       const merged = [...prev];
@@ -91,11 +82,11 @@ export function ImportProjectModal({
 
     const cleanId = sanitizeRfpId(rfpId);
     if (!cleanId) {
-      setError('Please enter a valid Bid / RFP ID (letters, numbers, hyphens, underscores).');
+      setError('Enter a bid ID (letters, numbers, - and _).');
       return;
     }
     if (selectedFiles.length === 0) {
-      setError('Please select one or more RFP documents to upload.');
+      setError('Add at least one tender document.');
       return;
     }
 
@@ -116,143 +107,89 @@ export function ImportProjectModal({
   const totalKb = (selectedFiles.reduce((acc, f) => acc + f.size, 0) / 1024).toFixed(1);
 
   return (
-    <div className="modal-overlay import-modal-overlay" onClick={resetAndClose}>
-      <div className="modal-card import-modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="import-modal-header">
-          <div className="import-modal-title-group">
-            <div className="import-modal-icon">
-              <FiFolderPlus size={18} />
-            </div>
-            <div>
-              <h3>Upload Incoming RFP / Document Bundle</h3>
-              <p>Attach one or multiple PDF, DOCX, XLSX, MD, or TXT files as a single bid workspace</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="import-modal-close"
-            onClick={resetAndClose}
-            disabled={isSubmitting}
-            aria-label="Close modal"
-          >
-            <FiX size={16} />
-          </button>
-        </div>
+    <Modal
+      size="md"
+      title="Upload RFP"
+      subtitle="Add the tender documents for one bid. All files belong to the same bid."
+      onClose={resetAndClose}
+      locked={isSubmitting}
+      footer={
+        <>
+          <Button onClick={resetAndClose} disabled={isSubmitting}>Cancel</Button>
+          <Button type="submit" form="import-rfp-form" variant="primary" icon={<FiUploadCloud size={13} />} loading={isSubmitting}>
+            {isSubmitting ? 'Uploading…' : autoRun ? 'Upload and qualify' : 'Upload'}
+          </Button>
+        </>
+      }
+    >
+      <form id="import-rfp-form" onSubmit={handleSubmit} className="import-modal-form">
+        {error && <Alert tone="danger">{error}</Alert>}
 
-        {error && (
-          <div className="import-modal-error" role="alert">
-            <FiAlertCircle size={15} />
-            <span>{error}</span>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.docx,.xlsx,.md,.txt"
+          multiple
+          hidden
+          onChange={(e) => {
+            handleFilesPick(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className={`import-dropzone ${isDragging ? 'dragging' : ''} ${selectedFiles.length > 0 ? 'has-file' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            handleFilesPick(e.dataTransfer.files);
+          }}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <FiUploadCloud size={24} aria-hidden="true" />
+          <p>
+            <strong>Choose files</strong> or drop them here
+          </p>
+          <span>PDF, Word, Excel, Markdown or text · up to 25 MB (400 PDF pages) per file</span>
+        </button>
+
+        {selectedFiles.length > 0 && (
+          <div className="import-selected-list" aria-label="Selected files">
+            {selectedFiles.map((f, idx) => (
+              <div key={`${f.name}-${idx}`} className="import-selected-chip">
+                <FiFile size={14} aria-hidden="true" />
+                <span className="import-selected-name" title={f.name}>{f.name}</span>
+                <span className="import-selected-size">{(f.size / 1024).toFixed(1)} KB</span>
+                <IconButton label={`Remove ${f.name}`} icon={<FiTrash2 size={12} />} size="sm" onClick={() => removeFileAt(idx)} />
+              </div>
+            ))}
+            <div className="import-selected-summary">
+              {selectedFiles.length} file{selectedFiles.length === 1 ? '' : 's'} · {totalKb} KB
+            </div>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="import-modal-form">
-          <div
-            className={`import-dropzone ${isDragging ? 'dragging' : ''} ${selectedFiles.length > 0 ? 'has-file' : ''}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              handleFilesPick(e.dataTransfer.files);
-            }}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf,.docx,.xlsx,.md,.txt"
-              multiple
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                handleFilesPick(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            <FiUploadCloud size={24} />
-            <p>
-              <strong>Click to add RFP files</strong> or drag &amp; drop one or multiple files here
-            </p>
-            <span>Supported: .pdf, .docx, .xlsx, .md, .txt (max 25 MB / 400 PDF pages per file)</span>
-          </div>
+        <Field label="Bid ID" id="rfpBidId" required
+          hint="Used in links and file names. Filled in from the first file; letters, numbers, - and _ only.">
+          <Input
+            placeholder="e.g. demo-001 or cloud-migration-2026"
+            value={rfpId}
+            onChange={(e) => setRfpId(sanitizeRfpId(e.target.value))}
+          />
+        </Field>
 
-          {selectedFiles.length > 0 && (
-            <div className="import-selected-list" aria-label="Selected files">
-              {selectedFiles.map((f, idx) => (
-                <div key={`${f.name}-${idx}`} className="import-selected-chip">
-                  <FiFile size={14} />
-                  <span className="import-selected-name" title={f.name}>{f.name}</span>
-                  <span className="import-selected-size">{(f.size / 1024).toFixed(1)} KB</span>
-                  <button
-                    type="button"
-                    className="import-selected-remove"
-                    onClick={() => removeFileAt(idx)}
-                    aria-label={`Remove ${f.name}`}
-                  >
-                    <FiTrash2 size={12} />
-                  </button>
-                </div>
-              ))}
-              <div className="import-selected-summary">
-                {selectedFiles.length} file{selectedFiles.length === 1 ? '' : 's'} staged • {totalKb} KB total
-              </div>
-            </div>
-          )}
-
-          <div className="import-field">
-            <label htmlFor="rfpBidId">Bid / RFP ID (rfp_id)</label>
-            <input
-              id="rfpBidId"
-              type="text"
-              placeholder="e.g. demo-001 or cloud-migration-2026"
-              value={rfpId}
-              onChange={(e) => setRfpId(sanitizeRfpId(e.target.value))}
-              required
-            />
-            <small>Sanitized to letters, numbers, hyphens, and underscores ([a-zA-Z0-9_-])</small>
-          </div>
-
-          <label className="import-autorun-toggle">
-            <input
-              type="checkbox"
-              checked={autoRun}
-              onChange={(e) => setAutoRun(e.target.checked)}
-            />
-            <span>Run 3-Document Qualification Review automatically in background after upload</span>
-          </label>
-
-          <div className="import-modal-actions">
-            <button
-              type="button"
-              className="inspector-action-btn"
-              onClick={resetAndClose}
-              disabled={isSubmitting}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="inspector-action-btn primary"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? (
-                <>
-                  <FiRefreshCw size={13} className="spin-icon" />
-                  <span>Uploading &amp; Queuing...</span>
-                </>
-              ) : (
-                <>
-                  <FiUploadCloud size={13} />
-                  <span>{autoRun ? 'Create & Analyze RFP' : 'Create Bid Workspace'}</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <Checkbox
+          label="Start qualification after upload"
+          description="Reads the documents and checks each requirement against company knowledge, in the background"
+          checked={autoRun}
+          onChange={(e) => setAutoRun(e.target.checked)}
+        />
+      </form>
+    </Modal>
   );
 }

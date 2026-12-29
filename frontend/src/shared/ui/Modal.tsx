@@ -1,13 +1,16 @@
-import { useEffect, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FiX } from 'react-icons/fi';
+import { useOverlay } from './hooks/useOverlay';
+import { IconButton } from './primitives';
 import './modal.css';
 
 /**
- * A wide dialog centred on the page for looking at and working on one item (a company knowledge record, a discovered
- * tender): a header (eyebrow, title, subtitle, status chips, header actions), the main area beside an optional side
- * column (status, files, key facts), and a footer for actions. Escape and a click outside close it.
+ * A dialog centred on the page, for focused work on one thing: a form (`sm`, `md`), one record or tender (`lg`, with an
+ * optional side column), or a full workspace (`xl`). Header (eyebrow, title, subtitle, status chips, header actions),
+ * body, footer for actions. Escape and a click outside close it; focus stays inside and returns to the trigger.
  *
+ *    <Modal title="Upload RFP" size="md" footer={<Button …/>} onClose={close}>fields</Modal>
  *    <Modal title="…" eyebrow="Certificates" badges={…} aside={…} footer={…} onClose={close}>sections</Modal>
  *    <ModalCard title="Validity" action={…}>…</ModalCard>      // one section of the main area or side column
  */
@@ -24,8 +27,8 @@ interface ModalProps {
   aside?: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
-  /** `xl`: nearly the whole window, for a full workspace (a bid's qualification review). */
-  size?: 'lg' | 'xl';
+  /** `sm` 480px and `md` 640px for forms; `lg` 1140px for a record; `xl` nearly the whole window for a workspace. */
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   /** While true, Escape and outside clicks do not close it (e.g. while saving). */
   locked?: boolean;
   label?: string;
@@ -33,17 +36,14 @@ interface ModalProps {
 }
 
 export function Modal({ title, eyebrow, subtitle, badges, headerActions, aside, footer, onClose, locked, label, size = 'lg', children }: ModalProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !locked) onClose(); };
-    window.addEventListener('keydown', onKey);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden'; // the page behind does not scroll
-    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = overflow; };
-  }, [locked, onClose]);
+  const panel = useRef<HTMLDivElement>(null);
+  useOverlay(panel, { onEscape: locked ? undefined : onClose });
+  const compact = size === 'sm' || size === 'md';
 
   return createPortal(
     <div className="md-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !locked) onClose(); }}>
-      <div className={`md-panel size-${size}`} role="dialog" aria-modal="true" aria-label={label || (typeof title === 'string' ? title : undefined)}>
+      <div ref={panel} tabIndex={-1} className={`md-panel size-${size}`} role="dialog" aria-modal="true"
+        aria-label={label || (typeof title === 'string' ? title : undefined)}>
         <header className="md-head">
           <div className="md-titles">
             {eyebrow && <span className="md-eyebrow">{eyebrow}</span>}
@@ -53,10 +53,10 @@ export function Modal({ title, eyebrow, subtitle, badges, headerActions, aside, 
           </div>
           <div className="md-head-actions">
             {headerActions}
-            <button type="button" className="md-close" onClick={onClose} disabled={locked} aria-label="Close"><FiX size={17} /></button>
+            <IconButton label="Close" icon={<FiX size={17} />} onClick={onClose} disabled={locked} tooltip="Close (Esc)" />
           </div>
         </header>
-        <div className={`md-body ${aside ? 'has-aside' : ''}`}>
+        <div className={`md-body ${aside ? 'has-aside' : ''} ${compact ? 'is-plain' : ''}`}>
           <div className="md-main">{children}</div>
           {aside && <aside className="md-aside">{aside}</aside>}
         </div>
@@ -81,18 +81,5 @@ export function ModalCard({ title, action, tone, children }: { title?: ReactNode
   );
 }
 
-/** Label / value pairs in columns (`wide` items span the row). */
-export function ModalFacts({ items, columns = 3 }: {
-  items: Array<{ label: ReactNode; value: ReactNode; wide?: boolean; tone?: 'warn' }>; columns?: 2 | 3;
-}) {
-  return (
-    <dl className={`md-facts cols-${columns}`}>
-      {items.map((item, i) => (
-        <div key={i} className={`md-fact ${item.wide ? 'wide' : ''}`}>
-          <dt>{item.label}</dt>
-          <dd className={item.tone === 'warn' ? 'is-warn' : ''}>{item.value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+/** Label / value pairs in a modal: the shared FactList. */
+export { FactList as ModalFacts } from './data/FactList';

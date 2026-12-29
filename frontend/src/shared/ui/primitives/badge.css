@@ -1,0 +1,74 @@
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.ui-badge > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-badge svg { flex: none; }
+
+.ui-badge.size-sm { padding: 2px var(--space-2); font-size: var(--fs-xs); }
+.ui-badge.size-md { padding: var(--space-1) 10px; font-size: var(--fs-sm); }
+
+.ui-badge.tone-neutral { background: var(--bg-subtle); border-color: var(--border-subtle); color: var(--text-secondary); }
+.ui-badge.tone-accent { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
+.ui-badge.tone-success { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+.ui-badge.tone-warning { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning); }
+.ui-badge.tone-danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+.ui-badge.tone-info { background: var(--info-bg); border-color: var(--info-border); color: var(--info); }
+
+.ui-badge-pulse {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ui-badge-pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: currentColor;
+  animation: ui-badge-ping 1.6s var(--ease-out) infinite;
+}
+
+@keyframes ui-badge-ping {
+  0% { transform: scale(1); opacity: 0.6; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+
+/* VerdictDot */
+.ui-verdict-dot {
+  position: relative;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.ui-verdict-dot.tone-success { background: var(--success-fill); }
+.ui-verdict-dot.tone-warning { background: var(--warning-fill); }
+.ui-verdict-dot.tone-danger { background: var(--danger-fill); }
+.ui-verdict-dot.tone-neutral { background: var(--border-strong); }
+.ui-verdict-dot.tone-info { background: var(--info-fill); }
+.ui-verdict-dot.is-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: inherit;
+  animation: ui-badge-ping 1.6s var(--ease-out) infinite;
+}

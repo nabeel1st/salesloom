@@ -8,7 +8,60 @@ Date: 2026-12-23. Scope: `frontend/` (React 19, Vite 8, TypeScript). Backend tou
 - [x] Stage 0: cleanup. Unreachable chat, agent-inspector, templates and artifacts UI removed (44 source files, 4 unused assets), with
   `useChat` / `useWorkflow` polling. 1,088 unreferenced CSS classes and 21 unused keyframes removed (CSS bundle 371 →
   158 kB). Two unused dependencies removed (`@monaco-editor/react`, `rehype-highlight`).
-- [ ] Stage 1: tokens v2 + theme
+- [x] Stage 1: tokens v2 + theme. Scales for type, weight, line height, spacing, radius, layers, motion and layout
+  ([design-system.md](design-system.md)). Legacy `--color-*` aliases removed (fixing two undefined tokens).
+  ~800 literal values mapped to tokens; no raw colours left outside `tokens.css`. Smallest text is now 12px.
+  Light / Dark / System with no flash on load. Font request trimmed to weights 400–600.
+  Naming differs from §5: type tokens are `--fs-*` / `--fw-*` / `--lh-*` (the `--text-*` prefix is colour).
+- [x] Stage 2: primitives. `Button`, `IconButton`, `Field`, `Input`, `Textarea`, `Select`, `Checkbox`, `Switch`,
+  `Badge`, `VerdictBadge`, `Tabs`, `SegmentedControl`, `Tooltip`, `Spinner`, `Skeleton`, `Menu`
+  ([design-system.md#components](design-system.md#components)). Every action and icon button (about 170) is on
+  `Button`/`IconButton`; the 108 legacy button families are gone. All tab sets use `Tabs`; filter pills and toggles use
+  `SegmentedControl`/`Switch`; Clean and More actions use `Menu`; form controls use the field primitives; verdicts
+  use `VerdictBadge`. Fake spinners became `loading` states.
+  Deferred on purpose: list rows, cards, chips and pagination (data components, stage 5), sidebar navigation,
+  breadcrumb, connection pill and notifications bell (shell, stage 4), page-specific badges such as match pills
+  (stage 6).
+- [x] Stage 3: feedback + overlays. `useOverlay` (focus in/out, Tab trap, Escape closes only the top layer, scroll
+  lock) under `Modal`, `Dialog` and the new `Drawer`; the Upload RFP dialog, logs drawer and Knowledge "Ask" drawer
+  moved onto them. Destructive confirmations focus Cancel first. `Alert`, `EmptyState`, `LoadingState` replace the
+  five alert styles and every "Loading…" / empty text. Confirmations added (C2): delete tender, three clean-ups,
+  retention purge, remove portal, reject / roll back rule, delete bid (dialog instead of inline Confirm), discard a
+  knowledge change, Force Override (required reason), Finish & export with open inputs. Error toasts persist;
+  results of your own actions no longer go to the bell.
+  Left for later: clickable bid and tender cards (C3) get a proper stretched-link card in stage 5; the Settings
+  "saving" overlay and the sweep-settings popover change with their pages (stage 6).
+- [x] Stage 4: shell + routing. React Router: every page, bid (with its tab) and proposal has a URL; filters, sort
+  and search are in the query string (`useUrlState`); Back/Forward/refresh work; per-page document titles; a
+  not-found page; Knowledge redirects non-admins. New shell (`features/workspace/shell.css`): grouped sidebar with
+  correct badges (count = waiting, pulse = running), five latest bids with verdict badges, collapsible icon rail
+  (remembered), mobile drawer with focus handling; account menu (Account, Light / Dark / System, Sign out) replaces the
+  topbar theme and sign-out buttons; topbar has breadcrumbs, an offline warning only when needed, and a proper
+  notifications popover with relative times. Live logs moved to Settings → Diagnostics. Old shell CSS (`rfp-*`, `d2-*`,
+  competing breakpoints, page-switch animation) removed. Also fixed: Discovery/Portals/Logs button size mismatches,
+  segmented controls now match button heights, notification read counts no longer double-count.
+  Note: bids and proposals still open as large modals over their lists (now with URLs); they become full pages in
+  stage 6.
+- [x] Stage 5: page templates and data components. `PageLayout` (three widths, one padding and rhythm),
+  `PageHeader`, `Section`; `StatFilter`, `Panel`, `FilterBar`, `SearchField`, `Card`/`CardLink`, `Table` (stacks on
+  small screens), `FactList`, `Pagination` (on the button primitives). All six pages use `PageLayout`; Discovery,
+  Qualification and Proposals use `StatFilter` + `Panel` + `SearchField`; the five tables use `Table`. **C3 fixed:** bid
+  and tender cards open from their title (a real link/button stretched over the card), the knowledge table opens from
+  the record name; no clickable cards or rows without one. Shell changes requested on review: bids at the bottom of the
+  sidebar with verdict dots; light / dark switch and account menu in the topbar.
+- [x] Stage 6: page migrations. Review fixes first: Pipeline controls removed from the bid page; status fills
+  (`--success-fill`, `--warning-fill`, `--danger-fill`) so Met / To confirm / Not met no longer blend in bars and dots,
+  bid cards show a dot legend; sidebar collapse handle on the sidebar's edge; profile menu redesigned (identity card,
+  role badge, Account settings, Sign out).
+  6a Proposals: a proposal is a full page (`DetailPage`); row actions in a ⋯ menu (Rewrite proposal…, Delete
+  proposal…). 6b Qualification: a bid is a full page; key facts in three groups; unsaved gap answers show a notice and
+  `useUnsavedChanges` warns before leaving (data router); filler and stale copy removed. 6c Discovery: four stat filters
+  (In domain, Needs review, Qualified, All), visible during sweeps; one vocabulary in filters and cards; sweep options
+  simplified (one "Re-check tenders already found" option, no duplicate default view, no OK button); Add portal in a
+  drawer; plain names for rule-approval figures. 6d: Settings saves inline (read-only while applying, no blocking
+  overlay); Account page redesigned (Profile, Appearance, Session); sign-in copy and hint fixed; Upload RFP wording and
+  per-file validation. Labels in sentence case.
+- [ ] Stage 7: QA and governance
 
 ---
 

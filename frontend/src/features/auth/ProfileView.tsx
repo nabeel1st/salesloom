@@ -1,97 +1,57 @@
-import {
-  FiUser,
-  FiMail,
-  FiCalendar,
-  FiLogOut,
-  FiMessageSquare,
-  FiKey,
-} from 'react-icons/fi';
+import { FiLogOut, FiMonitor, FiMoon, FiSun } from 'react-icons/fi';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme, type ThemePreference } from '../../context/ThemeContext';
+import { FactList } from '../../shared/ui/data';
+import { PageLayout, Section } from '../../shared/ui/layout/PageLayout';
+import { Badge, Button, SegmentedControl } from '../../shared/ui/primitives';
 
-interface ProfileViewProps {
-  onBackToChat: () => void;
-}
+const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; icon: typeof FiSun }> = [
+  { value: 'light', label: 'Light', icon: FiSun },
+  { value: 'dark', label: 'Dark', icon: FiMoon },
+  { value: 'system', label: 'System', icon: FiMonitor },
+];
 
-export function ProfileView({ onBackToChat }: ProfileViewProps) {
+/** Account: who you are, how the app looks for you, and signing out. */
+export function ProfileView() {
   const { user, logout } = useAuth();
-
+  const { preference, setPreference } = useTheme();
   if (!user) return null;
 
-  const initial = (user.name || user.email || 'U').slice(0, 1).toUpperCase();
-  const joinedDate = user.createdAt
-    ? new Date(user.createdAt).toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
-    : '—';
+  const initials = (user.name || user.email || 'U')
+    .split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+  const isAdmin = user.systemRole === 'admin';
+  const joined = user.createdAt
+    ? new Date(user.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+    : 'Not recorded';
 
   return (
-    <div className="profile-page-container">
-      <div className="profile-page-inner">
-        {/* Hero Header Card */}
-        <div className="profile-hero-card">
-          <div className="profile-hero-left">
-            <div className="profile-avatar-lg">{initial}</div>
-            <div className="profile-identity">
-              <div className="profile-name-row">
-                <h1>{user.name}</h1>
-              </div>
-              <p className="profile-email-line">
-                <FiMail size={13} />
-                <span>{user.email}</span>
-              </p>
-              <p className="profile-joined-line">
-                <FiCalendar size={12} />
-                <span>Member since {joinedDate}</span>
-              </p>
-            </div>
+    <PageLayout title="Account" width="narrow">
+      <Section card>
+        <div className="account-identity">
+          <span className="account-avatar" aria-hidden="true">{initials}</span>
+          <div className="account-identity-text">
+            <h2 className="account-name">{user.name}</h2>
+            <span className="account-email">{user.email}</span>
           </div>
-
-          <div className="profile-hero-actions">
-            <button type="button" className="profile-btn secondary" onClick={onBackToChat}>
-              <FiMessageSquare size={14} />
-              <span>Back to Chat</span>
-            </button>
-            <button type="button" className="profile-btn danger" onClick={logout}>
-              <FiLogOut size={14} />
-              <span>Sign Out</span>
-            </button>
-          </div>
+          <Badge tone={isAdmin ? 'accent' : 'neutral'} size="md">{isAdmin ? 'Administrator' : 'Member'}</Badge>
         </div>
+        <FactList columns={3} items={[
+          { label: 'Job title', value: user.role || 'Not set' },
+          { label: 'Member since', value: joined },
+          { label: 'Access', value: isAdmin ? 'Everything, including Company Knowledge' : 'Discovery, qualification and proposals' },
+          { label: 'Account ID', value: <code className="account-id">{user.id}</code>, wide: true },
+        ]} />
+      </Section>
 
-        {/* Account Information */}
-        <section className="profile-card">
-          <div className="profile-card-header">
-            <FiUser size={15} />
-            <h2>Account Information</h2>
-          </div>
+      <Section card title="Appearance" description="System follows your device's light or dark setting.">
+        <SegmentedControl label="Theme" value={preference} onChange={setPreference}
+          options={THEME_OPTIONS.map(({ value, label, icon: Icon }) => ({ value, label, icon: <Icon size={14} aria-hidden="true" /> }))} />
+      </Section>
 
-          <div className="profile-info-list">
-            <div className="profile-info-row">
-              <span className="profile-info-label">
-                <FiUser size={13} />
-                Full Name
-              </span>
-              <span className="profile-info-value">{user.name}</span>
-            </div>
-            <div className="profile-info-row">
-              <span className="profile-info-label">
-                <FiMail size={13} />
-                Work Email
-              </span>
-              <span className="profile-info-value">{user.email}</span>
-            </div>
-            <div className="profile-info-row">
-              <span className="profile-info-label">
-                <FiKey size={13} />
-                Account ID
-              </span>
-              <span className="profile-info-value mono">{user.id}</span>
-            </div>
-          </div>
-        </section>
-      </div>
-    </div>
+      <Section card title="Session" description="Sign out of RFP Bid Studio on this device. Running sweeps and proposals continue on the server."
+        actions={<Button icon={<FiLogOut size={14} />} onClick={() => void logout()}>Sign out</Button>}>
+        {null}
+      </Section>
+    </PageLayout>
   );
 }

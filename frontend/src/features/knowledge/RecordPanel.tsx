@@ -15,6 +15,7 @@ import { askConfirm } from '../../shared/ui/Dialog';
 import { Modal, ModalCard } from '../../shared/ui/Modal';
 import { KnowledgeForm, RecordPreview, missingRequired } from './KnowledgeForm';
 
+import { Button } from '../../shared/ui/primitives';
 /**
  * One record, in a wide dialog centred on the page: its sections on the left, status and proof files on the right.
  *  - A record opens as a clean preview (details in words) with Edit.
@@ -156,37 +157,29 @@ export function RecordPanel({ view, record, onClose, onSaved }: Props) {
     <>
       {mode === 'view' && record && !category.single && (
         record.archived ? (
-          <button type="button" className="wf-btn secondary" disabled={busy} onClick={() => void archive(false)}>
-            <FiRotateCcw size={13} /><span>Restore</span>
-          </button>
+          <Button icon={<FiRotateCcw size={13} />} disabled={busy} onClick={() => void archive(false)}>Restore</Button>
         ) : (
-          <button type="button" className="wf-btn secondary kn-danger-btn" disabled={busy} onClick={() => void archive(true)}>
-            <FiArchive size={13} /><span>Archive</span>
-          </button>
+          <Button variant="danger-secondary" icon={<FiArchive size={13} />} disabled={busy} onClick={() => void archive(true)}>Archive</Button>
         )
       )}
       {error && <span className="kn-foot-error" role="alert">{error}</span>}
       <span className="kn-grow" />
       {mode === 'view' && (
         <>
-          <button type="button" className="wf-btn secondary" onClick={onClose}>Close</button>
-          <button type="button" className="wf-btn primary" onClick={() => setMode('edit')}>
-            <FiEdit3 size={13} /><span>Edit</span>
-          </button>
+          <Button onClick={onClose}>Close</Button>
+          <Button variant="primary" icon={<FiEdit3 size={13} />} onClick={() => setMode('edit')}>Edit</Button>
         </>
       )}
       {mode === 'edit' && (
         <>
-          <button type="button" className="wf-btn secondary" disabled={busy} onClick={() => {
+          <Button disabled={busy} onClick={() => {
             if (isNew) { onClose(); return; }
             setValue({ ...record!.data }); setErrors({}); setError(''); setProof(null); setMode('view');
-          }}>Cancel</button>
-          <button type="button" className="wf-btn primary" disabled={busy} onClick={() => void save()}>
-            <FiSave size={13} /><span>{busy ? 'Saving…' : isNew ? 'Add' : 'Save changes'}</span>
-          </button>
+          }}>Cancel</Button>
+          <Button variant="primary" icon={<FiSave size={13} />} disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : isNew ? 'Add' : 'Save changes'}</Button>
         </>
       )}
-      {mode === 'start' && <button type="button" className="wf-btn secondary" onClick={onClose}>Cancel</button>}
+      {mode === 'start' && <Button onClick={onClose}>Cancel</Button>}
     </>
   );
 
@@ -215,9 +208,7 @@ export function RecordPanel({ view, record, onClose, onSaved }: Props) {
             <input type="file" disabled={reading} onChange={(e) => { const f = e.target.files?.[0]; if (f) void startFrom(f); }} />
           </label>
           {!isDocument && (
-            <button type="button" className="kn-link kn-start-manual" disabled={reading} onClick={() => setMode('edit')}>
-              Fill in manually instead
-            </button>
+            <Button variant="link" className="kn-start-manual" disabled={reading} onClick={() => setMode('edit')}>Fill in manually instead</Button>
           )}
         </div>
       )}
@@ -242,10 +233,8 @@ function ProofList({ record }: { record: LibraryRecord }) {
           <FiFileText size={13} className="kn-doc-icon" />
           <span className="kn-doc-title" title={doc.title}>{doc.title}</span>
           {doc.available ? (
-            <button type="button" className="kn-link" onClick={() => void openKnowledgeFile({ evidence: doc.evidence_id })
-              .catch((err) => toast.error(knowledgeErrorText(err)))}>
-              <FiExternalLink size={12} /> Open
-            </button>
+            <Button variant="link" icon={<FiExternalLink size={12} />} onClick={() => void openKnowledgeFile({ evidence: doc.evidence_id })
+              .catch((err) => toast.error(knowledgeErrorText(err)))}>Open</Button>
           ) : <span className="kn-faint" title="Listed in the company data but not on this server">Missing</span>}
         </li>
       ))}

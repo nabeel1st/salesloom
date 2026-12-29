@@ -3,6 +3,7 @@ import { downloadExport, fetchSection, type Overview } from '../../api/proposalA
 import { readableDate } from '../../shared/utils/formatting';
 import { syncDiagramImages } from './SolutionDiagrams';
 
+import { Button } from '../../shared/ui/primitives';
 /** Shared proposal helpers: the action callback type, error text, drawing pending figures before export, and the
  *  exported-files list. */
 
@@ -56,10 +57,7 @@ export function ExportFiles({ rfpId, overview, onError, hideMeta = false }: {
                 <span className="pp-file-name" title={f.file}>{f.file}</span>
                 <span className="pp-file-meta">{ext} · {fileSize(f.size_bytes)}</span>
               </div>
-              <button type="button" className="wf-btn secondary pp-file-download" aria-label={`Download ${f.file}`}
-                onClick={() => void downloadExport(rfpId, f.file).catch((err) => onError(errorText(err)))}>
-                <FiDownload size={13} /><span>Download</span>
-              </button>
+              <Button className="pp-file-download" icon={<FiDownload size={13} />} aria-label={`Download ${f.file}`} onClick={() => void downloadExport(rfpId, f.file).catch((err) => onError(errorText(err)))}>Download</Button>
             </li>
           );
         })}

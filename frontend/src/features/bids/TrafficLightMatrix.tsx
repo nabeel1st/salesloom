@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FiCheck, FiChevronDown, FiEdit3, FiPaperclip, FiRefreshCw } from 'react-icons/fi';
-import { Pagination, slicePage } from '../../shared/ui/Pagination';
+import { Pagination, slicePage } from '../../shared/ui/data';
 
 /** Requirements per page; "View all" shows every row in a scrolling list inside the same frame. */
 const REQ_PAGE_SIZE = 20;
 import type { GapResolutionInput, RfpSource } from '../../api/bidsApi';
 import { CitationsToggle, SourceCite, useShowCitations } from './SourceCite';
 
+import { Button, Checkbox, SegmentedControl, Select, Textarea } from '../../shared/ui/primitives';
 export type TrafficLightStatus = 'GREEN' | 'YELLOW' | 'RED';
 export type RequirementPriorityTag = 'MANDATORY' | 'DESIRABLE';
 /** ELIGIBILITY = a pass/fail gate (decides GO / NO-GO), SCOPE = a mandatory technical or service requirement. */
@@ -182,8 +183,12 @@ export function TrafficLightMatrix({
   return (
     <div className="wf-matrix-wrap">
       <div className="wf-matrix-filters">
-        <div className="tlm-seg" role="group" aria-label="Filter requirements by status">
-          {(
+        <SegmentedControl
+          label="Filter requirements by status"
+          size="sm"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={(
             [
               ['ALL', 'All', counts.ALL, 'all'],
               ['BLOCKER', 'Blockers', counts.BLOCKER, 'blocker'],
@@ -191,36 +196,29 @@ export function TrafficLightMatrix({
               ['YELLOW', STATUS_WORD.YELLOW, counts.YELLOW, 'yellow'],
               ['GREEN', STATUS_WORD.GREEN, counts.GREEN, 'green'],
             ] as const
-          ).filter(([key, , count]) => key !== 'BLOCKER' || count > 0).map(([key, label, count, tone]) => (
-            <button
-              key={key}
-              type="button"
-              className={`tlm-seg-btn ${statusFilter === key ? 'active' : ''}`}
-              aria-pressed={statusFilter === key}
-              onClick={() => setStatusFilter(key)}
-            >
-              {tone !== 'all' && <span className={`tlm-dot ${tone}`} aria-hidden="true" />}
-              <span>{label}</span>
-              <span className="tlm-seg-num">{count}</span>
-            </button>
-          ))}
-        </div>
+          ).filter(([key, , count]) => key !== 'BLOCKER' || count > 0).map(([key, label, count, tone]) => ({
+            value: key,
+            label,
+            count,
+            icon: tone !== 'all' ? <span className={`tlm-dot ${tone}`} aria-hidden="true" /> : undefined,
+          }))}
+        />
 
         <div className="tlm-tools">
           <CitationsToggle />
           {categories.length > 1 && (
-            <select
-              className="wf-mini-select"
+            <Select
+              size="sm"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
               aria-label="Filter by category"
             >
               <option value="ALL">All categories ({counts.ALL})</option>
               {categories.map(([name, count]) => <option key={name} value={name}>{name} ({count})</option>)}
-            </select>
+            </Select>
           )}
-          <select
-            className="wf-mini-select"
+          <Select
+            size="sm"
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value as 'ALL' | RequirementLevel)}
             aria-label="Filter by level"
@@ -229,25 +227,14 @@ export function TrafficLightMatrix({
             <option value="ELIGIBILITY">Eligibility gates ({counts.ELIGIBILITY})</option>
             <option value="SCOPE">Mandatory scope ({counts.SCOPE})</option>
             <option value="DESIRABLE">Desirable ({counts.DESIRABLE})</option>
-          </select>
+          </Select>
 
           {onRecheckWithQwen && (
-            <button
-              type="button"
-              className="wf-btn primary sm"
-              disabled={isBusy}
-              onClick={onRecheckWithQwen}
-              title="Re-evaluate saved gap responses & proofs against company knowledge and regenerate Overview & Gaps"
-            >
-              <FiRefreshCw size={12} className={isBusy ? 'spin-icon' : ''} />
-              <span>
-                {isBusy
+            <Button variant="primary" size="sm" icon={<FiRefreshCw size={12} />} loading={isBusy} disabled={isBusy} onClick={onRecheckWithQwen} title="Re-evaluate saved gap responses & proofs against company knowledge and regenerate Overview & Gaps">{isBusy
                   ? 'Re-assessing…'
                   : resolvedCount + evidenceCount > 0
                     ? `Re-assess (${resolvedCount + evidenceCount})`
-                    : 'Re-assess'}
-              </span>
-            </button>
+                    : 'Re-assess'}</Button>
           )}
         </div>
       </div>
@@ -300,7 +287,7 @@ export function TrafficLightMatrix({
                         </span>
                         <p>{savedResolution.response_text}</p>
                         {onSaveGapResolution && (
-                          <button type="button" className="tlm-link" onClick={() => openEditor(item)}>Edit</button>
+                          <Button variant="link" onClick={() => openEditor(item)}>Edit</Button>
                         )}
                       </div>
                     )}
@@ -327,18 +314,16 @@ export function TrafficLightMatrix({
                           </button>
                         )}
                         {onUploadEvidence && (
-                          <button type="button" className="tlm-icon-btn" onClick={() => fileInputRefs.current[item.req_id]?.click()}>
-                            <FiPaperclip size={13} aria-hidden="true" />
-                            <span>Attach proof</span>
-                          </button>
+                          <Button variant="ghost" size="sm" icon={<FiPaperclip size={13} aria-hidden="true" />} onClick={() => fileInputRefs.current[item.req_id]?.click()}>Attach proof</Button>
                         )}
                       </div>
                     )}
 
                     {isEditing && onSaveGapResolution && (
                       <div className="tlm-composer">
-                        <textarea
+                        <Textarea
                           autoFocus
+                          aria-label="Response to this requirement"
                           rows={3}
                           placeholder="How we meet this: a capability, certificate, reference project or clarification"
                           value={draftText}
@@ -349,21 +334,14 @@ export function TrafficLightMatrix({
                           }}
                         />
                         <div className="tlm-composer-bar">
-                          <label className="tlm-check">
-                            <input type="checkbox" checked={suggestUpdate} onChange={(e) => setSuggestUpdate(e.target.checked)} />
-                            <span>Suggest as a company knowledge update</span>
-                          </label>
+                          <Checkbox label="Suggest as a company knowledge update" checked={suggestUpdate}
+                            onChange={(e) => setSuggestUpdate(e.target.checked)} />
                           {onUploadEvidence && (
-                            <button type="button" className="tlm-icon-btn" onClick={() => fileInputRefs.current[item.req_id]?.click()}>
-                              <FiPaperclip size={13} aria-hidden="true" />
-                              <span>Attach proof</span>
-                            </button>
+                            <Button variant="ghost" size="sm" icon={<FiPaperclip size={13} aria-hidden="true" />} onClick={() => fileInputRefs.current[item.req_id]?.click()}>Attach proof</Button>
                           )}
                           <span className="tlm-composer-spacer" />
-                          <button type="button" className="tlm-btn ghost" onClick={() => setEditingReqId(null)}>Cancel</button>
-                          <button type="button" className="tlm-btn primary" disabled={!draftText.trim()} onClick={() => handleSaveInline(item)}>
-                            Save
-                          </button>
+                          <Button variant="ghost" size="sm" onClick={() => setEditingReqId(null)}>Cancel</Button>
+                          <Button variant="primary" size="sm" disabled={!draftText.trim()} onClick={() => handleSaveInline(item)}>Save</Button>
                         </div>
                       </div>
                     )}
@@ -387,9 +365,7 @@ export function TrafficLightMatrix({
       {filtered.length > REQ_PAGE_SIZE && (
         <div className="tlm-viewall">
           {showAll && <span>All {filtered.length} requirements</span>}
-          <button type="button" className="tlm-viewall-btn" onClick={() => setShowAll((v) => !v)}>
-            {showAll ? 'Show pages' : `View all ${filtered.length}`}
-          </button>
+          <Button size="sm" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show pages' : `View all ${filtered.length}`}</Button>
         </div>
       )}
     </div>

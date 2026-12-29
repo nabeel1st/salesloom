@@ -1,16 +1,11 @@
 /* ErrorBoundary.tsx: the message shown in place of a view that failed. */
 .eb { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 520px; margin: 56px auto; padding: 28px 24px;
-  text-align: center; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg, 12px); background: var(--bg-card); }
+  text-align: center; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
 .eb-full { margin: 18vh auto; }
-.eb-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px;
+.eb-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: var(--radius-md);
   background: var(--warning-bg); color: var(--warning); }
-.eb-title { font-size: 15px; color: var(--text-primary); }
-.eb-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
-.eb-detail { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; border-radius: 6px;
-  background: var(--bg-subtle); font-size: 11.5px; color: var(--text-muted); }
+.eb-title { font-size: var(--fs-lg); color: var(--text-primary); }
+.eb-text { margin: 0; font-size: var(--fs-sm); line-height: var(--lh-normal); color: var(--text-secondary); }
+.eb-detail { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); font-size: var(--fs-xs); color: var(--text-muted); }
 .eb-actions { display: flex; gap: 8px; margin-top: 6px; }
-.eb-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--border-strong); background: var(--bg-card); font: inherit; font-size: 13px; font-weight: 600;
-  color: var(--text-primary); cursor: pointer; }
-.eb-btn:hover { background: var(--bg-card-hover); }
-.eb-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }

@@ -2,6 +2,7 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { FiChevronDown, FiPlus, FiSearch, FiTrash2, FiX } from 'react-icons/fi';
 import type { FormField, FormSpec } from '../../api/knowledgeApi';
 
+import { Button, IconButton, Input, Select, Switch, Textarea } from '../../shared/ui/primitives';
 /**
  * The record form and its read-only preview, both drawn from the server's form spec (engines/knowledge/forms.py):
  * plain labels, a help line, sections, and one input per kind: dates (a month is enough), amounts, yes/no switches,
@@ -195,14 +196,10 @@ function Field({ field, value, errors, onChange }: { field: FormField; value: Va
 
   if (field.kind === 'switch') {
     return (
-      <label className={`kn-field kn-switch-field ${error ? 'has-error' : ''}`}>
-        <span className="kn-switch">
-          <input type="checkbox" checked={Boolean(raw)} onChange={(e) => onChange(e.target.checked)} />
-          <span className="kn-switch-track" aria-hidden="true" />
-        </span>
-        <span className="kn-switch-text">{label}{help}</span>
+      <div className={`kn-field kn-switch-field ${error ? 'has-error' : ''}`}>
+        <Switch label={label} description={help} checked={Boolean(raw)} onChange={(e) => onChange(e.target.checked)} />
         {err}
-      </label>
+      </div>
     );
   }
   if (field.kind === 'sharing') {
@@ -229,16 +226,16 @@ function Field({ field, value, errors, onChange }: { field: FormField; value: Va
   switch (field.kind) {
     case 'choice':
       input = (
-        <select className="kn-input" value={raw == null ? '' : String(raw)}
+        <Select value={raw == null ? '' : String(raw)}
           onChange={(e) => onChange(e.target.value === '' ? null : optionsOf(field).find((o) => String(o.value) === e.target.value)?.value)}>
           <option value="">{field.required ? 'Choose…' : '—'}</option>
           {optionsOf(field).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
-        </select>
+        </Select>
       );
       break;
     case 'number':
       input = (
-        <input className="kn-input" type="number" inputMode="decimal" step={field.integer ? 1 : 'any'}
+        <Input type="number" inputMode="decimal" step={field.integer ? 1 : 'any'}
           value={raw == null ? '' : String(raw)}
           onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))} />
       );
@@ -249,7 +246,7 @@ function Field({ field, value, errors, onChange }: { field: FormField; value: Va
     case 'currency':
       input = (
         <>
-          <input className="kn-input kn-input-short" list={`cur-${field.path}`} maxLength={3} placeholder="PKR"
+          <Input className="kn-input-short" list={`cur-${field.path}`} maxLength={3} placeholder="PKR"
             value={raw == null ? '' : String(raw)} onChange={(e) => onChange(e.target.value.toUpperCase() || null)} />
           <datalist id={`cur-${field.path}`}>{optionsOf(field).map((o) => <option key={String(o.value)} value={String(o.value)} />)}</datalist>
         </>
@@ -268,10 +265,10 @@ function Field({ field, value, errors, onChange }: { field: FormField; value: Va
       input = <GroupInput field={field} value={(raw as Value | null) || null} onChange={onChange} />;
       break;
     case 'longtext':
-      input = <textarea className="kn-input" rows={3} value={raw == null ? '' : String(raw)} onChange={(e) => onChange(e.target.value || null)} />;
+      input = <Textarea rows={3} value={raw == null ? '' : String(raw)} onChange={(e) => onChange(e.target.value || null)} />;
       break;
     default:
-      input = <input className="kn-input" value={raw == null ? '' : String(raw)} onChange={(e) => onChange(e.target.value || null)} />;
+      input = <Input value={raw == null ? '' : String(raw)} onChange={(e) => onChange(e.target.value || null)} />;
   }
   // a <label> focuses its single input; composite inputs (several controls) sit in a plain block instead
   const Wrapper = ['tags', 'links', 'rows', 'group'].includes(field.kind) ? 'div' : 'label';
@@ -291,17 +288,15 @@ function DateInput({ value, onChange }: { value: string; onChange: (v: string | 
   return (
     <span className="kn-date">
       {monthOnly ? (
-        <input className="kn-input" type="month" value={value.slice(0, 7)} onChange={(e) => onChange(e.target.value || null)} />
+        <Input type="month" value={value.slice(0, 7)} onChange={(e) => onChange(e.target.value || null)} />
       ) : (
-        <input className="kn-input" type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
+        <Input type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
           onChange={(e) => onChange(e.target.value || null)} />
       )}
-      <button type="button" className="kn-link kn-date-toggle" onClick={() => {
+      <Button variant="link" className="kn-date-toggle" onClick={() => {
         setMonthOnly((m) => !m);
         if (!monthOnly && value) onChange(value.slice(0, 7));
-      }}>
-        {monthOnly ? 'Exact date' : 'Month only'}
-      </button>
+      }}>{monthOnly ? 'Exact date' : 'Month only'}</Button>
     </span>
   );
 }
@@ -385,13 +380,12 @@ function RowsInput({ field, value, onChange }: { field: FormField; value: Value[
                 onChange={(v) => onChange(value.map((r, j) => (j === i ? { ...r, [key(f)]: v } : r)))} />
             ))}
           </span>
-          <button type="button" className="kn-icon-btn" aria-label={`Remove this ${field.item || 'item'}`}
-            onClick={() => onChange(value.filter((_, j) => j !== i))}><FiTrash2 size={13} /></button>
+          <IconButton label={`Remove this ${field.item || 'item'}`} icon={<FiTrash2 size={13} />} onClick={() => onChange(value.filter((_, j) => j !== i))} />
         </span>
       ))}
-      <button type="button" className="kn-add-row" onClick={() => onChange([...value, {}])}>
-        <FiPlus size={13} /> Add {field.item || 'item'}
-      </button>
+      <Button variant="ghost" size="sm" className="kn-add-row" icon={<FiPlus size={13} />} onClick={() => onChange([...value, {}])}>
+        Add {field.item || 'item'}
+      </Button>
     </span>
   );
 }

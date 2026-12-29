@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { FiAlertTriangle, FiRefreshCw } from 'react-icons/fi';
+import { FiRefreshCw, FiTerminal } from 'react-icons/fi';
+import { GatewayLogsDrawer } from './GatewayLogsDrawer';
 import { toast } from '../../shared/ui/Toast';
-import { PageHeader } from '../../shared/ui/PageHeader';
 import type { FullSettingsPayload } from './settings.types';
 import {
   fetchModelSettings,
@@ -16,6 +15,9 @@ import { GlobalModelSection } from './GlobalModelSection';
 import { WebSearchSection } from './WebSearchSection';
 import { AgentOverridesSection, type AgentLocalState } from './AgentOverridesSection';
 
+import { Button } from '../../shared/ui/primitives';
+import { Alert, LoadingState } from '../../shared/ui/feedback';
+import { PageLayout } from '../../shared/ui/layout/PageLayout';
 export function SettingsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +42,7 @@ export function SettingsView() {
   const [agentStates, setAgentStates] = useState<Record<string, AgentLocalState>>({});
   const [showAgentKeys, setShowAgentKeys] = useState<Record<string, boolean>>({});
   const [savingElapsedSec, setSavingElapsedSec] = useState(0);
+  const [logsOpen, setLogsOpen] = useState(false);
 
   const loadAllSettings = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -201,25 +204,14 @@ export function SettingsView() {
     const interval = window.setInterval(() => {
       setSavingElapsedSec(Math.floor((Date.now() - start) / 1000));
     }, 1000);
-    const blockEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener('keydown', blockEscape, true);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener('keydown', blockEscape, true);
-    };
+    return () => window.clearInterval(interval);
   }, [isSavingAny]);
 
   if (loading) {
     return (
-      <div className="settings-view-container" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <FiRefreshCw size={28} style={{ color: 'var(--accent-text)', animation: 'spin 0.8s linear infinite' }} />
-        <p style={{ marginTop: 12, color: 'var(--text-muted)', fontSize: 14 }}>Loading workspace settings…</p>
-      </div>
+      <PageLayout title="Settings">
+        <LoadingState label="Loading settings" />
+      </PageLayout>
     );
   }
 
@@ -227,31 +219,24 @@ export function SettingsView() {
   const providersList = Object.values(settings?.providers || {});
 
   return (
-    <div className="settings-view-container">
-      <PageHeader
-        title="Settings"
-        subtitle="Models, API keys and web search used by the bid agents"
-      />
+    <PageLayout title="Settings" subtitle="Models, API keys and web search used by the bid agents">
 
       {error && (
-        <div className="settings-alert error" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FiAlertTriangle size={15} />
-            <span>{error}</span>
-          </div>
-          <button
-            type="button"
-            className="settings-btn settings-btn-secondary"
-            onClick={() => loadAllSettings()}
-            style={{ height: 28, padding: '0 10px', fontSize: 12 }}
-          >
-            <FiRefreshCw size={12} />
-            <span>Retry</span>
-          </button>
-        </div>
+        <Alert tone="danger" title="Settings could not be loaded"
+          action={<Button size="sm" icon={<FiRefreshCw size={12} />} onClick={() => loadAllSettings()}>Retry</Button>}>
+          {error}
+        </Alert>
       )}
 
-        <div className="settings-tab-content">
+        {isSavingAny && (
+          <Alert tone="info" title={isSavingGlobal ? 'Applying the global model settings…' : `Applying the settings for ${savingAgentName || 'the agent'}…`}>
+            The gateway reloads with the new configuration{savingElapsedSec > 0 ? ` (${savingElapsedSec}s)` : ''}.
+            Settings are read-only until it finishes.
+          </Alert>
+        )}
+
+        {/* read-only while a save reloads the gateway, so two saves cannot overlap */}
+        <div className="settings-tab-content" inert={isSavingAny} aria-busy={isSavingAny || undefined}>
           <GlobalModelSection
             globalProvider={globalProvider}
             globalPrimaryModel={globalPrimaryModel}
@@ -303,38 +288,21 @@ export function SettingsView() {
             }
             onSaveAgent={(agentId) => void handleSaveAgent(agentId)}
           />
+
+          <section className="settings-card" aria-labelledby="settings-diagnostics-title">
+            <h3 id="settings-diagnostics-title" className="settings-card-title">Diagnostics</h3>
+            <p className="settings-card-desc">
+              Live model calls, agent events and gateway health, for troubleshooting.
+            </p>
+            <div className="settings-actions-bar">
+              <Button icon={<FiTerminal size={13} />} onClick={() => setLogsOpen(true)}>Open live logs</Button>
+            </div>
+          </section>
         </div>
 
+      <GatewayLogsDrawer isOpen={logsOpen} onClose={() => setLogsOpen(false)} />
 
-      {isSavingAny &&
-        createPortal(
-          <div
-            className="settings-saving-modal-backdrop"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="settings-saving-modal-title"
-          >
-            <div className="settings-saving-modal-card">
-              <div className="settings-saving-spinner-wrap">
-                <FiRefreshCw size={26} className="settings-saving-spinner" />
-              </div>
-              <h3 id="settings-saving-modal-title" className="settings-saving-modal-title">
-                {isSavingGlobal
-                  ? 'Saving Global Settings…'
-                  : `Saving ${savingAgentName || 'Agent'} Settings…`}
-              </h3>
-              <p className="settings-saving-modal-desc">
-                Applying your configuration and waiting for live reload. Please wait — this dialog will close automatically once applied.
-              </p>
-              {savingElapsedSec > 0 && (
-                <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
-                  {savingElapsedSec}s elapsed…
-                </span>
-              )}
-            </div>
-          </div>,
-          document.body
-        )}
-    </div>
+
+    </PageLayout>
   );
 }

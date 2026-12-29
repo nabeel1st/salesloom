@@ -1,34 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  FiArchive,
-  FiArrowDown,
-  FiArrowUp,
-  FiCalendar,
-  FiCheck,
-  FiCheckCircle,
-  FiChevronRight,
-  FiClock,
-  FiCompass,
-  FiDatabase,
-  FiDownload,
-  FiExternalLink,
-  FiEye,
-  FiFileText,
-  FiGlobe,
-  FiHome,
-  FiLayers,
-  FiLock,
-  FiPlay,
-  FiPlus,
-  FiRefreshCw,
-  FiSearch,
-  FiShield,
-  FiSliders,
-  FiSquare,
-  FiTrash2,
-  FiTrendingUp,
-  FiX,
-} from 'react-icons/fi';
+import { FiArrowDown, FiArrowUp, FiCalendar, FiCheck, FiChevronRight, FiClock, FiCompass, FiDownload, FiExternalLink, FiFileText, FiGlobe, FiHome, FiLayers, FiLock, FiPlay, FiPlus, FiRefreshCw, FiShield, FiSliders, FiSquare, FiTrash2, FiX } from 'react-icons/fi';
 import { SweepMonitor } from './SweepMonitor';
 import {
   approveProposal,
@@ -63,13 +34,26 @@ import {
   type SweepTimeWindow,
 } from '../../api/discoveryApi';
 import { Modal, ModalCard, ModalFacts } from '../../shared/ui/Modal';
-import { PageHeader } from '../../shared/ui/PageHeader';
-import { StatCard } from '../../shared/ui/StatCard';
-import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
+import { Card, CardLink, DEFAULT_PAGE_SIZE, FilterBar, Pagination, Panel, SearchField, StatFilter, StatFilterGroup, Table, slicePage } from '../../shared/ui/data';
 
+import { Button, Checkbox, Field, IconButton, Input, Select, Switch, Tabs, VerdictBadge } from '../../shared/ui/primitives';
+import { Menu } from '../../shared/ui/overlays/Menu';
+import { Alert, EmptyState, LoadingState } from '../../shared/ui/feedback';
+import { askConfirm } from '../../shared/ui/Dialog';
+import { toast } from '../../shared/ui/Toast';
+import { useUrlState } from '../../shared/ui/hooks/useUrlState';
+import { PageLayout } from '../../shared/ui/layout/PageLayout';
+import { Drawer } from '../../shared/ui/overlays/Drawer';
 type DiscoveryTab = 'triage' | 'portals' | 'governance';
 
+const BUCKETS: readonly DiscoveryBucket[] = ['all', 'shortlist', 'strong_fit', 'moderate_fit', 'low_fit', 'in_domain', 'manual_review', 'promoted', 'archives', 'duplicates', 'ignored'];
+const TIMEFRAMES: readonly DiscoveryTimeframe[] = ['all', 'latest_sweep', 'today', 'week'];
+const SORTS: readonly DiscoverySort[] = ['newest', 'deadline', 'fit', 'title'];
+
 interface DiscoveryViewProps {
+  /** Portals page: which tab the URL shows. */
+  portalView?: 'portals' | 'governance';
+  onPortalViewChange?: (view: 'portals' | 'governance') => void;
   mode?: 'discovery' | 'portals';
   onOpenBid: (rfpId: string, page?: 'workflow' | 'chat') => void;
   onBidsUpdated: () => void;
@@ -221,7 +205,9 @@ function getCardMatchMeta(tender: DiscoveredTender): {
   };
 }
 
-export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, onNotify }: DiscoveryViewProps) {
+export function DiscoveryView({ mode = 'discovery', portalView = 'portals', onPortalViewChange, onOpenBid, onBidsUpdated, onNotify }: DiscoveryViewProps) {
+  // the result of something the person just did is a toast; the bell is for background events (sweep or qualification done)
+  const notifyAction = (n: { title: string; message: string }) => toast.success(n.message, n.title);
   const [overview, setOverview] = useState<DiscoveryOverview | null>(null);
   const [tenders, setTenders] = useState<DiscoveredTender[]>([]);
   const [totalFiltered, setTotalFiltered] = useState(0);
@@ -232,21 +218,20 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   const [runsPage, setRunsPage] = useState(1);
 
   const [error, setError] = useState<string | null>(null);
-  const [cleanMenuOpen, setCleanMenuOpen] = useState(false);
-  const cleanMenuRef = useRef<HTMLDivElement>(null);
   const [isCleaning, setIsCleaning] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<DiscoveryTab>(mode === 'portals' ? 'portals' : 'triage');
-
-  useEffect(() => {
-    setActiveTab(mode === 'portals' ? 'portals' : 'triage');
-  }, [mode]);
-  const [bucket, setBucket] = useState<DiscoveryBucket>('shortlist');
-  const [portalFilter, setPortalFilter] = useState<string>('');
-  const [timeframe, setTimeframe] = useState<DiscoveryTimeframe>('all');
-  const [sortBy, setSortBy] = useState<DiscoverySort>('fit');
-  const [sortOrder, setSortOrder] = useState<DiscoverySortOrder>('desc');
-  const [searchInput, setSearchInput] = useState<string>('');
+  // the Portals page's tab follows the URL (/portals, /portals/rules); Tender Discovery has one view
+  const activeTab: DiscoveryTab = mode === 'portals' ? portalView : 'triage';
+  const setActiveTab = (next: DiscoveryTab) => {
+    if (mode === 'portals' && next !== 'triage') onPortalViewChange?.(next);
+  };
+  // filters, sort and search live in the URL (?status=…&portal=…&posted=…&sort=…&order=…&q=…)
+  const [bucket, setBucket] = useUrlState<DiscoveryBucket>('status', 'shortlist', BUCKETS);
+  const [portalFilter, setPortalFilter] = useUrlState<string>('portal', '');
+  const [timeframe, setTimeframe] = useUrlState<DiscoveryTimeframe>('posted', 'all', TIMEFRAMES);
+  const [sortBy, setSortBy] = useUrlState<DiscoverySort>('sort', 'fit', SORTS);
+  const [sortOrder, setSortOrder] = useUrlState<DiscoverySortOrder>('order', 'desc', ['asc', 'desc']);
+  const [searchInput, setSearchInput] = useUrlState<string>('q', '');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const dedupTitles = true;
   const [isRetentionBusy, setIsRetentionBusy] = useState(false);
@@ -270,7 +255,6 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   const [sweepSeenRunning, setSweepSeenRunning] = useState(false);
   const [tickNow, setTickNow] = useState<number>(() => Date.now());
   const [busyAction, setBusyAction] = useState<Record<string, string>>({});
-  const [confirmDeletePortalId, setConfirmDeletePortalId] = useState<string | null>(null);
 
   // Add Portal Form
   const [showAddPortal, setShowAddPortal] = useState(false);
@@ -365,25 +349,37 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   }, [loadGovernance]);
 
   const handleProposalAction = async (proposal: ChangeProposalItem, action: 'approve' | 'reject' | 'rollback') => {
+    if (action === 'rollback' && !(await askConfirm({
+      title: 'Roll back this rule?',
+      message: <p>The extraction rule for <strong>{proposal.target_id}</strong> goes back to its previous version. Sweeps use the older rule from now on.</p>,
+      confirmLabel: 'Roll back rule',
+      tone: 'danger',
+    }))) return;
+    if (action === 'reject' && !(await askConfirm({
+      title: 'Reject this rule change?',
+      message: <p>The proposed change for <strong>{proposal.target_id}</strong> is discarded; the current rule stays as it is.</p>,
+      confirmLabel: 'Reject change',
+      tone: 'danger',
+    }))) return;
     setProposalBusyId(proposal.proposal_id);
     setError(null);
     setGovError(null);
     try {
       if (action === 'approve') {
         await approveProposal(proposal.proposal_id);
-        onNotify?.({
+        notifyAction({
           title: 'Rule Approved',
           message: `Approved recipe v${proposal.after?.version ?? ''} for ${proposal.target_id}.`,
         });
       } else if (action === 'rollback') {
         await rollbackProposal(proposal.proposal_id, 'Rolled back in operator governance view');
-        onNotify?.({
+        notifyAction({
           title: 'Rule Rolled Back',
           message: `Rolled back ${proposal.target_id} to prior recipe version.`,
         });
       } else {
         await rejectProposal(proposal.proposal_id, 'Rejected in operator governance view');
-        onNotify?.({
+        notifyAction({
           title: 'Rule Rejected',
           message: `Rejected recipe proposal ${proposal.proposal_id}.`,
         });
@@ -408,21 +404,14 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   };
 
   useEffect(() => {
-    if (!showSweepSetup && !cleanMenuOpen && !inspectedKey) return;
+    if (!showSweepSetup) return;
     const onDocClick = (e: MouseEvent) => {
       if (showSweepSetup && sweepPopoverRef.current && !sweepPopoverRef.current.contains(e.target as Node)) {
         setShowSweepSetup(false);
       }
-      if (cleanMenuOpen && cleanMenuRef.current && !cleanMenuRef.current.contains(e.target as Node)) {
-        setCleanMenuOpen(false);
-      }
     };
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowSweepSetup(false);
-        setCleanMenuOpen(false);
-        setInspectedKey(null);
-      }
+      if (e.key === 'Escape') setShowSweepSetup(false); // the tender dialog handles its own Escape
     };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onEsc);
@@ -430,7 +419,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onEsc);
     };
-  }, [showSweepSetup, cleanMenuOpen, inspectedKey]);
+  }, [showSweepSetup]);
 
   // Reload cleanly from page 1 when server-side bucket / portal / timeframe / sort / search changes
   useEffect(() => {
@@ -684,6 +673,18 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
 
   const handleTriageAction = async (keys: string[], action: 'approve_in_domain' | 'dismiss' | 'restore' | 'delete') => {
     if (keys.length === 0) return;
+    if (action === 'delete') {
+      const one = keys.length === 1 ? tenders.find((t) => t.dedup_key === keys[0]) : undefined;
+      if (!(await askConfirm({
+        title: keys.length === 1 ? 'Delete this tender?' : `Delete ${keys.length} tenders?`,
+        message: <p>
+          {one ? <><strong>{one.title}</strong> is removed from Tender Discovery, </> : 'They are removed from Tender Discovery, '}
+          with its saved documents. This can't be undone; a later sweep may index it again.
+        </p>,
+        confirmLabel: keys.length === 1 ? 'Delete tender' : `Delete ${keys.length} tenders`,
+        tone: 'danger',
+      }))) return;
+    }
     setError(null);
     try {
       const res = await batchTriageTenders(keys, action);
@@ -696,8 +697,8 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
           message: `Approved ${res.updated_count} tender(s) to In-Domain.`,
         },
         dismiss: {
-          title: 'Moved To Out of Domain',
-          message: `Moved ${res.updated_count} tender(s) to Out of Domain.`,
+          title: 'Marked out of domain',
+          message: `${res.updated_count} tender(s) marked out of domain.`,
         },
         restore: {
           title: 'Restored To Review',
@@ -708,7 +709,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
           message: `Removed ${res.updated_count} tender(s) from discovery.`,
         },
       };
-      onNotify?.(labelMap[action]);
+      notifyAction(labelMap[action]);
       await loadOverview('silent', 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Triage update failed.');
@@ -716,7 +717,17 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   };
 
   const handleCleanup = async (scope: 'expired_deadline' | 'out_of_domain' | 'expired_and_ignored') => {
-    setCleanMenuOpen(false);
+    const what = {
+      expired_deadline: 'every tender past its deadline that was not qualified',
+      out_of_domain: 'every tender marked Ignored or Out of Domain',
+      expired_and_ignored: 'every tender past its deadline that was not qualified, and every tender marked Ignored or Out of Domain',
+    }[scope];
+    if (!(await askConfirm({
+      title: 'Clean up tenders?',
+      message: <p>This permanently deletes {what}. Qualified tenders are kept. This can't be undone.</p>,
+      confirmLabel: 'Delete tenders',
+      tone: 'danger',
+    }))) return;
     setIsCleaning(true);
     setError(null);
     try {
@@ -727,7 +738,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
           : scope === 'out_of_domain'
             ? 'out-of-domain'
             : 'expired and out-of-domain';
-      onNotify?.({
+      notifyAction({
         title: 'Cleanup Complete',
         message: `Removed ${res.deleted_count} ${scopeLabel} tender(s).`,
       });
@@ -744,7 +755,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
     setError(null);
     try {
       const res = await downloadTenderAttachments(tender.dedup_key);
-      onNotify?.({
+      notifyAction({
         title: res.downloaded_count > 0 ? 'Documents Downloaded' : 'No Direct Files Found',
         message:
           res.downloaded_count > 0
@@ -811,11 +822,17 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   };
 
   const handleRetentionDecision = async (action: 'delete' | 'keep_another_month') => {
+    if (action === 'delete' && !(await askConfirm({
+      title: `Delete ${formatNumber(retentionAlert?.expired_count || 0)} older tenders?`,
+      message: <p>Tenders indexed more than {retentionAlert?.cutoff_days} days ago that were not qualified are permanently deleted. This can't be undone.</p>,
+      confirmLabel: 'Delete older tenders',
+      tone: 'danger',
+    }))) return;
     setIsRetentionBusy(true);
     setError(null);
     try {
       const res = await applyDiscoveryRetention(action);
-      onNotify?.({
+      notifyAction({
         title: action === 'delete' ? 'Retention Cleanup Done' : 'Retention Snoozed',
         message:
           action === 'delete'
@@ -850,7 +867,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
       setNewPortalLabel('');
       setNewPortalUrl('');
       setShowAddPortal(false);
-      onNotify?.({
+      notifyAction({
         title: 'Portal Added',
         message: 'Procurement portal added and enabled.',
       });
@@ -881,10 +898,16 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   };
 
   const handleDeletePortal = async (portalId: string) => {
+    const label = sources.find((s) => s.portal_id === portalId)?.label || portalId;
+    if (!(await askConfirm({
+      title: 'Remove this portal?',
+      message: <p><strong>{label}</strong> is no longer swept. Tenders already found from it are kept.</p>,
+      confirmLabel: 'Remove portal',
+      tone: 'danger',
+    }))) return;
     try {
       await deletePortalSource(portalId);
-      setConfirmDeletePortalId(null);
-      onNotify?.({
+      notifyAction({
         title: 'Portal Removed',
         message: `Removed portal '${portalId}'.`,
       });
@@ -909,83 +932,46 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
   const liveEvents = crawlJob?.progress?.live_events || [];
 
   return (
-    <div className="disc-wb-shell">
-      <div className="disc-wb-body">
-        <div className="disc-wb-inner">
-          <PageHeader
+    <PageLayout
+            width="wide"
             title={mode === 'portals' ? 'Procurement Portals' : 'Tender Discovery'}
             actions={
               mode === 'portals' ? (
                 <>
-                  <button
-                    type="button"
-                    className="disc-icon-only"
-                    onClick={() => void loadOverview('refresh', 0)}
-                    disabled={isRefreshing || isLoading}
-                    title="Refresh Portals"
-                    aria-label="Refresh Portals"
-                  >
-                    <FiRefreshCw size={15} className={isRefreshing ? 'spin-icon' : ''} />
-                  </button>
-                  <button
-                    type="button"
-                    className="disc-btn primary"
-                    onClick={() => {
+                  <IconButton label="Refresh Portals" icon={<FiRefreshCw size={15} />} loading={isRefreshing} variant="secondary" onClick={() => void loadOverview('refresh', 0)} disabled={isRefreshing || isLoading} />
+                  <Button variant="primary" icon={<FiPlus size={14} />} onClick={() => {
                       setActiveTab('portals');
-                      setShowAddPortal((v) => !v);
-                    }}
-                  >
-                    <FiPlus size={14} />
-                    <span>{showAddPortal ? 'Close Form' : 'Add Portal'}</span>
-                  </button>
+                      setShowAddPortal(true);
+                    }}>Add portal</Button>
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    className="disc-icon-only"
-                    onClick={() => void loadOverview('refresh', 0)}
-                    disabled={isRefreshing || isLoading}
-                    title="Refresh Queue"
-                    aria-label="Refresh Queue"
-                  >
-                    <FiRefreshCw size={15} className={isRefreshing ? 'spin-icon' : ''} />
-                  </button>
+                  <IconButton label="Refresh Queue" icon={<FiRefreshCw size={15} />} loading={isRefreshing} variant="secondary" onClick={() => void loadOverview('refresh', 0)} disabled={isRefreshing || isLoading} />
 
                   <div className="disc-sweep-anchor" ref={sweepPopoverRef}>
-                    <button
-                      type="button"
-                      className={`disc-btn secondary ${showSweepSetup ? 'active' : ''}`}
-                      onClick={() => setShowSweepSetup((v) => !v)}
-                      aria-expanded={showSweepSetup}
-                      aria-haspopup="dialog"
-                    >
-                      <FiSliders size={14} />
-                      <span>Sweep Settings</span>
-                    </button>
+                    <Button icon={<FiSliders size={14} />} onClick={() => setShowSweepSetup((v) => !v)}
+                      aria-expanded={showSweepSetup} aria-haspopup="dialog">
+                      Sweep options
+                    </Button>
 
                     {showSweepSetup && !anyJobRunning && (
-                      <div className="disc-sweep-dropdown" role="dialog" aria-label="Sweep Settings">
+                      <div className="disc-sweep-dropdown" role="dialog" aria-label="Sweep options">
                         <div className="disc-setup-head">
                           <div>
-                            <strong className="disc-setup-title">Sweep Settings</strong>
+                            <strong className="disc-setup-title">Sweep options</strong>
                           </div>
-                          <button type="button" className="disc-icon-only sm" onClick={() => setShowSweepSetup(false)} aria-label="Close Sweep Settings">
-                            <FiX size={13} />
-                          </button>
+                          <IconButton label="Close sweep options" icon={<FiX size={13} />} variant="secondary" size="sm" onClick={() => setShowSweepSetup(false)} />
                         </div>
 
                         <div className="disc-sweep-dd-fields">
-                          <div className="disc-field">
-                            <label>Portal Scope</label>
-                            <select
-                              className="disc-select"
+                          <Field label="Portals to sweep">
+                            <Select
                               value={sweepTarget}
                               onChange={(e) => setSweepTarget(e.target.value)}
                               disabled={crawlJob?.status === 'running'}
                             >
-                              <option value="all">All Enabled ({enabledCount})</option>
-                              <option value="custom">Custom Selection</option>
+                              <option value="all">All enabled portals ({enabledCount})</option>
+                              <option value="custom">Choose portals…</option>
                               {provinces.map((p) => (
                                 <option key={`prov-${p}`} value={`province:${p}`}>
                                   {p}
@@ -998,78 +984,48 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                                     {s.label}
                                   </option>
                                 ))}
-                            </select>
-                          </div>
+                            </Select>
+                          </Field>
 
-                          <div className="disc-field">
-                            <label>Publish Date Window</label>
-                            <select
-                              className="disc-select"
+                          <Field label="Published">
+                            <Select
                               value={sweepWindow}
                               onChange={(e) => setSweepWindow(e.target.value as SweepTimeWindow)}
                               disabled={crawlJob?.status === 'running'}
                             >
-                              <option value="all">All Open Notices</option>
-                              <option value="today">Today (24 Hours)</option>
-                              <option value="week">Last 7 Days</option>
-                              <option value="month">Last 30 Days</option>
-                            </select>
-                          </div>
-
-                          <div className="disc-field">
-                            <label>Default View After Sweep</label>
-                            <select
-                              className="disc-select"
-                              value={bucket}
-                              onChange={(e) => selectBucket(e.target.value as DiscoveryBucket)}
-                            >
-                              <option value="shortlist">In-Domain</option>
-                              <option value="in_domain">Confirmed Match</option>
-                              <option value="manual_review">Manual Review</option>
-                              <option value="all">All Tenders</option>
-                            </select>
-                          </div>
+                              <option value="all">Any time (all open notices)</option>
+                              <option value="today">In the last 24 hours</option>
+                              <option value="week">In the last 7 days</option>
+                              <option value="month">In the last 30 days</option>
+                            </Select>
+                          </Field>
                         </div>
 
                         {sweepTarget === 'custom' && (
                           <div className="disc-custom-portals">
                             <div className="disc-custom-portals-head">
-                              <span>Select Portals ({selectedCrawlPortals.length} Selected)</span>
+                              <span>{selectedCrawlPortals.length} selected</span>
                               <div style={{ display: 'flex', gap: '6px' }}>
-                                <button
-                                  type="button"
-                                  className="disc-btn ghost sm"
-                                  onClick={() => setSelectedCrawlPortals(sources.filter((s) => s.enabled).map((s) => s.portal_id))}
-                                >
-                                  Select Enabled
-                                </button>
-                                <button
-                                  type="button"
-                                  className="disc-btn ghost sm"
-                                  onClick={() => setSelectedCrawlPortals([])}
-                                >
-                                  Clear
-                                </button>
+                                <Button variant="ghost" size="sm" onClick={() => setSelectedCrawlPortals(sources.filter((s) => s.enabled).map((s) => s.portal_id))}>Select enabled</Button>
+                                <Button variant="ghost" size="sm" onClick={() => setSelectedCrawlPortals([])}>Clear</Button>
                               </div>
                             </div>
                             <div className="disc-custom-portal-chips">
                               {sources.map((s) => {
                                 const checked = selectedCrawlPortals.includes(s.portal_id);
                                 return (
-                                  <label key={s.portal_id} className={`disc-check-pill ${checked ? 'is-on' : ''}`}>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={() => {
-                                        setSelectedCrawlPortals((prev) =>
-                                          prev.includes(s.portal_id)
-                                            ? prev.filter((id) => id !== s.portal_id)
-                                            : [...prev, s.portal_id]
-                                        );
-                                      }}
-                                    />
-                                    <span>{s.label}</span>
-                                  </label>
+                                  <Checkbox
+                                    key={s.portal_id}
+                                    label={s.label}
+                                    checked={checked}
+                                    onChange={() => {
+                                      setSelectedCrawlPortals((prev) =>
+                                        prev.includes(s.portal_id)
+                                          ? prev.filter((id) => id !== s.portal_id)
+                                          : [...prev, s.portal_id]
+                                      );
+                                    }}
+                                  />
                                 );
                               })}
                             </div>
@@ -1077,208 +1033,81 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                         )}
 
                         <div className="disc-sweep-dd-toggles">
-                          <label className="disc-check-pill" title="Download attachments automatically for new in-domain tenders">
-                            <input
-                              type="checkbox"
-                              checked={downloadInDomain}
-                              onChange={(e) => setDownloadInDomain(e.target.checked)}
-                              disabled={crawlJob?.status === 'running'}
-                            />
-                            <span>Download In-Domain Docs</span>
-                          </label>
+                          <Checkbox
+                            label="Download documents"
+                            description="Save the attachments of new in-domain tenders automatically"
+                            checked={downloadInDomain}
+                            onChange={(e) => setDownloadInDomain(e.target.checked)}
+                            disabled={crawlJob?.status === 'running'}
+                          />
 
-                          <label className="disc-check-pill" title="Skip re-indexing tenders already stored from earlier sweeps">
-                            <input
-                              type="checkbox"
-                              checked={skipExisting}
-                              onChange={(e) => setSkipExisting(e.target.checked)}
-                              disabled={crawlJob?.status === 'running'}
-                            />
-                            <span>Skip Already Indexed</span>
-                          </label>
-
-                          <label className="disc-check-pill" title="Re-fetch and update already stored notices during this sweep">
-                            <input
-                              type="checkbox"
-                              checked={!skipExisting}
-                              onChange={(e) => setSkipExisting(!e.target.checked)}
-                              disabled={crawlJob?.status === 'running'}
-                            />
-                            <span>Full Fresh Rescan</span>
-                          </label>
-                        </div>
-
-                        <div className="disc-sweep-dd-footer">
-                          <button
-                            type="button"
-                            className="disc-btn primary"
-                            onClick={() => setShowSweepSetup(false)}
-                          >
-                            <FiCheck size={13} />
-                            <span>OK</span>
-                          </button>
+                          <Checkbox
+                            label="Re-check tenders already found"
+                            description="Fetch known notices again and update them (slower). Off: only new notices are read."
+                            checked={!skipExisting}
+                            onChange={(e) => setSkipExisting(!e.target.checked)}
+                            disabled={crawlJob?.status === 'running'}
+                          />
                         </div>
                       </div>
                     )}
                   </div>
 
                   {crawlJob?.status === 'running' ? (
-                    <button
-                      type="button"
-                      className="disc-btn danger"
-                      disabled={Boolean(crawlJob.stop_requested)}
-                      onClick={() => void handleStopJob('crawl')}
-                    >
-                      <FiSquare size={13} />
-                      <span>{crawlJob.stop_requested ? 'Stopping…' : 'Stop Sweep'}</span>
-                    </button>
+                    <Button variant="danger" icon={<FiSquare size={13} />} disabled={Boolean(crawlJob.stop_requested)} onClick={() => void handleStopJob('crawl')}>{crawlJob.stop_requested ? 'Stopping…' : 'Stop sweep'}</Button>
                   ) : (
-                    <button type="button" className="disc-btn primary" onClick={() => void handleRunCrawl()}>
-                      <FiPlay size={13} />
-                      <span>Start Sweep</span>
-                    </button>
+                    <Button variant="primary" icon={<FiPlay size={13} />} onClick={() => void handleRunCrawl()}>Start sweep</Button>
                   )}
                 </>
               )
             }
-          />
+          >
 
           {/* Section 1: Discovery Overview KPI Cards (Discovery mode only) */}
-          {mode === 'discovery' && summary && !anyJobRunning && (
-            <section className="disc-section-block" aria-label="Filter tenders by status">
-              <div className="disc-kpi-grid">
-              <StatCard
-                icon={<FiDatabase size={17} />}
-                label="All indexed"
-                value={formatNumber(summary.total_indexed)}
-                active={activeTab === 'triage' && bucket === 'all'}
-                onClick={() => {
-                  setActiveTab('triage');
-                  selectBucket('all');
-                }}
-              />
-              <StatCard
-                icon={<FiTrendingUp size={17} />}
-                label="In-Domain"
-                value={formatNumber(summary.shortlist)}
-                active={activeTab === 'triage' && bucket === 'shortlist'}
-                onClick={() => {
-                  setActiveTab('triage');
-                  selectBucket('shortlist');
-                }}
-              />
-              <StatCard
-                icon={<FiShield size={17} />}
-                label="Confirmed"
-                value={formatNumber(summary.in_domain)}
-                active={activeTab === 'triage' && bucket === 'in_domain'}
-                onClick={() => {
-                  setActiveTab('triage');
-                  selectBucket('in_domain');
-                }}
-              />
-              <StatCard
-                icon={<FiEye size={17} />}
-                label="Needs review"
-                value={formatNumber(summary.needs_review)}
-                active={activeTab === 'triage' && bucket === 'manual_review'}
-                onClick={() => {
-                  setActiveTab('triage');
-                  selectBucket('manual_review');
-                }}
-              />
-              <StatCard
-                icon={<FiCheckCircle size={17} />}
-                label="Qualified"
-                value={formatNumber(summary.promoted)}
-                active={activeTab === 'triage' && bucket === 'promoted'}
-                onClick={() => {
-                  setActiveTab('triage');
-                  selectBucket('promoted');
-                }}
-              />
-              <StatCard
-                icon={<FiArchive size={17} />}
-                label="Archives"
-                value={formatNumber(summary.archives_hidden)}
-                active={activeTab === 'triage' && bucket === 'archives'}
-                onClick={() => {
-                  setActiveTab('triage');
-                  selectBucket('archives');
-                }}
-              />
-              </div>
-            </section>
+          {mode === 'discovery' && summary && (
+            <StatFilterGroup label="Filter tenders by status">
+              {([
+                ['shortlist', 'In domain', summary.shortlist, 'Matched to your company profile, ready to qualify'],
+                ['manual_review', 'Needs review', summary.needs_review, 'The match is unclear: check and approve or mark out of domain'],
+                ['promoted', 'Qualified', summary.promoted, 'Qualified and opened as bids'],
+                ['all', 'All tenders', summary.total_indexed, 'Everything found on the portals'],
+              ] as const).map(([value, label, count, hint]) => (
+                <StatFilter key={value} label={label} value={formatNumber(count)} sublabel={hint}
+                  active={activeTab === 'triage' && bucket === value}
+                  onClick={() => { setActiveTab('triage'); selectBucket(value); }} />
+              ))}
+            </StatFilterGroup>
           )}
 
           {/* Portals Sub-Navigation (Shown only on dedicated Portals page) */}
-          {mode === 'portals' && !anyJobRunning && (
+          {mode === 'portals' && (
             <div className="disc-nav-strip">
-              <nav className="disc-segmented-tabs" role="tablist" aria-label="Portal Views">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'portals'}
-                  className={`disc-seg-tab ${activeTab === 'portals' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('portals')}
-                >
-                  <span>Portals</span>
-                  <span className="disc-seg-tab-count">{sources.length}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'governance'}
-                  className={`disc-seg-tab ${activeTab === 'governance' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('governance')}
-                >
-                  <span>Rule Approvals</span>
-                  {(governance?.metrics.pending_proposals_count ?? 0) > 0 && (
-                    <span className="disc-seg-tab-count alert">{governance?.metrics.pending_proposals_count}</span>
-                  )}
-                </button>
-              </nav>
+              <Tabs id="portal-views" label="Portal views" value={activeTab} onChange={setActiveTab}
+                items={[
+                  { id: 'portals', label: 'Portals', count: sources.length },
+                  { id: 'governance', label: 'Rule Approvals', count: governance?.metrics.pending_proposals_count ?? 0, attention: true },
+                ]} />
             </div>
           )}
 
           {/* 30-Day Retention Permission Banner */}
           {!anyJobRunning && retentionAlert && retentionAlert.expired_count > 0 && (
-            <div className="disc-retention-banner" role="region" aria-label="30-day sweep retention decision">
-              <span>
-                <strong>{formatNumber(retentionAlert.expired_count)}</strong> discovered solicitation(s) are older than{' '}
-                {retentionAlert.cutoff_days} days. Remove expired sweep records or keep them until next month?
-              </span>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="disc-btn danger sm"
-                  disabled={isRetentionBusy}
-                  onClick={() => void handleRetentionDecision('delete')}
-                >
-                  <FiTrash2 size={12} />
-                  <span>Delete older (&gt;{retentionAlert.cutoff_days}d)</span>
-                </button>
-                <button
-                  type="button"
-                  className="disc-btn secondary sm"
-                  disabled={isRetentionBusy}
-                  onClick={() => void handleRetentionDecision('keep_another_month')}
-                >
-                  <FiCheck size={12} />
-                  <span>Keep for another month</span>
-                </button>
-              </div>
-            </div>
+            <Alert
+              tone="warning"
+              title={`Tenders older than ${retentionAlert.cutoff_days} days`}
+              action={<>
+                <Button size="sm" icon={<FiCheck size={12} />} disabled={isRetentionBusy} onClick={() => void handleRetentionDecision('keep_another_month')}>Keep for another month</Button>
+                <Button variant="danger-secondary" size="sm" icon={<FiTrash2 size={12} />} disabled={isRetentionBusy} onClick={() => void handleRetentionDecision('delete')}>Delete older…</Button>
+              </>}
+            >
+              <strong>{formatNumber(retentionAlert.expired_count)}</strong> discovered tender(s) are older than {retentionAlert.cutoff_days} days.
+              Remove these records, or keep them until next month?
+            </Alert>
           )}
 
           {/* Alerts */}
           {error && (
-            <div className="disc-alert error" role="alert">
-              <span>{error}</span>
-              <button type="button" className="disc-icon-only" onClick={() => setError(null)} aria-label="Dismiss">
-                <FiX size={13} />
-              </button>
-            </div>
+            <Alert tone="danger" onDismiss={() => setError(null)}>{error}</Alert>
           )}
 
           {/* Portal sweep monitor. Qualification progress shows on the bid's own Qualification & Review page. */}
@@ -1295,165 +1124,103 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
           {/* Tab 1: Tenders Workbench */}
           {activeTab === 'triage' && (
             <div className="disc-split">
-              <section className="disc-workspace-panel" aria-label="Discovered tenders">
-                {/* Unified Search & Filter Header attached to Cards */}
-                <div className="disc-controls-panel">
-                  <div className="disc-search-card">
-                    <div className="disc-search-input-wrap">
-                      <FiSearch size={15} />
-                      <input
-                        type="search"
-                        placeholder="Search tenders"
-                        value={searchInput}
-                        onChange={(e) => setSearchInput(e.target.value)}
-                      />
-                    </div>
-
-                    <div className="disc-search-controls">
-                      <select
-                        className="disc-select"
+              <Panel label="Discovered tenders" flush toolbar={
+                <FilterBar>
+                  <SearchField label="Search tenders" value={searchInput} onChange={setSearchInput} />
+                      <Select
                         value={bucket}
                         onChange={(e) => selectBucket(e.target.value as DiscoveryBucket)}
                         aria-label="Filter by status"
                       >
-                        <option value="shortlist">In-Domain</option>
-                        <option value="all">All Tenders</option>
-                        <option value="in_domain">Confirmed Match</option>
-                        <option value="manual_review">Manual Review</option>
+                        <option value="shortlist">In domain</option>
+                        <option value="in_domain">Confirmed in domain</option>
+                        <option value="manual_review">Needs review</option>
                         <option value="promoted">Qualified</option>
-                        <option value="archives">Archives</option>
+                        <option value="all">All tenders</option>
+                        <option value="archives">Archived</option>
                         <option value="duplicates">Duplicates</option>
-                        <option value="ignored">Ignored</option>
-                      </select>
+                        <option value="ignored">Out of domain (ignored)</option>
+                      </Select>
 
-                      <select
-                        className="disc-select"
+                      <Select
                         value={timeframe}
                         onChange={(e) => setTimeframe(e.target.value as DiscoveryTimeframe)}
                         aria-label="Filter by timeframe"
                       >
-                        <option value="all">All Time</option>
-                        <option value="latest_sweep">Latest Sweep</option>
-                        <option value="today">Today</option>
-                        <option value="week">This Week</option>
-                      </select>
+                        <option value="all">Found any time</option>
+                        <option value="latest_sweep">Found in the latest sweep</option>
+                        <option value="today">Found today</option>
+                        <option value="week">Found this week</option>
+                      </Select>
 
-                      <select
-                        className="disc-select"
+                      <Select
                         value={portalFilter}
                         onChange={(e) => setPortalFilter(e.target.value)}
                         aria-label="Filter by portal"
                       >
-                        <option value="">All Portals ({sources.length})</option>
+                        <option value="">All portals ({sources.length})</option>
                         {sources.map((s) => (
                           <option key={s.portal_id} value={s.portal_id}>
                             {s.label}
                           </option>
                         ))}
-                      </select>
+                      </Select>
 
                       <div className="disc-sort-control">
-                        <select
-                          className="disc-select"
+                        <Select
                           value={sortBy}
                           onChange={(e) => handleToggleSort(e.target.value as DiscoverySort)}
                           aria-label="Sort by"
                         >
-                          <option value="fit">Domain Match</option>
-                          <option value="deadline">Deadline</option>
-                          <option value="newest">Sweep Time</option>
-                          <option value="title">Title</option>
-                        </select>
-                        <button
-                          type="button"
-                          className="disc-icon-only disc-sort-dir-btn"
-                          onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-                          title={sortOrder === 'desc' ? 'Descending order (click for ascending)' : 'Ascending order (click for descending)'}
-                          aria-label={sortOrder === 'desc' ? 'Sort descending, switch to ascending' : 'Sort ascending, switch to descending'}
-                        >
-                          {sortOrder === 'asc' ? <FiArrowUp size={14} /> : <FiArrowDown size={14} />}
-                        </button>
+                          <option value="fit">Sort by match</option>
+                          <option value="deadline">Sort by deadline</option>
+                          <option value="newest">Sort by date found</option>
+                          <option value="title">Sort by title</option>
+                        </Select>
+                        <IconButton label={sortOrder === 'desc' ? 'Sort descending, switch to ascending' : 'Sort ascending, switch to descending'} icon={sortOrder === 'asc' ? <FiArrowUp size={14} /> : <FiArrowDown size={14} />} tooltip={sortOrder === 'desc' ? 'Descending order (click for ascending)' : 'Ascending order (click for descending)'} variant="secondary" className="disc-sort-dir-btn" onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))} />
                       </div>
 
-                      <div className="disc-clean-anchor" ref={cleanMenuRef}>
-                        <button
-                          type="button"
-                          className={`disc-btn secondary disc-clean-btn ${cleanMenuOpen ? 'active' : ''}`}
-                          disabled={isCleaning}
-                          onClick={() => setCleanMenuOpen((v) => !v)}
-                          aria-expanded={cleanMenuOpen}
-                          aria-haspopup="menu"
-                          title="Clean expired or out-of-domain tenders"
-                        >
-                          <FiTrash2 size={13} />
-                          <span>{isCleaning ? 'Cleaning…' : 'Clean'}</span>
-                        </button>
-
-                        {cleanMenuOpen && (
-                          <div className="disc-clean-dropdown" role="menu" aria-label="Cleanup options">
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="disc-clean-item"
-                              onClick={() => void handleCleanup('expired_deadline')}
-                            >
-                              <strong>Clean Deadline Passed</strong>
-                              <span>Remove unpromoted tenders past their deadline</span>
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="disc-clean-item"
-                              onClick={() => void handleCleanup('out_of_domain')}
-                            >
-                              <strong>Clean Out of Domain</strong>
-                              <span>Remove tenders marked Ignored / Out of Domain</span>
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="disc-clean-item danger"
-                              onClick={() => void handleCleanup('expired_and_ignored')}
-                            >
-                              <strong>Clean Expired &amp; Ignored</strong>
-                              <span>Remove both deadline-passed and out-of-domain tenders</span>
-                            </button>
-                          </div>
+                      <Menu
+                        label="Cleanup options"
+                        minWidth={280}
+                        items={[
+                          { id: 'expired', label: 'Remove expired tenders', description: 'Past their deadline and not qualified',
+                            onSelect: () => void handleCleanup('expired_deadline') },
+                          { id: 'out-of-domain', label: 'Remove out-of-domain tenders', description: 'Marked out of domain or ignored',
+                            onSelect: () => void handleCleanup('out_of_domain') },
+                          { id: 'both', label: 'Remove both', description: 'Expired and out-of-domain tenders',
+                            tone: 'danger', onSelect: () => void handleCleanup('expired_and_ignored') },
+                        ]}
+                        trigger={(props) => (
+                          <Button {...props} icon={<FiTrash2 size={13} />} loading={isCleaning}>
+                            {isCleaning ? 'Cleaning…' : 'Clean'}
+                          </Button>
                         )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
+                      />
+                </FilterBar>
+              }>
                 <div className="disc-workspace-body">
                 {isLoading ? (
-                  <div className="disc-empty-state disc-frame">
-                    <FiRefreshCw size={18} className="spin-icon" />
-                    <span>Loading solicitations…</span>
-                  </div>
+                  <LoadingState label="Loading tenders" rows={4} className="disc-frame" />
                 ) : tenders.length === 0 ? (
-                  <div className="disc-empty-state disc-frame">
-                    <FiCompass size={22} />
-                    <span>
-                      {hasFilters
-                        ? 'No solicitations match your active filters.'
-                        : 'No actionable tenders found yet. Start a portal sweep above.'}
-                    </span>
-                    {hasFilters && (
-                      <button
-                        type="button"
-                        className="disc-btn secondary sm"
-                        onClick={() => {
+                  <EmptyState
+                    className="disc-frame"
+                    icon={<FiCompass />}
+                    title={hasFilters ? 'No tenders match these filters' : 'No tenders yet'}
+                    action={hasFilters ? (
+                      <Button onClick={() => {
                           setBucket('shortlist');
                           setPortalFilter('');
                           setTimeframe('all');
                           setSearchInput('');
-                        }}
-                      >
-                        Reset filters
-                      </button>
+                        }}>Reset filters</Button>
+                    ) : (
+                      <Button variant="primary" icon={<FiPlay size={13} />} onClick={() => void handleRunCrawl()}
+                        disabled={crawlJob?.status === 'running'}>Start sweep</Button>
                     )}
-                  </div>
+                  >
+                    {hasFilters ? 'Try another status, portal or time window.' : 'Run a portal sweep to find new tenders.'}
+                  </EmptyState>
                 ) : (
                   <div className="disc-card-grid" role="list">
                     {tenders.map((t) => {
@@ -1469,11 +1236,10 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                       const deadlineTone = cd?.tone === 'urgent' ? 'urgent' : cd?.tone === 'closed' ? 'closed' : 'normal';
 
                       return (
-                        <article
+                        <Card
                           key={t.dedup_key}
                           role="listitem"
                           className={`disc-grid-card tone-${matchMeta.pillTone} ${isPromoted ? 'is-promoted' : ''} ${inspectedKey === t.dedup_key ? 'is-inspected' : ''}`}
-                          onClick={() => setInspectedKey((prev) => (prev === t.dedup_key ? null : t.dedup_key))}
                         >
                           {/* Row 1: Portal · Match Badge */}
                           <div className="disc-gc-top">
@@ -1488,14 +1254,16 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
 
                           {/* Row 2: Single-Line Title & Organization */}
                           <div className="disc-gc-body">
-                            <h3 className="disc-gc-title" title={t.title}>{t.title}</h3>
+                            <h3 className="disc-gc-title">
+                              <CardLink title={t.title} onClick={() => setInspectedKey(t.dedup_key)}>{t.title}</CardLink>
+                            </h3>
                             <div className="disc-gc-org">
                               <FiHome size={12} />
                               <span>{t.organization || portalName}</span>
                             </div>
                           </div>
 
-                          {/* Row 3: 3-Column Metadata Strip (Deadline · Sweep Time · Docs) */}
+                          {/* Row 3: deadline · found · documents */}
                           <div className="disc-gc-meta-grid">
                             <div className="disc-gc-meta-cell">
                               <span className="disc-gc-meta-k">Deadline</span>
@@ -1512,7 +1280,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                                   : `Published ${uploaded.exact}`
                               }
                             >
-                              <span className="disc-gc-meta-k">Sweep Time</span>
+                              <span className="disc-gc-meta-k">Found</span>
                               <span className="disc-gc-meta-v">
                                 <FiClock size={11} />
                                 <span>{uploaded.label}</span>
@@ -1532,32 +1300,24 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                           </div>
 
                           {/* Row 4: Dedicated Action Footer */}
-                          <div className="disc-gc-footer" onClick={(e) => e.stopPropagation()}>
+                          <div className="disc-gc-footer">
                             <div className="disc-gc-status-slot">
                               {isPromoted && t.promoted_rfp_id ? (
-                                <span
-                                  className={`disc-qualified-tag ${
-                                    String(t.qualification_decision || '').toUpperCase() === 'GO'
-                                      ? 'go'
-                                      : String(t.qualification_decision || '').toUpperCase() === 'NO-GO'
-                                        ? 'nogo'
-                                        : 'warn'
-                                  }`}
-                                >
-                                  Qualified: {t.qualification_decision || 'Ready'}
-                                  {typeof t.qualification_green_count === 'number' &&
-                                  typeof t.qualification_total_count === 'number' &&
-                                  t.qualification_total_count > 0
-                                    ? ` (${t.qualification_green_count}/${t.qualification_total_count})`
-                                    : ''}
-                                </span>
+                                <VerdictBadge
+                                  verdict={t.qualification_decision}
+                                  suffix={typeof t.qualification_green_count === 'number' &&
+                                    typeof t.qualification_total_count === 'number' &&
+                                    t.qualification_total_count > 0
+                                    ? ` · ${t.qualification_green_count}/${t.qualification_total_count} met`
+                                    : undefined}
+                                />
                               ) : (
                                 <span className="disc-gc-stage-note">
                                   {t.l1_status === 'CANDIDATE_IN_DOMAIN'
-                                    ? 'Ready To Qualify'
+                                    ? 'Ready to qualify'
                                     : t.l1_status === 'NEEDS_MANUAL_DOMAIN_REVIEW'
-                                      ? 'Needs Review'
-                                      : 'Out of Domain'}
+                                      ? 'Needs review'
+                                      : 'Out of domain'}
                                 </span>
                               )}
                             </div>
@@ -1565,52 +1325,18 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                             <div className="disc-gc-actions">
                               {isPromoted && t.promoted_rfp_id ? (
                                 <>
-                                  <button
-                                    type="button"
-                                    className="disc-btn secondary sm"
-                                    disabled={Boolean(rowBusy) || promoteJob?.status === 'running'}
-                                    onClick={() => void handlePromote(t, true)}
-                                    title="Re-run extraction and re-generate Overview & Compliance Matrix"
-                                  >
-                                    <FiRefreshCw size={11} className={rowBusy === 'promoting' ? 'spin-icon' : ''} />
-                                    <span>{rowBusy === 'promoting' ? 'Running…' : 'Re-generate'}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="disc-btn primary disc-gc-cta"
-                                    onClick={() => onOpenBid(t.promoted_rfp_id!, 'workflow')}
-                                    title={`Open Qualification Review: ${t.promoted_rfp_id}`}
-                                  >
-                                    <span>Open Review</span>
-                                    <FiChevronRight size={13} />
-                                  </button>
+                                  <Button size="sm" icon={<FiRefreshCw size={11} />} loading={rowBusy === 'promoting'} disabled={Boolean(rowBusy) || promoteJob?.status === 'running'} onClick={() => void handlePromote(t, true)} title="Run the qualification again with the latest documents">{rowBusy === 'promoting' ? 'Running…' : 'Re-run'}</Button>
+                                  <Button variant="primary" size="sm" className="disc-gc-cta" iconEnd={<FiChevronRight size={13} />} onClick={() => onOpenBid(t.promoted_rfp_id!, 'workflow')} title={`Open Qualification Review: ${t.promoted_rfp_id}`}>Open bid</Button>
                                 </>
                               ) : promoteJob?.status === 'running' && promoteJob.dedup_key === t.dedup_key
                                   && (promoteJob.rfp_id || promoteJob.progress?.rfp_id) ? (
-                                <button
-                                  type="button"
-                                  className="disc-btn primary disc-gc-cta"
-                                  onClick={() => onOpenBid((promoteJob.rfp_id || promoteJob.progress?.rfp_id)!, 'workflow')}
-                                  title="Open this tender's Qualification & Review page to follow the progress"
-                                >
-                                  <FiRefreshCw size={11} className="spin-icon" />
-                                  <span>Qualifying · View progress</span>
-                                  <FiChevronRight size={13} />
-                                </button>
+                                <Button variant="primary" size="sm" className="disc-gc-cta" icon={<FiRefreshCw size={11} className="spin-icon" />} iconEnd={<FiChevronRight size={13} />} onClick={() => onOpenBid((promoteJob.rfp_id || promoteJob.progress?.rfp_id)!, 'workflow')} title="Open this tender's Qualification & Review page to follow the progress">Qualifying · view</Button>
                               ) : (
-                                <button
-                                  type="button"
-                                  className="disc-btn secondary disc-gc-cta"
-                                  disabled={Boolean(rowBusy) || promoteJob?.status === 'running' || t.l1_status === 'IGNORED_OUT_OF_DOMAIN'}
-                                  onClick={() => void handlePromote(t, false)}
-                                >
-                                  <span>{rowBusy === 'promoting' ? 'Qualifying…' : 'Qualify'}</span>
-                                  <FiChevronRight size={13} />
-                                </button>
+                                <Button size="sm" className="disc-gc-cta" iconEnd={<FiChevronRight size={13} />} disabled={Boolean(rowBusy) || promoteJob?.status === 'running' || t.l1_status === 'IGNORED_OUT_OF_DOMAIN'} onClick={() => void handlePromote(t, false)}>{rowBusy === 'promoting' ? 'Qualifying…' : 'Qualify'}</Button>
                               )}
                             </div>
                           </div>
-                        </article>
+                        </Card>
                       );
                     })}
                   </div>
@@ -1624,7 +1350,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                   itemLabel="matching"
                 />
                 </div>
-              </section>
+              </Panel>
 
               {/* Tender details: a wide dialog centred on the page (shared/ui/Modal, portaled to the body) */}
               {inspectedTender && (() => {
@@ -1634,7 +1360,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                     ? 'In-Domain'
                     : inspectedTender.l1_status === 'NEEDS_MANUAL_DOMAIN_REVIEW'
                       ? 'Manual Review'
-                      : 'Out of Domain';
+                      : 'Out of domain';
                 const domainCls =
                   inspectedTender.l1_status === 'CANDIDATE_IN_DOMAIN'
                     ? 'strong'
@@ -1674,17 +1400,13 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                       <ModalCard
                         title={`Documents (${inspectedTender.attachment_count})`}
                         action={
-                          <button type="button" className="disc-insp-inline-btn" disabled={Boolean(busy)}
-                            onClick={() => void handleDownloadFiles(inspectedTender)}>
-                            <FiDownload size={11} />
-                            <span>{busy === 'fetching' ? 'Fetching…' : 'Fetch Files'}</span>
-                          </button>
+                          <Button variant="ghost" size="sm" icon={<FiDownload size={11} />} disabled={Boolean(busy)} onClick={() => void handleDownloadFiles(inspectedTender)}>{busy === 'fetching' ? 'Fetching…' : 'Fetch Files'}</Button>
                         }
                       >
                         {/* the notice itself first, then the files it lists */}
                         <a href={inspectedTender.detail_url} target="_blank" rel="noreferrer" className="disc-md-notice">
                           <FiExternalLink size={13} />
-                          <span>Open Portal Notice</span>
+                          <span>Open notice on the portal</span>
                         </a>
                         {inspectedTender.attachment_count > 0 && (
                           <span className="disc-drawer-doc-sub">{savedDocsCount} of {inspectedTender.attachment_count} saved locally</span>
@@ -1713,12 +1435,8 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                                     </div>
                                   )}
                                   {saved && att.version > 0 && (
-                                    <button type="button" className="disc-att-save" title={`Download ${att.filename} to this computer`}
-                                      aria-label={`Download ${att.filename}`}
-                                      onClick={() => void downloadTenderFile(inspectedTender.dedup_key, att.version, att.filename)
-                                        .catch((err) => setError(err instanceof Error ? err.message : 'Download failed.'))}>
-                                      <FiDownload size={13} />
-                                    </button>
+                                    <IconButton label={`Download ${att.filename}`} icon={<FiDownload size={13} />} tooltip={`Download ${att.filename} to this computer`} size="sm" onClick={() => void downloadTenderFile(inspectedTender.dedup_key, att.version, att.filename)
+                                        .catch((err) => setError(err instanceof Error ? err.message : 'Download failed.'))} />
                                   )}
                                 </li>
                               );
@@ -1730,41 +1448,20 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                     footer={
                       <>
                         {inspectedTender.l1_status !== 'CANDIDATE_IN_DOMAIN' && (
-                          <button type="button" className="disc-btn secondary"
-                            onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'approve_in_domain')}>
-                            <FiCheck size={13} /><span>Approve as in-domain</span>
-                          </button>
+                          <Button icon={<FiCheck size={13} />} onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'approve_in_domain')}>Mark in domain</Button>
                         )}
                         {!inspectedTender.promoted_rfp_id && inspectedTender.l1_status !== 'IGNORED_OUT_OF_DOMAIN' && (
-                          <button type="button" className="disc-btn secondary"
-                            onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'dismiss')}>
-                            <FiX size={13} /><span>Out of Domain</span>
-                          </button>
+                          <Button icon={<FiX size={13} />} onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'dismiss')}>Mark out of domain</Button>
                         )}
-                        <button type="button" className="disc-btn danger-outline"
-                          onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'delete')}>
-                          <FiTrash2 size={13} /><span>Delete</span>
-                        </button>
+                        <Button variant="danger-secondary" icon={<FiTrash2 size={13} />} onClick={() => void handleTriageAction([inspectedTender.dedup_key], 'delete')}>Delete…</Button>
                         <span style={{ flex: 1 }} />
                         {inspectedTender.promoted_rfp_id ? (
                           <>
-                            <button type="button" className="disc-btn secondary"
-                              disabled={Boolean(busy) || promoteJob?.status === 'running'}
-                              onClick={() => void handlePromote(inspectedTender, true)}>
-                              <FiRefreshCw size={13} className={busy === 'promoting' ? 'spin-icon' : ''} />
-                              <span>{busy === 'promoting' ? 'Re-generating…' : 'Re-generate'}</span>
-                            </button>
-                            <button type="button" className="disc-btn primary"
-                              onClick={() => onOpenBid(inspectedTender.promoted_rfp_id!, 'workflow')}>
-                              <FiLayers size={14} /><span>Open Qualification Review</span>
-                            </button>
+                            <Button icon={<FiRefreshCw size={13} />} loading={busy === 'promoting'} disabled={Boolean(busy) || promoteJob?.status === 'running'} onClick={() => void handlePromote(inspectedTender, true)}>{busy === 'promoting' ? 'Re-running…' : 'Re-run qualification'}</Button>
+                            <Button variant="primary" icon={<FiLayers size={14} />} onClick={() => onOpenBid(inspectedTender.promoted_rfp_id!, 'workflow')}>Open bid</Button>
                           </>
                         ) : (
-                          <button type="button" className="disc-btn primary"
-                            disabled={Boolean(busy) || promoteJob?.status === 'running' || inspectedTender.l1_status === 'IGNORED_OUT_OF_DOMAIN'}
-                            onClick={() => void handlePromote(inspectedTender, false)}>
-                            <FiShield size={14} /><span>{busy === 'promoting' ? 'Qualifying…' : 'Qualify Tender'}</span>
-                          </button>
+                          <Button variant="primary" icon={<FiShield size={14} />} disabled={Boolean(busy) || promoteJob?.status === 'running' || inspectedTender.l1_status === 'IGNORED_OUT_OF_DOMAIN'} onClick={() => void handlePromote(inspectedTender, false)}>{busy === 'promoting' ? 'Qualifying…' : 'Qualify tender'}</Button>
                         )}
                       </>
                     }
@@ -1819,27 +1516,30 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
 
           {/* Tab 2: Portals & Sweep History */}
           {activeTab === 'portals' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
+              role="tabpanel" id="portal-views-panel" aria-labelledby="portal-views-tab-portals">
               <div className="disc-results-bar">
                 <div className="disc-results-bar-left">
-                  <span className="disc-section-eyebrow">Configured Portals</span>
-                  <span className="disc-results-count">{sources.length} Portals ({enabledCount} Enabled)</span>
+                  <span className="disc-section-eyebrow">Configured portals</span>
+                  <span className="disc-results-count">{sources.length} portals · {enabledCount} enabled</span>
                 </div>
               </div>
               {showAddPortal && (
-                <form className="disc-portal-form" onSubmit={(e) => void handleAddPortalSubmit(e)}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong style={{ fontSize: '13.5px' }}>Add procurement portal</strong>
-                    <button type="button" className="disc-icon-only" onClick={() => setShowAddPortal(false)} aria-label="Close">
-                      <FiX size={13} />
-                    </button>
-                  </div>
+                <Drawer
+                  title="Add procurement portal"
+                  description="A portal is swept for new tenders on every sweep while it is enabled."
+                  onClose={() => setShowAddPortal(false)}
+                  locked={isSavingPortal}
+                  footer={<>
+                    <Button onClick={() => setShowAddPortal(false)} disabled={isSavingPortal}>Cancel</Button>
+                    <Button variant="primary" type="submit" form="add-portal-form" loading={isSavingPortal}>Save portal</Button>
+                  </>}
+                >
+                <form id="add-portal-form" className="disc-portal-form" onSubmit={(e) => void handleAddPortalSubmit(e)}>
                   <div className="disc-portal-grid">
-                    <div className="disc-field">
-                      <label>Portal name</label>
-                      <input
+                    <Field label="Portal name">
+                      <Input
                         required
-                        className="disc-input"
                         placeholder="e.g. PPRA Federal Tenders"
                         value={newPortalLabel}
                         onChange={(e) => {
@@ -1848,12 +1548,10 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                           if (!portalIdEdited) setNewPortalId(slugifyPortalId(val));
                         }}
                       />
-                    </div>
-                    <div className="disc-field">
-                      <label>Slug ID</label>
-                      <input
+                    </Field>
+                    <Field label="Slug ID">
+                      <Input
                         required
-                        className="disc-input"
                         placeholder="ppra-federal"
                         value={newPortalId}
                         onChange={(e) => {
@@ -1861,52 +1559,39 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                           setNewPortalId(e.target.value);
                         }}
                       />
-                    </div>
-                    <div className="disc-field">
-                      <label>URL</label>
-                      <input
+                    </Field>
+                    <Field label="URL">
+                      <Input
                         required
                         type="url"
-                        className="disc-input"
                         placeholder="https://example.gov.pk/tenders"
                         value={newPortalUrl}
                         onChange={(e) => setNewPortalUrl(e.target.value)}
                       />
-                    </div>
-                    <div className="disc-field">
-                      <label>Region</label>
-                      <input
-                        className="disc-input"
+                    </Field>
+                    <Field label="Region" optional>
+                      <Input
                         value={newPortalProvince}
                         onChange={(e) => setNewPortalProvince(e.target.value)}
                       />
-                    </div>
-                    <div className="disc-field">
-                      <label>Type</label>
-                      <select
-                        className="disc-select"
+                    </Field>
+                    <Field label="Type">
+                      <Select
                         value={newPortalCategory}
                         onChange={(e) => setNewPortalCategory(e.target.value as 'public' | 'private')}
                       >
                         <option value="public">Public (open to everyone)</option>
                         <option value="private">Private (login required)</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                    <button type="button" className="disc-btn secondary sm" onClick={() => setShowAddPortal(false)}>
-                      Cancel
-                    </button>
-                    <button type="submit" className="disc-btn primary sm" disabled={isSavingPortal}>
-                      {isSavingPortal ? 'Saving…' : 'Save portal'}
-                    </button>
+                      </Select>
+                    </Field>
                   </div>
                 </form>
+                </Drawer>
               )}
 
               <div className="disc-frame">
-                <div className="disc-qtable-wrap">
-                  <table className="disc-qtable">
+                <Table label="Configured portals">
+                  <table className="ui-table">
                     <thead>
                       <tr>
                         <th>Portal</th>
@@ -1951,43 +1636,17 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                               </span>
                             </td>
                             <td>
-                              <button
-                                type="button"
-                                className={`disc-toggle-pill ${s.enabled ? 'on' : 'off'}`}
-                                onClick={() => void handleTogglePortal(s.portal_id, s.enabled)}
-                              >
-                                {s.enabled ? 'Enabled' : 'Paused'}
-                              </button>
+                              <Switch
+                                label={s.enabled ? 'Enabled' : 'Paused'}
+                                aria-label={`Sweep ${s.label}`}
+                                checked={s.enabled}
+                                onChange={() => void handleTogglePortal(s.portal_id, s.enabled)}
+                              />
                             </td>
                             <td style={{ textAlign: 'right' }}>
                               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                                <button
-                                  type="button"
-                                  className="disc-btn secondary sm"
-                                  disabled={crawlJob?.status === 'running'}
-                                  onClick={() => void handleRunCrawl([s.portal_id])}
-                                >
-                                  <FiPlay size={11} />
-                                  <span>{isThisRunning ? 'Running' : 'Sweep'}</span>
-                                </button>
-                                {confirmDeletePortalId === s.portal_id ? (
-                                  <button
-                                    type="button"
-                                    className="disc-btn danger sm"
-                                    onClick={() => void handleDeletePortal(s.portal_id)}
-                                  >
-                                    Confirm
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="disc-icon-only danger"
-                                    onClick={() => setConfirmDeletePortalId(s.portal_id)}
-                                    aria-label={`Remove ${s.label}`}
-                                  >
-                                    <FiTrash2 size={13} />
-                                  </button>
-                                )}
+                                <Button size="sm" icon={<FiPlay size={11} />} disabled={crawlJob?.status === 'running'} onClick={() => void handleRunCrawl([s.portal_id])}>{isThisRunning ? 'Running' : 'Sweep'}</Button>
+                                <IconButton label={`Remove ${s.label}`} icon={<FiTrash2 size={13} />} variant="danger-secondary" size="sm" onClick={() => void handleDeletePortal(s.portal_id)} />
                               </div>
                             </td>
                           </tr>
@@ -1995,7 +1654,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                       })}
                     </tbody>
                   </table>
-                </div>
+                </Table>
                 <Pagination
                   page={safePortalsPage}
                   pageSize={PAGE_SIZE}
@@ -2008,11 +1667,11 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
               {recentRuns.length > 0 && (
                 <div className="disc-frame">
                   <div className="disc-frame-toolbar">
-                    <strong style={{ fontSize: '13px' }}>Recent sweep log</strong>
+                    <strong style={{ fontSize: 'var(--fs-sm)' }}>Recent sweep log</strong>
                     <span className="disc-cell-muted">{recentRuns.length} latest runs</span>
                   </div>
-                  <div className="disc-qtable-wrap">
-                    <table className="disc-qtable">
+                  <Table label="Recent sweeps">
+                    <table className="ui-table">
                       <thead>
                         <tr>
                           <th>Portal</th>
@@ -2038,7 +1697,7 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </Table>
                   <Pagination
                     page={safeRunsPage}
                     pageSize={PAGE_SIZE}
@@ -2053,18 +1712,17 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
 
           {/* Tab 3: Governance, HTML Snapshots & Recipe Calibration */}
           {activeTab === 'governance' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+              role="tabpanel" id="portal-views-panel" aria-labelledby="portal-views-tab-governance">
               {govError && (
                 <div className="disc-banner error" role="alert">
                   <span>{govError}</span>
-                  <button type="button" className="disc-btn secondary sm" onClick={() => void loadGovernance(true)}>
-                    Retry
-                  </button>
+                  <Button size="sm" onClick={() => void loadGovernance(true)}>Retry</Button>
                 </div>
               )}
               <div className="disc-gov-kpis">
                 <div className="disc-gov-kpi">
-                  <span className="disc-gov-kpi-label">Crawl Success Rate</span>
+                  <span className="disc-gov-kpi-label" title="Share of portal reads in recent sweeps that succeeded">Sweep success</span>
                   <strong className="disc-gov-kpi-val">
                     {governance ? `${Math.round((governance.metrics.crawl_success_rate || 0) * 100)}%` : '—'}
                   </strong>
@@ -2073,21 +1731,21 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                   </span>
                 </div>
                 <div className="disc-gov-kpi">
-                  <span className="disc-gov-kpi-label">HTML Snapshots</span>
+                  <span className="disc-gov-kpi-label" title="Stored copies of portal pages, kept for checking the extraction rules">Page snapshots</span>
                   <strong className="disc-gov-kpi-val">
                     {governance ? formatNumber(governance.metrics.html_snapshots_count) : '—'}
                   </strong>
                   <span className="disc-cell-muted">SHA-256 gzip archive</span>
                 </div>
                 <div className="disc-gov-kpi">
-                  <span className="disc-gov-kpi-label">Pending Recipe Proposals</span>
+                  <span className="disc-gov-kpi-label" title="Rule changes proposed by agents, waiting for approval">Rule changes waiting</span>
                   <strong className="disc-gov-kpi-val">
                     {governance ? formatNumber(governance.metrics.pending_proposals_count) : '—'}
                   </strong>
                   <span className="disc-cell-muted">Staged until human approval</span>
                 </div>
                 <div className="disc-gov-kpi">
-                  <span className="disc-gov-kpi-label">L1 Precision Agreement</span>
+                  <span className="disc-gov-kpi-label" title="How often the automatic domain screening agreed with people's review">Match accuracy (reviewed)</span>
                   <strong className="disc-gov-kpi-val">
                     {governance?.metrics.l1_human_agreement_rate !== null && governance?.metrics.l1_human_agreement_rate !== undefined
                       ? `${Math.round(governance.metrics.l1_human_agreement_rate * 100)}%`
@@ -2101,23 +1759,18 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
 
               <div className="disc-frame">
                 <div className="disc-frame-toolbar">
-                  <strong style={{ fontSize: '13px' }}>Staged Recipe Proposals</strong>
-                  <button type="button" className="disc-btn secondary sm" disabled={isLoadingGov} onClick={() => void loadGovernance(true)}>
-                    <FiRefreshCw size={12} className={isLoadingGov ? 'spin-icon' : ''} />
-                    <span>{isLoadingGov ? 'Refreshing…' : 'Refresh'}</span>
-                  </button>
+                  <strong style={{ fontSize: 'var(--fs-sm)' }}>Staged Recipe Proposals</strong>
+                  <Button size="sm" icon={<FiRefreshCw size={12} />} loading={isLoadingGov} disabled={isLoadingGov} onClick={() => void loadGovernance(true)}>{isLoadingGov ? 'Refreshing…' : 'Refresh'}</Button>
                 </div>
                 {isLoadingGov && !governance ? (
-                  <div className="disc-empty-state" style={{ padding: '24px 16px' }}>
-                    <span>Loading governance metrics, staged proposals, and archived HTML snapshots…</span>
-                  </div>
+                  <LoadingState label="Loading rule approvals" rows={3} />
                 ) : (governance?.proposals.length ?? 0) === 0 ? (
-                  <div className="disc-empty-state" style={{ padding: '24px 16px' }}>
-                    <span>No staged recipe proposals yet. Proposals created by agents appear here for approval before modifying production extraction rules.</span>
-                  </div>
+                  <EmptyState compact title="No rule changes waiting">
+                    Changes proposed by agents appear here for approval before they modify the extraction rules.
+                  </EmptyState>
                 ) : (
-                  <div className="disc-qtable-wrap">
-                    <table className="disc-qtable">
+                  <Table label="Rule changes waiting for approval">
+                    <table className="ui-table">
                       <thead>
                         <tr>
                           <th>Portal</th>
@@ -2141,37 +1794,13 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                             <td style={{ textAlign: 'right' }}>
                               {prop.status === 'pending' ? (
                                 <div style={{ display: 'inline-flex', gap: '6px' }}>
-                                  <button
-                                    type="button"
-                                    className="disc-btn primary sm"
-                                    disabled={proposalBusyId === prop.proposal_id}
-                                    onClick={() => void handleProposalAction(prop, 'approve')}
-                                  >
-                                    <FiCheck size={12} />
-                                    <span>Approve</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="disc-btn secondary sm"
-                                    disabled={proposalBusyId === prop.proposal_id}
-                                    onClick={() => void handleProposalAction(prop, 'reject')}
-                                  >
-                                    <FiX size={12} />
-                                    <span>Reject</span>
-                                  </button>
+                                  <Button variant="primary" size="sm" icon={<FiCheck size={12} />} disabled={proposalBusyId === prop.proposal_id} onClick={() => void handleProposalAction(prop, 'approve')}>Approve</Button>
+                                  <Button size="sm" icon={<FiX size={12} />} disabled={proposalBusyId === prop.proposal_id} onClick={() => void handleProposalAction(prop, 'reject')}>Reject</Button>
                                 </div>
                               ) : prop.status === 'approved' && prop.before && Object.keys(prop.before).length > 0 ? (
                                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                                   <span className="disc-cell-muted">{prop.approved_by || '—'}</span>
-                                  <button
-                                    type="button"
-                                    className="disc-btn secondary sm"
-                                    disabled={proposalBusyId === prop.proposal_id}
-                                    onClick={() => void handleProposalAction(prop, 'rollback')}
-                                  >
-                                    <FiRefreshCw size={12} />
-                                    <span>Rollback</span>
-                                  </button>
+                                  <Button size="sm" icon={<FiRefreshCw size={12} />} disabled={proposalBusyId === prop.proposal_id} onClick={() => void handleProposalAction(prop, 'rollback')}>Rollback</Button>
                                 </div>
                               ) : (
                                 <span className="disc-cell-muted">{prop.approved_by || '—'}</span>
@@ -2181,27 +1810,27 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </Table>
                 )}
               </div>
 
               <div className="disc-frame">
                 <div className="disc-frame-toolbar">
-                  <strong style={{ fontSize: '13px' }}>Archived HTML Snapshots</strong>
+                  <strong style={{ fontSize: 'var(--fs-sm)' }}>Page snapshots</strong>
                   <span className="disc-cell-muted">{formatNumber(governance?.snapshots.length ?? 0)} recent captures</span>
                 </div>
                 {(governance?.snapshots.length ?? 0) === 0 ? (
-                  <div className="disc-empty-state" style={{ padding: '24px 16px' }}>
-                    <span>No HTML snapshots archived yet. Run a portal sweep to store gzip snapshots cleanly under snapshots/.</span>
-                  </div>
+                  <EmptyState compact title="No page snapshots yet">
+                    A portal sweep stores a snapshot of each page it reads.
+                  </EmptyState>
                 ) : (
                   (() => {
                     const snaps = governance!.snapshots;
                     const { pageItems: pagedSnaps, safePage: safeSnapsPage } = slicePage(snaps, snapshotsPage, PAGE_SIZE);
                     return (
                       <>
-                        <div className="disc-qtable-wrap">
-                          <table className="disc-qtable">
+                        <Table label="Page snapshots">
+                          <table className="ui-table">
                             <thead>
                               <tr>
                                 <th>Portal</th>
@@ -2223,16 +1852,13 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
                                   <td className="disc-cell-muted">{sn.sha256.slice(0, 12)}</td>
                                   <td className="disc-cell-muted">{formatShortTime(sn.captured_at)}</td>
                                   <td style={{ textAlign: 'right' }}>
-                                    <button type="button" className="disc-btn secondary sm" onClick={() => void handlePreviewSnapshot(sn.id)}>
-                                      <FiFileText size={12} />
-                                      <span>Preview</span>
-                                    </button>
+                                    <Button size="sm" icon={<FiFileText size={12} />} onClick={() => void handlePreviewSnapshot(sn.id)}>Preview</Button>
                                   </td>
                                 </tr>
                               ))}
                             </tbody>
                           </table>
-                        </div>
+                        </Table>
                         <Pagination
                           page={safeSnapsPage}
                           pageSize={PAGE_SIZE}
@@ -2249,20 +1875,16 @@ export function DiscoveryView({ mode = 'discovery', onOpenBid, onBidsUpdated, on
               {previewSnap && (
                 <div className="disc-frame disc-snap-preview">
                   <div className="disc-frame-toolbar">
-                    <strong style={{ fontSize: '12.5px' }}>
+                    <strong style={{ fontSize: 'var(--fs-sm)' }}>
                       Snapshot Preview · {previewSnap.portal_id} ({previewSnap.sha256.slice(0, 12)})
                     </strong>
-                    <button type="button" className="disc-icon-only" onClick={() => setPreviewSnap(null)} aria-label="Close snapshot preview">
-                      <FiX size={13} />
-                    </button>
+                    <IconButton label="Close snapshot preview" icon={<FiX size={13} />} variant="secondary" onClick={() => setPreviewSnap(null)} />
                   </div>
                   <pre className="disc-snap-pre">{previewSnap.excerpt}</pre>
                 </div>
               )}
             </div>
           )}
-        </div>
-      </div>
-    </div>
+    </PageLayout>
   );
 }

@@ -13,7 +13,6 @@ const loaders = {
   KnowledgeView: () => import('../knowledge/KnowledgeView').then((m) => ({ default: m.KnowledgeView })),
   SettingsView: () => import('../settings/SettingsView').then((m) => ({ default: m.SettingsView })),
   ProfileView: () => import('../auth/ProfileView').then((m) => ({ default: m.ProfileView })),
-  GatewayLogsDrawer: () => import('../settings/GatewayLogsDrawer').then((m) => ({ default: m.GatewayLogsDrawer })),
 };
 
 export const DiscoveryView = lazy(loaders.DiscoveryView);
@@ -22,7 +21,6 @@ export const ProposalsView = lazy(loaders.ProposalsView);
 export const KnowledgeView = lazy(loaders.KnowledgeView);
 export const SettingsView = lazy(loaders.SettingsView);
 export const ProfileView = lazy(loaders.ProfileView);
-export const GatewayLogsDrawer = lazy(loaders.GatewayLogsDrawer);
 
 let preloaded = false;
 

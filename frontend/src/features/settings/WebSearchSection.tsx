@@ -1,5 +1,6 @@
-import { FiEye, FiEyeOff, FiGlobe, FiRefreshCw, FiSave } from 'react-icons/fi';
+import { FiEye, FiEyeOff, FiGlobe, FiSave } from 'react-icons/fi';
 
+import { Button, IconButton, Input } from '../../shared/ui/primitives';
 interface WebSearchSectionProps {
   activeProvider?: string;
   maskedKey?: string;
@@ -42,48 +43,21 @@ export function WebSearchSection({
             : 'DuckDuckGo (free)'}
         </label>
         <div className="settings-key-wrapper">
-          <input
+          <Input
             id="settings-websearch-key"
             type={showKey ? 'text' : 'password'}
             autoComplete="new-password"
-            className="settings-input"
             placeholder="OpenRouter API key for Perplexity search (sk-or-...)"
             value={webSearchKey}
             onChange={(e) => onKeyChange(e.target.value)}
           />
-          <button
-            type="button"
-            className="settings-key-toggle-btn"
-            onClick={onToggleShowKey}
-            title={showKey ? 'Hide key' : 'Show key'}
-          >
-            {showKey ? <FiEyeOff size={15} /> : <FiEye size={15} />}
-          </button>
+          <IconButton label={showKey ? 'Hide key' : 'Show key'} icon={showKey ? <FiEyeOff size={15} /> : <FiEye size={15} />} size="sm" onClick={onToggleShowKey} />
         </div>
       </div>
 
       <div className="settings-actions-bar">
-        <button
-          type="button"
-          className="settings-btn settings-btn-secondary"
-          onClick={() => onSave(null)}
-          disabled={isSaving || activeProvider !== 'perplexity'}
-        >
-          <FiGlobe size={13} />
-          <span>Use DuckDuckGo</span>
-        </button>
-        <button
-          type="submit"
-          className="settings-btn settings-btn-primary"
-          disabled={isSaving || !webSearchKey.trim()}
-        >
-          {isSaving ? (
-            <FiRefreshCw size={13} style={{ animation: 'spin 0.8s linear infinite' }} />
-          ) : (
-            <FiSave size={13} />
-          )}
-          <span>Use Perplexity</span>
-        </button>
+        <Button icon={<FiGlobe size={13} />} onClick={() => onSave(null)} disabled={isSaving || activeProvider !== 'perplexity'}>Use DuckDuckGo</Button>
+        <Button type="submit" variant="primary" icon={<FiSave size={13} />} loading={isSaving} disabled={!webSearchKey.trim()}>Use Perplexity</Button>
       </div>
     </form>
   );

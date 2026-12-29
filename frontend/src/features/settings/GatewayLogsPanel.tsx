@@ -17,9 +17,10 @@ import {
   FiServer,
 } from 'react-icons/fi';
 import { useGatewayLogs } from './useGatewayLogs';
-import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/data';
 import type { GatewayLogCategory, GatewayLogEntry, GatewayLogLevel } from '../../shared/types/logs';
 
+import { Button, IconButton, Input, SegmentedControl, Tooltip } from '../../shared/ui/primitives';
 interface GatewayLogsPanelProps {
   enabled?: boolean;
   compact?: boolean;
@@ -175,99 +176,37 @@ export function GatewayLogsPanel({ enabled = true, compact = false }: GatewayLog
             {isPaused ? 'Paused' : connected && streamActive ? 'Live Stream' : connected ? 'Connected' : 'Disconnected'}
           </span>
 
-          <div className="gw-logs-mode-switch" role="group" aria-label="Log view mode">
-            <button
-              type="button"
-              className={`gw-logs-mode-btn ${viewMode === 'clean' ? 'active' : ''}`}
-              onClick={() => setViewMode('clean')}
-              title="Hide internal SQLite and heartbeat chatter"
-            >
-              Clean Activity
-            </button>
-            <button
-              type="button"
-              className={`gw-logs-mode-btn ${viewMode === 'raw' ? 'active' : ''}`}
-              onClick={() => setViewMode('raw')}
-              title="Show every internal gateway engine log"
-            >
-              All / Raw
-            </button>
-          </div>
+          <SegmentedControl label="Log view mode" size="sm" value={viewMode} onChange={setViewMode}
+            options={[
+              { value: 'clean', label: <Tooltip content="Hide internal SQLite and heartbeat chatter"><span>Clean Activity</span></Tooltip> },
+              { value: 'raw', label: <Tooltip content="Show every internal gateway engine log"><span>All / Raw</span></Tooltip> },
+            ]} />
         </div>
 
         <div className="gw-logs-actions">
-          <button
-            type="button"
-            className="gw-logs-icon-btn"
-            onClick={togglePause}
-            title={isPaused ? 'Resume live stream' : 'Pause live stream'}
-          >
-            {isPaused ? <FiPlay size={13} /> : <FiPause size={13} />}
-            <span>{isPaused ? 'Resume' : 'Pause'}</span>
-          </button>
-          <button
-            type="button"
-            className={`gw-logs-icon-btn ${autoScroll ? 'active' : ''}`}
-            onClick={() => setAutoScroll((v) => !v)}
-            title="Auto-scroll to latest log"
-          >
-            <span>Auto-scroll</span>
-          </button>
-          <button type="button" className="gw-logs-icon-btn" onClick={refresh} title="Refresh snapshot">
-            <FiRefreshCw size={13} />
-          </button>
-          <button type="button" className="gw-logs-icon-btn" onClick={clearLogs} title="Clear view">
-            <FiTrash2 size={13} />
-          </button>
-          <button
-            type="button"
-            className="gw-logs-icon-btn"
-            onClick={handleDownload}
-            disabled={visibleEntries.length === 0}
-            title="Download visible logs"
-          >
-            <FiDownload size={13} />
-          </button>
+          <Button variant="ghost" size="sm" icon={isPaused ? <FiPlay size={13} /> : <FiPause size={13} />} onClick={togglePause}
+            aria-label={isPaused ? 'Resume live stream' : 'Pause live stream'}>
+            {isPaused ? 'Resume' : 'Pause'}
+          </Button>
+          <Button variant="ghost" size="sm" pressed={autoScroll} onClick={() => setAutoScroll((v) => !v)}>Auto-scroll</Button>
+          <IconButton label="Refresh snapshot" icon={<FiRefreshCw size={13} />} size="sm" onClick={refresh} />
+          <IconButton label="Clear view" icon={<FiTrash2 size={13} />} size="sm" onClick={clearLogs} />
+          <IconButton label="Download visible logs" icon={<FiDownload size={13} />} size="sm" onClick={handleDownload} disabled={visibleEntries.length === 0} />
         </div>
       </div>
 
       {/* Filters Row */}
       <div className="gw-logs-filters">
-        <div className="gw-logs-level-pills">
-          <button
-            type="button"
-            className={`gw-level-pill ${levelFilter === 'ALL' ? 'active' : ''}`}
-            onClick={() => setLevelFilter('ALL')}
-          >
-            All ({counts.all})
-          </button>
-          <button
-            type="button"
-            className={`gw-level-pill info ${levelFilter === 'INFO' ? 'active' : ''}`}
-            onClick={() => setLevelFilter('INFO')}
-          >
-            Info ({counts.info})
-          </button>
-          <button
-            type="button"
-            className={`gw-level-pill warn ${levelFilter === 'WARN' ? 'active' : ''}`}
-            onClick={() => setLevelFilter('WARN')}
-          >
-            Warn ({counts.warn})
-          </button>
-          <button
-            type="button"
-            className={`gw-level-pill error ${levelFilter === 'ERROR' ? 'active' : ''}`}
-            onClick={() => setLevelFilter('ERROR')}
-          >
-            Error ({counts.error})
-          </button>
-        </div>
+        <SegmentedControl label="Log level" size="sm" value={levelFilter} onChange={setLevelFilter}
+          options={[
+            { value: 'ALL', label: 'All', count: counts.all },
+            { value: 'INFO', label: 'Info', count: counts.info },
+            { value: 'WARN', label: 'Warn', count: counts.warn },
+            { value: 'ERROR', label: 'Error', count: counts.error },
+          ]} />
 
         <div className="gw-logs-search">
-          <FiSearch size={13} />
-          <input
-            type="text"
+          <Input size="sm" icon={<FiSearch size={13} />} aria-label="Filter logs"
             placeholder="Filter by message, model, subsystem..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -278,7 +217,7 @@ export function GatewayLogsPanel({ enabled = true, compact = false }: GatewayLog
       {systemResources && (
         <div
           className="gw-logs-filters"
-          style={{ gap: '12px', flexWrap: 'wrap', fontSize: '12px', paddingTop: '6px', paddingBottom: '6px' }}
+          style={{ gap: '12px', flexWrap: 'wrap', fontSize: 'var(--fs-xs)', paddingTop: '6px', paddingBottom: '6px' }}
         >
           <span>
             <strong>Compute:</strong> {systemResources.device.toUpperCase()} ({systemResources.cpu_cores} cores)
@@ -331,15 +270,10 @@ export function GatewayLogsPanel({ enabled = true, compact = false }: GatewayLog
                   </span>
                   <span className="gw-log-summary">{entry.summary}</span>
                   {hasDetails && (
-                    <button
-                      type="button"
-                      className="gw-log-expand-btn"
-                      onClick={() => toggleExpand(entry.id)}
-                      title="Inspect raw details"
-                    >
-                      {isExpanded ? <FiChevronDown size={13} /> : <FiChevronRight size={13} />}
-                      <span>Details</span>
-                    </button>
+                    <Button variant="ghost" size="sm" icon={isExpanded ? <FiChevronDown size={13} /> : <FiChevronRight size={13} />}
+                      aria-expanded={isExpanded} onClick={() => toggleExpand(entry.id)}>
+                      Details
+                    </Button>
                   )}
                 </div>
 

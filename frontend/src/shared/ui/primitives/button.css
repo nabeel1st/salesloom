@@ -1,0 +1,138 @@
+/* Button and IconButton: the only button styles in the app (docs/design-system.md#buttons). */
+
+.ui-btn,
+.ui-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-weight: var(--fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.ui-btn svg,
+.ui-icon-btn svg {
+  flex: none;
+}
+
+/* ---- sizes ---- */
+.ui-btn { gap: var(--space-2); }
+.ui-btn.size-sm { height: 28px; padding: 0 10px; font-size: var(--fs-sm); }
+.ui-btn.size-md { height: 34px; padding: 0 var(--space-3); font-size: var(--fs-sm); }
+.ui-btn.size-lg { height: 40px; padding: 0 var(--space-4); font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.ui-btn.is-full { width: 100%; }
+
+.ui-icon-btn.size-sm { width: 28px; height: 28px; border-radius: var(--radius-sm); }
+.ui-icon-btn.size-md { width: 34px; height: 34px; }
+.ui-icon-btn.size-lg { width: 40px; height: 40px; }
+
+/* ---- variants ---- */
+:is(.ui-btn, .ui-icon-btn).variant-primary {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+:is(.ui-btn, .ui-icon-btn).variant-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+:is(.ui-btn, .ui-icon-btn).variant-secondary {
+  background: var(--bg-card);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+:is(.ui-btn, .ui-icon-btn).variant-secondary:hover:not(:disabled) { background: var(--bg-card-hover); }
+
+:is(.ui-btn, .ui-icon-btn).variant-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+:is(.ui-btn, .ui-icon-btn).variant-ghost:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+:is(.ui-btn, .ui-icon-btn).variant-danger {
+  background: var(--danger);
+  color: var(--text-on-accent);
+}
+:is(.ui-btn, .ui-icon-btn).variant-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, var(--text-primary)); }
+
+:is(.ui-btn, .ui-icon-btn).variant-danger-secondary {
+  background: var(--bg-card);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+:is(.ui-btn, .ui-icon-btn).variant-danger-secondary:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+.ui-btn.variant-link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font-weight: var(--fw-medium);
+}
+.ui-btn.variant-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+
+/* toggled on (e.g. a filter or panel that is open) */
+.ui-btn[aria-pressed="true"],
+.ui-icon-btn[aria-pressed="true"],
+.ui-btn[aria-expanded="true"].variant-secondary,
+.ui-icon-btn[aria-expanded="true"].variant-secondary {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+/* ---- states ---- */
+.ui-btn:active:not(:disabled),
+.ui-icon-btn:active:not(:disabled) {
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+
+.ui-btn:focus-visible,
+.ui-icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-btn:disabled,
+.ui-icon-btn:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  color: var(--text-disabled);
+  box-shadow: none;
+}
+.ui-btn:disabled:is(.variant-primary, .variant-danger, .variant-secondary, .variant-danger-secondary),
+.ui-icon-btn:disabled:is(.variant-primary, .variant-danger, .variant-secondary, .variant-danger-secondary) {
+  background: var(--bg-disabled);
+  border-color: var(--border-subtle);
+}
+
+/* loading: the label stays (width does not jump); the spinner replaces the icon */
+.ui-btn[aria-busy="true"] { cursor: progress; }
+.ui-btn[aria-busy="true"]:disabled { color: var(--text-secondary); }
+.ui-btn[aria-busy="true"]:disabled.variant-primary,
+.ui-btn[aria-busy="true"]:disabled.variant-danger {
+  background: color-mix(in srgb, var(--accent) 70%, var(--bg-card));
+  color: var(--text-on-accent);
+  border-color: transparent;
+}
+
+@media (pointer: coarse) {
+  .ui-btn.size-sm, .ui-btn.size-md { min-height: 40px; }
+  .ui-icon-btn { min-width: 40px; min-height: 40px; }
+}

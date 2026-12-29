@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { RfpClause } from '../../api/bidsApi';
 import { CitationsToggle, SourceCite, useShowCitations } from './SourceCite';
 
+import { Button, SegmentedControl } from '../../shared/ui/primitives';
 /** The contract and commercial clauses the bidder is bound by: the RFP's own words (via the citation), and what each
  *  means for us in plain words. */
 export function ClausesPanel({ clauses, onRerun, busy }: { clauses: RfpClause[]; onRerun?: () => void; busy?: boolean }) {
@@ -15,9 +16,7 @@ export function ClausesPanel({ clauses, onRerun, busy }: { clauses: RfpClause[];
       <div className="wf-matrix-empty">
         <p>No clauses in this report yet. Reports made before clause extraction need one more qualification run.</p>
         {onRerun && (
-          <button type="button" className="wf-btn primary" disabled={busy} onClick={onRerun}>
-            {busy ? 'Re-running…' : 'Re-run the qualification'}
-          </button>
+          <Button variant="primary" disabled={busy} onClick={onRerun}>{busy ? 'Re-running…' : 'Re-run the qualification'}</Button>
         )}
       </div>
     );
@@ -26,14 +25,12 @@ export function ClausesPanel({ clauses, onRerun, busy }: { clauses: RfpClause[];
   return (
     <div className="wf-clauses">
       <div className="wf-matrix-filters">
-        <div className="wf-pill-group" role="group" aria-label="Filter clauses by category">
-          {['all', ...categories].map((c) => (
-            <button key={c} type="button" className={`wf-filter-chip ${category === c ? 'active' : ''}`} onClick={() => setCategory(c)}>
-              <span>{c === 'all' ? 'All' : c}</span>
-              <span className="wf-chip-num">{c === 'all' ? clauses.length : clauses.filter((x) => (x.category || 'Other') === c).length}</span>
-            </button>
-          ))}
-        </div>
+        <SegmentedControl label="Filter clauses by category" size="sm" value={category} onChange={setCategory}
+          options={['all', ...categories].map((c) => ({
+            value: c,
+            label: c === 'all' ? 'All' : c,
+            count: c === 'all' ? clauses.length : clauses.filter((x) => (x.category || 'Other') === c).length,
+          }))} />
         <CitationsToggle />
       </div>
       <ul className="wf-clause-list">

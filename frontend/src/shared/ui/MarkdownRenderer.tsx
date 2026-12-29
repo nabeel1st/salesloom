@@ -2,6 +2,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useState, type ReactNode } from 'react';
 import { FiCopy, FiCheck } from 'react-icons/fi';
+import { Button } from './primitives';
 
 interface MarkdownRendererProps {
   content: string;
@@ -141,10 +142,10 @@ function CodeBlock({ language, children }: { language: string; children: string 
     <div className="code-block">
       <div className="code-block-header">
         <span className="code-block-lang">{language}</span>
-        <button className="code-block-copy" onClick={handleCopy} title="Copy code">
-          {copied ? <FiCheck size={14} /> : <FiCopy size={14} />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
+        <Button variant="ghost" size="sm" onClick={handleCopy} aria-label={copied ? 'Copied' : 'Copy code'}
+          icon={copied ? <FiCheck size={14} /> : <FiCopy size={14} />}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
       </div>
       <pre>
         <code>{children}</code>

@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { FiAlertTriangle, FiRefreshCw, FiRotateCcw } from 'react-icons/fi';
+import { Button } from './primitives';
 import './errorBoundary.css';
 
 /**
@@ -59,13 +60,9 @@ export class ErrorBoundary extends Component<Props, State> {
         <code className="eb-detail">{error.message}</code>
         <div className="eb-actions">
           {!chunk && (
-            <button type="button" className="eb-btn" onClick={() => this.setState({ error: null })}>
-              <FiRotateCcw size={13} /><span>Try again</span>
-            </button>
+            <Button icon={<FiRotateCcw size={13} />} onClick={() => this.setState({ error: null })}>Try again</Button>
           )}
-          <button type="button" className="eb-btn primary" onClick={() => window.location.reload()}>
-            <FiRefreshCw size={13} /><span>Reload</span>
-          </button>
+          <Button variant="primary" icon={<FiRefreshCw size={13} />} onClick={() => window.location.reload()}>Reload</Button>
         </div>
       </div>
     );

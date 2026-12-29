@@ -17,6 +17,8 @@ import { askText } from '../../shared/ui/Dialog';
 import { formatDateTime } from '../../shared/utils/formatting';
 import { KnowledgeForm, displayValue, fieldsByPath, getPath } from './KnowledgeForm';
 
+import { Button, Select } from '../../shared/ui/primitives';
+import { Alert } from '../../shared/ui/feedback';
 /**
  * One request from the bid team (an answer to a tender requirement, ticked "update company knowledge"). The AI
  * proposes which record it changes; the admin checks the change field by field, adjusts it, and approves it into
@@ -118,10 +120,8 @@ export function RequestReview({ request, categories, onDone }: {
             <li key={a.ref}>
               <FiFileText size={13} className="kn-doc-icon" />
               <span className="kn-doc-title">{a.file_name}</span>
-              <button type="button" className="kn-link" onClick={() => void openKnowledgeFile({ suggestion: request.id, ref: a.ref })
-                .catch((err) => toast.error(knowledgeErrorText(err)))}>
-                <FiExternalLink size={12} /> Open
-              </button>
+              <Button variant="link" icon={<FiExternalLink size={12} />} onClick={() => void openKnowledgeFile({ suggestion: request.id, ref: a.ref })
+                .catch((err) => toast.error(knowledgeErrorText(err)))}>Open</Button>
             </li>
           ))}
         </ul>
@@ -137,18 +137,18 @@ export function RequestReview({ request, categories, onDone }: {
             <div className="kn-review-target">
               <label className="kn-field">
                 <span className="kn-field-label">Category</span>
-                <select className="kn-input" value={review?.category || ''} onChange={(e) => {
+                <Select value={review?.category || ''} onChange={(e) => {
                   const id = e.target.value;
                   setReview(id ? { category: id, index: null, record: {} } : null);
                 }}>
                   <option value="">{request.attachments.length ? 'Only add the attached file as a document' : 'Choose…'}</option>
                   {choosable.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-                </select>
+                </Select>
               </label>
               {review && view && !view.category.single && (
                 <label className="kn-field">
                   <span className="kn-field-label">Record</span>
-                  <select className="kn-input" value={review.index == null ? '' : String(review.index)} onChange={(e) => {
+                  <Select value={review.index == null ? '' : String(review.index)} onChange={(e) => {
                     const index = e.target.value === '' ? null : Number(e.target.value);
                     const base = index == null ? view.blank : view.records.find((r) => r.index === index)?.data || {};
                     setReview({ ...review, index, record: { ...base } });
@@ -157,7 +157,7 @@ export function RequestReview({ request, categories, onDone }: {
                     {view.records.filter((r) => !r.archived).map((r) => (
                       <option key={r.pointer} value={String(r.index)}>{r.title}</option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
             </div>
@@ -187,22 +187,15 @@ export function RequestReview({ request, categories, onDone }: {
         )}
       </div>
 
-      {error && <div className="kn-alert error" role="alert">{error}</div>}
+      {error && <Alert tone="danger">{error}</Alert>}
 
       <div className="kn-detail-actions">
         {review && view && (
-          <button type="button" className="wf-btn secondary" onClick={() => setEditingFields((v) => !v)} disabled={busy}>
-            <FiEdit3 size={13} /><span>{editingFields ? 'Show changes' : 'Edit fields'}</span>
-          </button>
+          <Button icon={<FiEdit3 size={13} />} onClick={() => setEditingFields((v) => !v)} disabled={busy}>{editingFields ? 'Show changes' : 'Edit fields'}</Button>
         )}
         <span className="kn-grow" />
-        <button type="button" className="wf-btn secondary kn-danger-btn" onClick={() => void reject()} disabled={busy}>
-          <FiX size={13} /><span>Reject</span>
-        </button>
-        <button type="button" className="wf-btn primary" onClick={() => void approve()}
-          disabled={busy || thinking || (!review && !request.attachments.length)}>
-          <FiCheck size={13} /><span>Approve</span>
-        </button>
+        <Button variant="danger-secondary" icon={<FiX size={13} />} onClick={() => void reject()} disabled={busy}>Reject</Button>
+        <Button variant="primary" icon={<FiCheck size={13} />} onClick={() => void approve()} disabled={busy || thinking || (!review && !request.attachments.length)}>Approve</Button>
       </div>
     </section>
   );

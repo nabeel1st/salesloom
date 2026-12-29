@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FiDownload, FiExternalLink } from 'react-icons/fi';
 import { saveDiagramImages, type Diagram, type DiagramTheme, type Section } from '../../api/proposalApi';
 
+import { Button } from '../../shared/ui/primitives';
 /**
  * The Solution Diagrams section's figures. The server stores each diagram as Mermaid; the browser draws it (mermaid.js,
  * loaded on first use) in the brand's house style, and `syncDiagramImages` uploads a PNG of every figure whose current
@@ -196,9 +197,7 @@ export function DiagramFigure({ diagram, theme }: { diagram: Diagram; theme?: Di
       )}
       <span className="pp-figure-caption">Figure {diagram.figure}: {diagram.title}</span>
       <span className="pp-figure-tools">
-        <button type="button" className="wf-btn secondary" onClick={() => downloadText(diagram.mermaid, `${diagram.id}.mmd`)}>
-          <FiDownload size={12} /><span>Mermaid source (.mmd)</span>
-        </button>
+        <Button icon={<FiDownload size={12} />} onClick={() => downloadText(diagram.mermaid, `${diagram.id}.mmd`)}>Mermaid source (.mmd)</Button>
         <a className="wf-btn secondary" href={mermaidLiveUrl(diagram.mermaid)} target="_blank" rel="noopener noreferrer">
           <FiExternalLink size={12} /><span>Open in Mermaid Live</span>
         </a>

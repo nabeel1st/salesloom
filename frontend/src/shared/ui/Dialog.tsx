@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useOverlay } from './hooks/useOverlay';
 import { FiAlertTriangle, FiEdit3, FiHelpCircle, FiX } from 'react-icons/fi';
+import { Button, IconButton, Input, Textarea } from './primitives';
 import './dialog.css';
 
 /** In-app dialogs that replace the browser's prompt / confirm boxes.
@@ -80,6 +82,8 @@ function DialogCard({ request, onClose }: { request: Request; onClose: (value: b
   const [touched, setTouched] = useState(false);
   const inputRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const tone = options.tone || 'default';
   const missing = Boolean(text?.required) && !value.trim();
 
@@ -90,23 +94,19 @@ function DialogCard({ request, onClose }: { request: Request; onClose: (value: b
     onClose(value.trim());
   };
 
-  useEffect(() => {
-    (text ? inputRef.current : confirmRef.current)?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // a destructive confirmation starts on Cancel, so a stray Enter cannot delete anything
+  useOverlay(panelRef, { onEscape: cancel, initialFocus: text ? inputRef : tone === 'danger' ? cancelRef : confirmRef });
 
   const Icon = tone === 'danger' ? FiAlertTriangle : text ? FiEdit3 : FiHelpCircle;
   const fieldId = 'app-dialog-field';
   return (
     <div className="app-dialog-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) cancel(); }}>
-      <div className={`app-dialog ${tone}`} role={tone === 'danger' ? 'alertdialog' : 'dialog'} aria-modal="true"
+      <div ref={panelRef} tabIndex={-1} className={`app-dialog ${tone}`} role={tone === 'danger' ? 'alertdialog' : 'dialog'} aria-modal="true"
         aria-labelledby="app-dialog-title" aria-describedby={options.message ? 'app-dialog-message' : undefined}>
         <div className="app-dialog-head">
           <span className={`app-dialog-icon ${tone}`}><Icon size={16} /></span>
           <h3 id="app-dialog-title" className="app-dialog-title">{options.title}</h3>
-          <button type="button" className="app-dialog-close" aria-label="Close" onClick={cancel}><FiX size={16} /></button>
+          <IconButton label="Close" icon={<FiX size={16} />} size="sm" tooltip={false} onClick={cancel} />
         </div>
         <form className="app-dialog-body" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           {options.message && <div id="app-dialog-message" className="app-dialog-message">{options.message}</div>}
@@ -118,29 +118,32 @@ function DialogCard({ request, onClose }: { request: Request; onClose: (value: b
                 </label>
               )}
               {text.multiline ? (
-                <textarea id={fieldId} ref={inputRef} rows={text.monospace ? 6 : 4} value={value} placeholder={text.placeholder}
-                  className={`app-dialog-input ${text.monospace ? 'mono' : ''} ${touched && missing ? 'invalid' : ''}`}
+                <Textarea id={fieldId} ref={inputRef} rows={text.monospace ? 6 : 4} value={value} placeholder={text.placeholder}
+                  monospace={text.monospace} invalid={touched && missing}
+                  aria-describedby={touched && missing ? 'app-dialog-error' : text.hint ? 'app-dialog-hint' : undefined}
                   onChange={(e) => setValue(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }} />
               ) : (
-                <input id={fieldId} ref={inputRef} type="text" value={value} placeholder={text.placeholder}
-                  className={`app-dialog-input ${touched && missing ? 'invalid' : ''}`} onChange={(e) => setValue(e.target.value)} />
+                <Input id={fieldId} ref={inputRef} type="text" value={value} placeholder={text.placeholder}
+                  invalid={touched && missing}
+                  aria-describedby={touched && missing ? 'app-dialog-error' : text.hint ? 'app-dialog-hint' : undefined}
+                  onChange={(e) => setValue(e.target.value)} />
               )}
               {touched && missing
-                ? <div className="app-dialog-error" role="alert">This field is required.</div>
-                : text.hint && <div className="app-dialog-hint">{text.hint}</div>}
+                ? <div id="app-dialog-error" className="app-dialog-error" role="alert">This field is required.</div>
+                : text.hint && <div id="app-dialog-hint" className="app-dialog-hint">{text.hint}</div>}
             </div>
           )}
           <div className="app-dialog-actions">
             {options.link && (
-              <button type="button" className="app-dialog-link" onClick={() => { cancel(); options.link?.onSelect(); }}>
+              <Button variant="link" className="app-dialog-link" onClick={() => { cancel(); options.link?.onSelect(); }}>
                 {options.link.label}
-              </button>
+              </Button>
             )}
-            <button type="button" className="app-dialog-btn secondary" onClick={cancel}>{options.cancelLabel || 'Cancel'}</button>
-            <button type="submit" ref={confirmRef} className={`app-dialog-btn ${tone === 'danger' ? 'danger' : 'primary'}`}>
+            <Button ref={cancelRef} onClick={cancel}>{options.cancelLabel || 'Cancel'}</Button>
+            <Button type="submit" ref={confirmRef} variant={tone === 'danger' ? 'danger' : 'primary'}>
               {options.confirmLabel || (text ? 'Save' : 'Confirm')}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

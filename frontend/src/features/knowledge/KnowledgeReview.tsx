@@ -12,6 +12,9 @@ import {
 import { formatDateTime } from '../../shared/utils/formatting';
 import { RequestReview } from './RequestReview';
 
+import { Button } from '../../shared/ui/primitives';
+import { EmptyState, LoadingState } from '../../shared/ui/feedback';
+import { askConfirm } from '../../shared/ui/Dialog';
 /** The Review tab: one queue, top to bottom. Requests from the bid team are checked and approved (or rejected); every
  *  approved request, edit and archive then waits under "Ready to publish" until Publish saves them as one version. */
 
@@ -49,16 +52,12 @@ export function KnowledgeReview({ overview, busy, onPublish, onChanged }: Props)
     : requests?.length ? { kind: 'request', id: requests[0].id }
     : draft.length ? { kind: 'change', id: draft[0].id } : null;
 
-  if (requests === null) return <div className="kn-empty">Loading…</div>;
+  if (requests === null) return <LoadingState label="Loading the review queue" rows={3} />;
   if (requests.length === 0 && draft.length === 0) {
     return (
-      <div className="kn-empty kn-empty-big">
-        <FiCheckCircle size={26} />
-        <strong>Nothing to review</strong>
-        <span className="kn-muted">
-          Requests from the bid team ("update company knowledge" on a requirement) and your unpublished edits appear here.
-        </span>
-      </div>
+      <EmptyState icon={<FiCheckCircle />} title="Nothing to review">
+        Requests from the bid team ("update company knowledge" on a requirement) and your unpublished edits appear here.
+      </EmptyState>
     );
   }
 
@@ -77,9 +76,7 @@ export function KnowledgeReview({ overview, busy, onPublish, onChanged }: Props)
         </QueueGroup>
         <QueueGroup title="Ready to publish" count={draft.length} empty="No unpublished changes."
           action={draft.length > 0 && (
-            <button type="button" className="wf-btn primary kn-queue-publish" disabled={busy} onClick={onPublish}>
-              <FiUploadCloud size={13} /><span>{busy ? 'Publishing…' : `Publish ${draft.length}`}</span>
-            </button>
+            <Button variant="primary" className="kn-queue-publish" icon={<FiUploadCloud size={13} />} disabled={busy} onClick={onPublish}>{busy ? 'Publishing…' : `Publish ${draft.length}`}</Button>
           )}>
           {draft.map((d) => (
             <QueueItem key={d.id} active={active?.kind === 'change' && active.id === d.id}
@@ -128,6 +125,12 @@ function QueueItem({ active, title, meta, onClick }: { active: boolean; title: s
 function ChangeDetail({ change, busy, onChanged }: { change: DraftEntry; busy: boolean; onChanged: (message: string) => void }) {
   const [working, setWorking] = useState(false);
   const discard = async () => {
+    if (!(await askConfirm({
+      title: 'Discard this change?',
+      message: "The unpublished edit is thrown away and the published version stays as it is. This can't be undone.",
+      confirmLabel: 'Discard change',
+      tone: 'danger',
+    }))) return;
     setWorking(true);
     try {
       await discardChange(change.id);
@@ -153,9 +156,7 @@ function ChangeDetail({ change, busy, onChanged }: { change: DraftEntry; busy: b
         version (the previous version is kept) and updates qualification and proposals.
       </p>
       <div className="kn-detail-actions">
-        <button type="button" className="wf-btn secondary kn-danger-btn" disabled={busy || working} onClick={() => void discard()}>
-          <FiTrash2 size={13} /><span>{working ? 'Discarding…' : 'Discard change'}</span>
-        </button>
+        <Button variant="danger-secondary" icon={<FiTrash2 size={13} />} disabled={busy || working} onClick={() => void discard()}>{working ? 'Discarding…' : 'Discard change'}</Button>
       </div>
     </section>
   );

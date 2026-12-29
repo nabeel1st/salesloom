@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { FiAlertCircle, FiArrowRight, FiCheckCircle, FiInfo, FiX } from 'react-icons/fi';
+import { Button, IconButton } from './primitives';
 import './toast.css';
 
-/** Site-wide toasts: short results of an action, slid in at the top right, gone after 5 seconds (a bar shows the time
- *  left; hovering pauses it). Page state that must stay on screen (a load failure) stays inline instead.
+/** Site-wide toasts: short results of an action, slid in at the top right. Successes close after 4 seconds and notices
+ *  after 6 (a bar shows the time left; hovering pauses it); errors stay until dismissed, so they cannot be missed.
+ *  Page state that must stay on screen (a load failure) is an inline Alert instead. Background events (a qualification
+ *  or proposal finished while you were elsewhere) also go to the notifications bell; results of what you just did do not.
  *
  *    toast.success('Proposal exported.');
  *    toast.error(errorText(err));
@@ -79,17 +82,18 @@ function ToastCard({ item }: { item: ToastItem }) {
         {item.title && <strong className="toast-title">{item.title}</strong>}
         <p className="toast-msg">{item.message}</p>
         {item.action && (
-          <button type="button" className="toast-action"
+          <Button variant="primary" size="sm" className="toast-action" iconEnd={<FiArrowRight size={12} />}
             onClick={() => { dismiss(item.id); item.action!.onSelect(); }}>
-            <span>{item.action.label}</span><FiArrowRight size={12} />
-          </button>
+            {item.action.label}
+          </Button>
         )}
       </div>
-      <button type="button" className="toast-close" onClick={() => dismiss(item.id)} aria-label="Dismiss">
-        <FiX size={13} />
-      </button>
-      {/* the timer: a CSS animation (paused on hover) whose end closes the toast */}
-      <span className="toast-timer" aria-hidden="true" onAnimationEnd={() => dismiss(item.id)} />
+      <IconButton label="Dismiss" icon={<FiX size={13} />} size="sm" tooltip={false} className="toast-close"
+        onClick={() => dismiss(item.id)} />
+      {/* the timer: a CSS animation (paused on hover) whose end closes the toast; errors have none and stay */}
+      {tone !== 'error' && (
+        <span className={`toast-timer ${item.action ? 'is-long' : ''}`} aria-hidden="true" onAnimationEnd={() => dismiss(item.id)} />
+      )}
     </aside>
   );
 }

@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { FiEdit3, FiTrash2 } from 'react-icons/fi';
+import { FiEdit3, FiMoreHorizontal, FiTrash2 } from 'react-icons/fi';
 import { deleteProposal, startProposalUpdate } from '../../api/proposalApi';
 import { askConfirm, askText } from '../../shared/ui/Dialog';
 import { errorText } from './ProposalTabs';
 
+import { Button, IconButton } from '../../shared/ui/primitives';
+import { Menu } from '../../shared/ui/overlays/Menu';
 /** Update (rewrite the whole proposal, optionally following an instruction) and Delete (the bid returns to Gate 1).
  *  Icon buttons on the Proposals list; labelled buttons on a proposal's page. */
 
@@ -63,21 +65,24 @@ export function ProposalActions({ rfpId, title, running, labelled = false, onDon
   const why = running ? 'Wait for the current work to finish' : undefined;
   return labelled ? (
     <div className="pr-actions">
-      <button type="button" className="wf-btn secondary" disabled={disabled} title={why} onClick={() => void update()}>
-        <FiEdit3 size={13} /><span>Update</span>
-      </button>
-      <button type="button" className="wf-btn secondary" disabled={disabled} title={why} onClick={() => void remove()}>
-        <FiTrash2 size={13} /><span>Delete</span>
-      </button>
+      <Button icon={<FiEdit3 size={13} />} disabled={disabled} title={why} onClick={() => void update()}>Rewrite…</Button>
+      <Button variant="danger-secondary" icon={<FiTrash2 size={13} />} disabled={disabled} title={why} onClick={() => void remove()}>Delete…</Button>
     </div>
   ) : (
     <div className="pr-actions">
-      <button type="button" className="pr-icon-btn" disabled={disabled} title={why || 'Update proposal'} aria-label="Update proposal" onClick={() => void update()}>
-        <FiEdit3 size={14} />
-      </button>
-      <button type="button" className="pr-icon-btn danger" disabled={disabled} title={why || 'Delete proposal'} aria-label="Delete proposal" onClick={() => void remove()}>
-        <FiTrash2 size={14} />
-      </button>
+      <Menu
+        label={`Actions for ${title}`}
+        items={[
+          { id: 'rewrite', label: 'Rewrite proposal…', description: 'Write it again with the latest RFP data and knowledge',
+            icon: <FiEdit3 size={14} />, onSelect: () => void update() },
+          { id: 'delete', label: 'Delete proposal…', icon: <FiTrash2 size={14} />, tone: 'danger', separatorBefore: true,
+            onSelect: () => void remove() },
+        ]}
+        trigger={(props) => (
+          <IconButton {...props} label={`More actions for ${title}`} icon={<FiMoreHorizontal size={15} />}
+            tooltip={why || 'More actions'} disabled={disabled} />
+        )}
+      />
     </div>
   );
 }

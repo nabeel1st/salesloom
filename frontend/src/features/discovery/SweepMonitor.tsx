@@ -3,6 +3,7 @@ import { FiAlertTriangle, FiCheck, FiChevronRight, FiClock, FiLoader, FiMinus, F
 import type { DiscoveryJobState, PortalLiveState } from '../../api/discoveryApi';
 import { LivePanel, LivePanelHeader, SegmentedBar, formatElapsed } from '../../shared/ui/LivePanel';
 
+import { IconButton } from '../../shared/ui/primitives';
 /** The portal sweep, live: how far it is, what each portal returned, and the latest activity. Stopping is the page
  *  header's Stop Sweep button; this panel only reports. */
 
@@ -93,9 +94,7 @@ export function SweepMonitor({ job, tickNow, title, onHide }: {
           { label: 'Elapsed', value: formatElapsed(job.started_at, until), mono: true },
         ]}
         actions={!running && (
-          <button type="button" className="lp-icon-btn" onClick={onHide} aria-label="Hide the sweep summary">
-            <FiX size={14} />
-          </button>
+          <IconButton label="Hide the sweep summary" icon={<FiX size={14} />} size="sm" onClick={onHide} />
         )}
       />
       <SegmentedBar label="Portals done" total={total}

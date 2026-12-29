@@ -1,131 +1,31 @@
 /* ==========================================================================
-   1. Design Tokens, Theme Variables, Base Reset & Keyframes
+   Design tokens: the single source of truth for colour, type, spacing, radius,
+   elevation, layering, motion and layout. Every other stylesheet and component
+   reads these; raw values do not appear anywhere else (see docs/design-system.md).
+
+   Breakpoints (CSS cannot read custom properties inside @media, so they are
+   fixed here by convention): sm 640px · md 960px · lg 1280px · xl 1536px.
    ========================================================================== */
 
-
-*, *::before, *::after {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-html, body, #root {
-  height: 100%;
-  width: 100%;
-  overflow: hidden;
-}
-
-body {
-  font-family: var(--font-family);
-  font-size: var(--font-size-base);
-  color: var(--color-text-primary);
-  background: var(--color-bg);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  line-height: 1.5;
-}
-
-button {
-  cursor: pointer;
-  border: none;
-  background: none;
-  font-family: inherit;
-  font-size: inherit;
-  color: inherit;
-}
-
-a {
-  color: var(--color-accent-text);
-  text-decoration: none;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--color-border);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text-tertiary);
-}
-
-button, input, textarea {
-  -webkit-tap-highlight-color: transparent;
-}
-
-button {
-  transition: background .16s, border-color .16s, box-shadow .16s;
-}
-
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-button:disabled {
-  cursor: not-allowed;
-  opacity: .5;
-}
-
-@media (max-width: 1450px) {
-  :root {
-    --sidebar-width: 224px;
-  }
-}
-
-button:not(:disabled) {
-  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation: none !important;
-    transition: none !important;
-    scroll-behavior: auto !important;
-  }
-}
-
-@media (max-width: 1400px) {
-  :root {
-    --sidebar-width: 228px;
-  }
-}
-
-@media (max-width: 1000px) {
-  :root {
-    --sidebar-width: 210px;
-  }
-}
-
 /* --------------------------------------------------------------------------
-   Palette: the only place raw colour values live. Every other stylesheet
-   and component must reference the semantic tokens below.
+   Colour: light theme (default)
    -------------------------------------------------------------------------- */
 :root {
   color-scheme: light;
 
-  /* Surfaces: cool slate neutrals, low contrast steps */
-  --bg-canvas: #f4f6f9;
-  --bg-chrome: #ffffff;
-  --bg-sidebar: #fbfcfd;
-  --bg-card: #ffffff;
-  --bg-card-hover: #f6f8fb;
-  --bg-subtle: #f3f5f8;
-  --bg-muted: #e9edf2;
-  --bg-elevated: #ffffff;
+  /* Surfaces: cool slate neutrals, low-contrast steps */
+  --bg-canvas: #f4f6f9;      /* page background */
+  --bg-chrome: #ffffff;      /* topbar */
+  --bg-sidebar: #fbfcfd;     /* sidebar */
+  --bg-card: #ffffff;        /* cards, panels, modals */
+  --bg-card-hover: #f6f8fb;  /* hover on a card or row */
+  --bg-subtle: #f3f5f8;      /* grouped areas inside a card, table headers */
+  --bg-muted: #e9edf2;       /* tracks, inactive segments */
+  --bg-elevated: #ffffff;    /* menus, popovers */
   --bg-input: #ffffff;
   --bg-inverse: #1c2330;
-  --bg-console: #161b25;
+  --bg-console: #161b25;     /* log / code panes */
+  --bg-disabled: #eef1f5;
   --overlay: rgba(17, 24, 39, 0.38);
 
   /* Lines */
@@ -136,6 +36,7 @@ button:not(:disabled) {
   --text-primary: #161b26;
   --text-secondary: #485367;
   --text-muted: #6a7487;
+  --text-disabled: #9aa3b2;
   --text-inverse: #eef1f6;
   --text-on-accent: #ffffff;
 
@@ -161,13 +62,28 @@ button:not(:disabled) {
   --info-bg: #edf5fb;
   --info-border: #c2dcef;
 
-  /* Depth: hairlines first, shadows only for floating layers */
+  /* Status fills: brighter, clearly different hues for dots, bars and charts (text uses the darker tones above) */
+  --success-fill: #1f9d62;
+  --warning-fill: #e8a317;
+  --danger-fill: #dc4b4b;
+  --info-fill: #3b8fd1;
+
+  /* Proposal document markup: mirrors the exported Word file (red = input to complete, yellow = placeholder) */
+  --doc-input-text: #c00000;
+  --doc-placeholder-bg: #e1ad01;
+  --doc-placeholder-text: #1f1a00;
+  --doc-surface: #ffffff;  /* figures stay on white in both themes, as in the document */
+
+  /* Elevation: hairlines first, shadows only for raised and floating layers */
   --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
   --shadow-sm: 0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.04);
   --shadow-md: 0 6px 18px rgba(17, 24, 39, 0.08);
   --shadow-lg: 0 14px 36px rgba(17, 24, 39, 0.12);
 }
 
+/* --------------------------------------------------------------------------
+   Colour: dark theme (designed, not inverted)
+   -------------------------------------------------------------------------- */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
@@ -182,6 +98,7 @@ button:not(:disabled) {
   --bg-input: #12161e;
   --bg-inverse: #0b0e13;
   --bg-console: #0b0e13;
+  --bg-disabled: #1a1f29;
   --overlay: rgba(3, 6, 12, 0.6);
 
   --border-subtle: #262d3a;
@@ -190,6 +107,7 @@ button:not(:disabled) {
   --text-primary: #e7eaf0;
   --text-secondary: #b1b9c8;
   --text-muted: #8690a2;
+  --text-disabled: #5d6678;
   --text-inverse: #eef1f6;
   --text-on-accent: #ffffff;
 
@@ -213,6 +131,13 @@ button:not(:disabled) {
   --info-bg: rgba(98, 176, 230, 0.12);
   --info-border: rgba(98, 176, 230, 0.3);
 
+  --success-fill: #45c08a;
+  --warning-fill: #f2b84b;
+  --danger-fill: #f06e6e;
+  --info-fill: #5aaee8;
+
+  --doc-input-text: #ff6b6b;
+
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.4);
@@ -220,104 +145,179 @@ button:not(:disabled) {
 }
 
 /* --------------------------------------------------------------------------
-   Scale + legacy aliases (older class names still read these)
+   Scales (theme-independent)
    -------------------------------------------------------------------------- */
 :root {
-  --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  --font-size-xs: 0.7rem;
-  --font-size-sm: 0.8rem;
-  --font-size-base: 0.875rem;
-  --font-size-md: 0.95rem;
-  --font-size-lg: 1.1rem;
-  --font-size-xl: 1.35rem;
-  --font-size-2xl: 1.75rem;
-  --transition-fast: 120ms ease;
-  --transition-base: 200ms ease;
-  --transition-smooth: 300ms cubic-bezier(0.4, 0, 0.2, 1);
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* Type */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --fs-xs: 12px;    /* metadata, captions, badges: the smallest size used */
+  --fs-sm: 13px;    /* labels, table cells, secondary text, buttons */
+  --fs-md: 14px;    /* body */
+  --fs-lg: 16px;    /* section titles */
+  --fs-xl: 18px;    /* card and modal titles, key figures */
+  --fs-2xl: 22px;   /* page titles */
+  --fs-3xl: 28px;   /* display (sign-in only) */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --lh-tight: 1.25; /* headings, single-line UI */
+  --lh-normal: 1.5; /* body */
+  --lh-relaxed: 1.6; /* long-form reading (documents) */
+
+  /* Spacing: 4px base */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Radius */
+  --radius-xs: 4px;     /* tiny marks: progress bars, inline highlights */
+  --radius-sm: 6px;     /* inputs, chips */
+  --radius-md: 8px;     /* buttons, cards */
+  --radius-lg: 12px;    /* modals, drawers, large panels */
+  --radius-full: 999px; /* pills */
+
+  /* Layers */
+  --z-raised: 2;      /* a sibling lifted inside one component */
+  --z-sticky: 10;     /* sticky headers, desktop sidebar */
+  --z-shell: 50;      /* topbar */
+  --z-dropdown: 100;  /* menus, popovers */
+  --z-drawer: 200;    /* side drawers and the mobile sidebar (+ their backdrops) */
+  --z-modal: 300;     /* modals */
+  --z-dialog: 400;    /* confirmation dialogs (can open over a modal) */
+  --z-toast: 500;     /* toasts, above everything */
+
+  /* Motion */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 280ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Layout */
+  --content-wide: 1480px;  /* card grids, long lists */
+  --content-max: 1280px;
+  --content-narrow: 880px; /* forms, account */
   --sidebar-width: 256px;
   --topbar-height: 56px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
+}
 
-  /* Legacy aliases: resolve to the semantic palette in both themes */
-  --bg-active: var(--accent-soft);
-  --border-active: var(--accent-border);
-  --text-active: var(--accent-text);
-  --accent-indigo: var(--accent);
-  --icon-tile-bg: var(--bg-subtle);
-  --icon-tile-color: var(--text-secondary);
-  --icon-tile-border: var(--border-subtle);
-  --status-success-dot: var(--success);
-  --color-bg: var(--bg-canvas);
-  --color-bg-primary: var(--bg-canvas);
-  --color-bg-surface: var(--bg-card);
-  --color-bg-elevated: var(--bg-chrome);
-  --color-bg-hover: var(--bg-card-hover);
-  --color-bg-active: var(--accent-soft);
-  --color-bg-input: var(--bg-input);
-  --color-border: var(--border-subtle);
-  --color-border-subtle: var(--border-subtle);
-  --color-text-primary: var(--text-primary);
-  --color-text-secondary: var(--text-secondary);
-  --color-text-tertiary: var(--text-muted);
-  --color-text-inverse: var(--text-on-accent);
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-accent-text: var(--accent-text);
-  --color-accent-subtle: var(--accent-soft);
-  --color-success: var(--success);
-  --color-success-subtle: var(--success-bg);
-  --color-warning: var(--warning);
-  --color-warning-subtle: var(--warning-bg);
-  --color-danger: var(--danger);
-  --color-danger-subtle: var(--danger-bg);
-  --color-info: var(--info);
-  --color-info-subtle: var(--info-bg);
+/* Shell widths: kept as they were until the app shell is rebuilt (stage 4). */
+@media (max-width: 1450px) {
+  :root { --sidebar-width: 224px; }
+}
+
+@media (max-width: 1400px) {
+  :root { --sidebar-width: 228px; }
+}
+
+@media (max-width: 1000px) {
+  :root { --sidebar-width: 210px; }
+}
+
+/* --------------------------------------------------------------------------
+   Base
+   -------------------------------------------------------------------------- */
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
 }
 
 html, body, #root {
-  font-family: var(--font-sans) !important;
-  background: var(--bg-canvas) !important;
-  color: var(--text-primary) !important;
-  -webkit-font-smoothing: antialiased;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
 }
 
+body {
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  line-height: var(--lh-normal);
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: none;
+}
+
+/* the type scale has three weights; browser defaults would ask for 700 */
+h1, h2, h3, h4, h5, h6, b, strong, th {
+  font-weight: var(--fw-semibold);
+}
+
+button:not(:disabled) {
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+/* Scrollbars: a 10px hit area with a slim 6px thumb */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius-full);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Keyframes
+   -------------------------------------------------------------------------- */
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-@keyframes clPageEnter {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.996);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes clModalBackdrop {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes clModalPop {
-  from {
-    opacity: 0;
-    transform: scale(0.96) translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
 }

@@ -1,0 +1,45 @@
+/* Spinner, Skeleton and the visually-hidden helper. */
+
+.ui-spinner {
+  display: inline-flex;
+  flex: none;
+  line-height: 0;
+}
+
+.ui-spinner svg {
+  animation: spin 0.8s linear infinite;
+}
+
+.ui-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ui-skeleton {
+  display: block;
+  background: linear-gradient(90deg, var(--bg-muted) 0%, var(--bg-subtle) 50%, var(--bg-muted) 100%);
+  background-size: 200% 100%;
+  animation: ui-shimmer 1.4s ease-in-out infinite;
+}
+
+.ui-skeleton.radius-xs { border-radius: var(--radius-xs); }
+.ui-skeleton.radius-sm { border-radius: var(--radius-sm); }
+.ui-skeleton.radius-md { border-radius: var(--radius-md); }
+.ui-skeleton.radius-lg { border-radius: var(--radius-lg); }
+.ui-skeleton.radius-full { border-radius: var(--radius-full); }
+
+.ui-skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+@keyframes ui-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}

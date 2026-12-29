@@ -1,6 +1,7 @@
 import { FiRefreshCw } from 'react-icons/fi';
 import type { EvaluationCriterion } from '../../api/bidsApi';
 
+import { Button } from '../../shared/ui/primitives';
 const STATUS_WORD = { GREEN: 'Met', YELLOW: 'To confirm', RED: 'Not met' } as const;
 const firstNumber = (v?: string | number | null) => {
   const m = String(v ?? '').match(/\d+(?:\.\d+)?/);
@@ -57,10 +58,7 @@ export function EvaluationPanel({ criteria, passingScore, onRequalify, busy }: {
       <div className="wf-dsection-head">
         <h3 className="wf-dsection-title">Evaluation</h3>
         {!hasScores && scored.length > 0 && onRequalify && (
-          <button type="button" className="wf-btn-xs" disabled={busy} onClick={onRequalify}
-            title="Score the company against each criterion">
-            <FiRefreshCw size={11} className={busy ? 'spin-icon' : ''} /><span>Re-qualify to score</span>
-          </button>
+          <Button size="sm" icon={<FiRefreshCw size={11} />} loading={busy} disabled={busy} onClick={onRequalify} title="Score the company against each criterion">Re-qualify to score</Button>
         )}
       </div>
 

@@ -1,234 +1,145 @@
-import { useEffect, useState } from 'react';
-import {
-  FiActivity,
-  FiBookOpen,
-  FiCompass,
-  FiFileText,
-  FiGlobe,
-  FiPlus,
-  FiRefreshCw,
-  FiSettings,
-  FiUsers,
-  FiX,
-} from 'react-icons/fi';
-import { BrandShieldMark } from '../../shared/assets/BrandIcons';
+import { useRef } from 'react';
+import { FiChevronLeft, FiChevronRight, FiPlus, FiX } from 'react-icons/fi';
+import { useOverlay } from '../../shared/ui/hooks/useOverlay';
+import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
+import { BrandShieldMark } from '../../shared/assets/BrandIcons';
+import { IconButton, Tooltip, VerdictDot } from '../../shared/ui/primitives';
 import type { Project } from './project.types';
+import { NAV_GROUPS, paths, type Section } from './routes';
 
-export type SidebarPage = 'discovery' | 'portals' | 'workflow' | 'proposals' | 'knowledge' | 'settings' | 'profile';
+/** Work waiting for the person (a number) or running now (a pulsing dot), per page. */
+export type NavBadges = Partial<Record<Section, { count?: number; live?: boolean; title: string }>>;
 
 interface SidebarProps {
-  projects?: Project[];
-  activeProjectId?: string | null;
-  onSelectProject?: (id: string) => void;
-  onUploadRfp?: () => void;
-  activePage: SidebarPage;
-  onNavigate: (page: SidebarPage) => void;
-  isOpen: boolean;
-  onClose: () => void;
-  isLoading?: boolean;
-  unreadRfpIds?: Set<string>;
-  /** Counters for background work per page (proposals generating, knowledge requests waiting); live = running now. */
-  badges?: Partial<Record<SidebarPage, { count: number; live?: boolean; title?: string }>>;
+  projects: Project[];
+  isLoading: boolean;
+  unreadRfpIds: Set<string>;
+  badges: NavBadges;
+  onUploadRfp: () => void;
+  /** Desktop: icons only. */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  /** Small screens: the sidebar is a drawer. */
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
 }
 
+const RECENT = 5;
+
+/**
+ * The app's navigation: Workflow (Tender Discovery, Qualification, Proposals), Company (Knowledge, admin), and
+ * Administration (Portals, Settings), with the latest bids at the bottom. Collapses to an icon rail on desktop (the
+ * choice is remembered) and becomes a drawer on small screens.
+ */
 export function Sidebar({
-  projects = [],
-  activeProjectId = null,
-  onSelectProject,
-  onUploadRfp,
-  activePage,
-  onNavigate,
-  isOpen,
-  onClose,
-  isLoading = false,
+  projects,
+  isLoading,
   unreadRfpIds,
-  badges = {},
+  badges,
+  onUploadRfp,
+  collapsed,
+  onToggleCollapsed,
+  mobileOpen,
+  onCloseMobile,
 }: SidebarProps) {
   const { user } = useAuth();
-  const [bidsPage, setBidsPage] = useState(1);
-  const { pageItems: pagedProjects, safePage: safeBidsPage } = slicePage(projects, bidsPage, DEFAULT_PAGE_SIZE);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  const bidCount = projects.length > 0 ? String(projects.length) : undefined;
-
   const isAdmin = user?.systemRole === 'admin';
-  const navItems: Array<{ id: SidebarPage; label: string; icon: typeof FiActivity; badge?: string }> = [
-    { id: 'discovery', label: 'Tender Discovery', icon: FiCompass },
-    { id: 'workflow', label: 'Qualification & Review', icon: FiActivity, badge: bidCount },
-    { id: 'proposals', label: 'Proposals', icon: FiFileText },
-    { id: 'portals', label: 'Procurement Portals', icon: FiGlobe },
-    ...(isAdmin ? [{ id: 'knowledge' as SidebarPage, label: 'Company Knowledge', icon: FiBookOpen }] : []),
-    { id: 'settings', label: 'Settings', icon: FiSettings },
-  ];
+  const recent = projects.slice(0, RECENT);
+  const asideRef = useRef<HTMLElement>(null);
+  // small screens: the open drawer holds focus and closes on Escape
+  useOverlay(asideRef, { onEscape: onCloseMobile, active: mobileOpen });
 
   return (
     <>
-      <div
-        className={`sidebar-overlay ${isOpen ? 'visible' : ''}`}
-        onClick={onClose}
-        aria-hidden={!isOpen}
-      />
-      <aside className={`sidebar rfp-sidebar design2-sidebar ${isOpen ? 'open' : ''}`}>
-        <div className="d2-sidebar-top">
-          <div className="rfp-brand d2-brand">
-            <div className="sidebar-brand" title="RFP Bid Studio — Dual-Proposal Engine">
-              <BrandShieldMark size={30} />
-              <div className="rfp-brand-text">
-                <h1>RFP Bid Studio</h1>
-                <p>Bid Intelligence</p>
-              </div>
-            </div>
-
-            <button className="sidebar-close" onClick={onClose} aria-label="Close navigation">
-              <FiX size={17} />
-            </button>
-          </div>
-
-          <nav className="rfp-nav-list d2-nav-list" aria-label="Primary Navigation">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`rfp-nav-item d2-nav-item ${activePage === item.id ? 'active' : ''}`}
-                  onClick={() => onNavigate(item.id)}
-                >
-                  <span className="rfp-nav-left">
-                    <Icon size={16} className="rfp-nav-icon" />
-                    <span>{item.label}</span>
-                  </span>
-                  {badges[item.id]?.count ? (
-                    <span className={`rfp-nav-badge d2-nav-badge ${badges[item.id]?.live ? 'live' : 'alert'}`}
-                      title={badges[item.id]?.title}>
-                      {badges[item.id]?.live && <span className="lp-pulse live" aria-hidden="true" />}
-                      {badges[item.id]?.count}
-                    </span>
-                  ) : item.badge && <span className="rfp-nav-badge d2-nav-badge">{item.badge}</span>}
-                </button>
-              );
-            })}
-          </nav>
+      <div className={`shell-scrim ${mobileOpen ? 'is-visible' : ''}`} onClick={onCloseMobile} aria-hidden="true" />
+      <aside ref={asideRef} tabIndex={-1} className={`shell-sidebar ${collapsed ? 'is-collapsed' : ''} ${mobileOpen ? 'is-open' : ''}`} aria-label="Main navigation">
+        <div className="shell-brand">
+          <BrandShieldMark size={28} />
+          <span className="shell-brand-name">RFP Bid Studio</span>
+          <IconButton className="shell-close" label="Close navigation" icon={<FiX size={17} />} tooltip={false} onClick={onCloseMobile} />
         </div>
 
-        <div className="d2-sidebar-bottom">
-          <div className="rfp-bids-section d2-bids-section">
-            <div className="rfp-bids-header">
-              <span>Active RFP Bids</span>
-              {onUploadRfp && (
-                <button
-                  type="button"
-                  className="rfp-add-bid-btn"
-                  onClick={onUploadRfp}
-                  title="Upload New RFP Bid"
-                  aria-label="Upload New RFP Bid"
-                >
-                  <FiPlus size={13} />
-                </button>
-              )}
-            </div>
+        <div className="shell-scroll">
+        <nav className="shell-nav">
+          {NAV_GROUPS.map((group) => {
+            const items = group.items.filter((item) => !item.adminOnly || isAdmin);
+            if (items.length === 0) return null;
+            return (
+              <div key={group.label} className="shell-nav-group">
+                <span className="shell-nav-label">{group.label}</span>
+                <ul>
+                  {items.map((item) => {
+                    const Icon = item.icon;
+                    const badge = badges[item.section];
+                    const link = (
+                      <NavLink to={item.to} className="shell-nav-item" aria-label={collapsed ? item.label : undefined}>
+                        <Icon className="shell-nav-icon" size={17} aria-hidden="true" />
+                        <span className="shell-nav-text">{item.label}</span>
+                        {badge && (badge.count || badge.live) ? (
+                          <span className={`shell-nav-badge ${badge.live ? 'is-live' : ''}`} title={badge.title}>
+                            {badge.live && <span className="shell-pulse" aria-hidden="true" />}
+                            {badge.count ? <span className="shell-nav-count">{badge.count}</span> : null}
+                            <span className="ui-visually-hidden">{badge.title}</span>
+                          </span>
+                        ) : null}
+                      </NavLink>
+                    );
+                    return <li key={item.section}>{collapsed ? <Tooltip content={item.label}>{link}</Tooltip> : link}</li>;
+                  })}
+                </ul>
+              </div>
+            );
+          })}
 
-            <div className="sidebar-conv-list">
+        </nav>
+
+          {/* the latest bids sit at the bottom of the sidebar, under the navigation */}
+          {!collapsed && (
+            <section className="shell-bids" aria-label="Latest bids">
+              <div className="shell-bids-head">
+                <span className="shell-nav-label">Bids</span>
+                <IconButton label="Upload RFP" icon={<FiPlus size={14} />} size="sm" onClick={onUploadRfp} />
+              </div>
               {isLoading ? (
-                <div className="sidebar-loading">
-                  <FiRefreshCw size={13} className="sidebar-spinner" />
-                  <span>Loading bids…</span>
-                </div>
+                <p className="shell-bids-note">Loading bids…</p>
               ) : projects.length === 0 ? (
-                <div className="sidebar-empty">No RFP bids uploaded yet</div>
+                <p className="shell-bids-note">No bids yet.</p>
               ) : (
-                <>
-                  {pagedProjects.map((p) => {
-                  const decision = String(p.qualification_decision || 'PENDING').toUpperCase();
-                  const gateTone =
-                    decision === 'GO' ? 'go' : decision === 'NO-GO' ? 'nogo' : 'pending';
-                  const isActive = p.id === activeProjectId;
-                  const hasUnread = Boolean(unreadRfpIds?.has(p.id));
-                  const isRunning =
-                    p.intake_status === 'QUEUED' || p.intake_status === 'GENERATING_DOCS';
-
-                      const displayTitle = p.project_title || p.name || p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`d2-bid-item ${isActive ? 'active' : ''}`}
-                          onClick={() => {
-                            onSelectProject?.(p.id);
-                            onNavigate('workflow');
-                            onClose();
-                          }}
-                          title={`${displayTitle} — ${p.current_stage || 'QUALIFICATION'} (${decision})`}
-                        >
-                          <FiUsers size={13} className="d2-bid-icon" />
-                          <span className="d2-bid-title">{displayTitle}</span>
-                      {(hasUnread || isRunning) && (
-                        <span
-                          className={`d2-screamer-badge ${isRunning ? 'running' : ''}`}
-                          title={isRunning ? 'Intake qualification running in background' : 'New update ready'}
-                        >
-                          {isRunning ? '•••' : '!'}
-                        </span>
-                      )}
-                      <span className="d2-bid-dots" aria-hidden="true">
-                        <span className={`d2-dot ${isActive ? 'accent' : 'muted'}`} />
-                        <span className={`d2-dot ${gateTone}`} />
-                      </span>
-                    </button>
-                  );
-                })}
-                  <Pagination
-                    page={safeBidsPage}
-                    pageSize={DEFAULT_PAGE_SIZE}
-                    totalItems={projects.length}
-                    onPageChange={setBidsPage}
-                    compact
-                    hideOnSinglePage
-                  />
-                </>
+                <ul>
+                  {recent.map((p) => {
+                    const title = p.project_title || p.name || p.id;
+                    const running = p.intake_status === 'QUEUED' || p.intake_status === 'GENERATING_DOCS';
+                    const unread = unreadRfpIds.has(p.id);
+                    return (
+                      <li key={p.id}>
+                        <NavLink to={paths.bid(p.id)} className={`shell-bid ${unread ? 'is-unread' : ''}`} title={title}>
+                          <span className="shell-bid-title">{title}</span>
+                          {unread && <span className="ui-visually-hidden">, new update</span>}
+                          <VerdictDot verdict={running ? 'QUALIFYING' : p.qualification_decision} />
+                        </NavLink>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
-            </div>
-          </div>
-
-          {user && (
-            <div className="d2-user-footer">
-              <button
-                type="button"
-                className="d2-user-info-btn"
-                onClick={() => onNavigate('profile')}
-                title="View Account Profile"
-              >
-                <div className="d2-user-avatar">
-                  {user.name ? user.name.slice(0, 1).toUpperCase() : 'U'}
-                </div>
-                <div className="d2-user-meta">
-                  <span className="d2-user-name">{user.name}</span>
-                  <span className="d2-user-email">{user.email}</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="d2-user-settings-btn"
-                onClick={() => onNavigate('settings')}
-                title="Settings"
-                aria-label="Open Settings"
-              >
-                <FiSettings size={15} />
-              </button>
-            </div>
+              {projects.length > RECENT && (
+                <NavLink to={paths.bids} end className="shell-bids-all">View all {projects.length} bids</NavLink>
+              )}
+            </section>
           )}
         </div>
+
       </aside>
+      {/* the collapse handle sits on the sidebar's edge, halfway down (desktop only) */}
+      <IconButton
+        className="shell-collapse"
+        label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        icon={collapsed ? <FiChevronRight size={14} /> : <FiChevronLeft size={14} />}
+        size="sm"
+        variant="secondary"
+        onClick={onToggleCollapsed}
+      />
     </>
   );
 }

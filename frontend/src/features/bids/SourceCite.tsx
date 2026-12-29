@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FiBookOpen, FiCheckCircle, FiChevronDown, FiInfo } from 'react-icons/fi';
 import type { RfpSource } from '../../api/bidsApi';
 
+import { Switch } from '../../shared/ui/primitives';
 /** "Citation" button: opens the exact RFP source of a requirement, clause or fact (reference, page and the RFP's own
  *  words). The quote is RFP text found by code; how it was matched is stated, so nothing paraphrased passes as a quote. */
 
@@ -37,10 +38,7 @@ export function useShowCitations(): [boolean, (on: boolean) => void] {
 export function CitationsToggle() {
   const [on, set] = useShowCitations();
   return (
-    <label className="wf-check">
-      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
-      <span>Show citations</span>
-    </label>
+    <Switch label="Show citations" checked={on} onChange={(e) => set(e.target.checked)} />
   );
 }
 

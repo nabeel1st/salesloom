@@ -1,39 +1,61 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 
+/** What the person chose; `system` follows the operating system's light / dark setting. */
+export type ThemePreference = 'light' | 'dark' | 'system';
+/** What is on screen. */
 export type ThemeMode = 'light' | 'dark';
 
 interface ThemeContextValue {
+  /** The applied theme. */
   theme: ThemeMode;
+  preference: ThemePreference;
+  setPreference: (preference: ThemePreference) => void;
+  /** Switches to the opposite of the applied theme (an explicit choice, no longer `system`). */
   toggleTheme: () => void;
-  setTheme: (mode: ThemeMode) => void;
 }
 
-const STORAGE_KEY = 'rfp_studio_theme';
+/** Shared with the inline script in index.html, which applies the theme before the first paint. */
+export const THEME_STORAGE_KEY = 'rfp_studio_theme';
 const ThemeContext = createContext<ThemeContextValue | null>(null);
+const darkQuery = () => window.matchMedia('(prefers-color-scheme: dark)');
 
-function resolveInitialTheme(): ThemeMode {
+function readPreference(): ThemePreference {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
   } catch {}
-  return 'light';
+  return 'system';
 }
+
+const resolve = (preference: ThemePreference): ThemeMode =>
+  preference === 'system' ? (darkQuery().matches ? 'dark' : 'light') : preference;
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeMode>(resolveInitialTheme);
+  const [preference, setPreferenceState] = useState<ThemePreference>(readPreference);
+  const [theme, setTheme] = useState<ThemeMode>(() => resolve(readPreference()));
 
+  // apply and remember; while on `system`, follow the OS when it changes
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    const apply = () => {
+      const next = resolve(preference);
+      setTheme(next);
+      document.documentElement.dataset.theme = next;
+    };
+    apply();
     try {
-      localStorage.setItem(STORAGE_KEY, theme);
+      localStorage.setItem(THEME_STORAGE_KEY, preference);
     } catch {}
-  }, [theme]);
+    if (preference !== 'system') return;
+    const query = darkQuery();
+    query.addEventListener('change', apply);
+    return () => query.removeEventListener('change', apply);
+  }, [preference]);
 
-  const setTheme = (mode: ThemeMode) => setThemeState(mode);
-  const toggleTheme = () => setThemeState((prev) => (prev === 'light' ? 'dark' : 'light'));
+  const setPreference = useCallback((next: ThemePreference) => setPreferenceState(next), []);
+  const toggleTheme = useCallback(() => setPreferenceState(theme === 'dark' ? 'light' : 'dark'), [theme]);
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
+    <ThemeContext.Provider value={{ theme, preference, setPreference, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

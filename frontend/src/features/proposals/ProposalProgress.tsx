@@ -3,6 +3,7 @@ import { FiCheck, FiClock, FiLoader } from 'react-icons/fi';
 import type { JobProgress, RunningProposalJob } from '../../api/proposalApi';
 import { LivePanel, LivePanelHeader, SegmentedBar, formatElapsed } from '../../shared/ui/LivePanel';
 
+import { Button } from '../../shared/ui/primitives';
 /** A running proposal job, live, in the same panel as the portal sweep: what it is doing, each phase (done, running,
  *  waiting), the overall progress and the elapsed time. */
 
@@ -99,7 +100,7 @@ export function ProposalJobStrip({ job, onOpen }: { job: RunningProposalJob; onO
       </div>
       <span className="qp-strip-pct">{p ? `${p.percent}%` : '—'}</span>
       <span className="qp-card-time">{formatElapsed(p?.started_at, now)}</span>
-      <button type="button" className="wf-btn secondary" onClick={onOpen}>Open</button>
+      <Button onClick={onOpen}>Open</Button>
     </section>
   );
 }

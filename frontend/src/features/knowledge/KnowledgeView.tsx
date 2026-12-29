@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FiAlertCircle, FiMessageSquare, FiMoreHorizontal, FiRefreshCw, FiUpload, FiUploadCloud } from 'react-icons/fi';
+import { FiMessageSquare, FiMoreHorizontal, FiRefreshCw, FiUpload, FiUploadCloud } from 'react-icons/fi';
 import { toast } from '../../shared/ui/Toast';
 import {
   askKnowledgeBase,
@@ -13,12 +13,17 @@ import {
   type LibraryOverview,
 } from '../../api/knowledgeApi';
 import { askConfirm } from '../../shared/ui/Dialog';
-import { PageHeader } from '../../shared/ui/PageHeader';
 import { formatDateTime } from '../../shared/utils/formatting';
 import { KnowledgeChatPanel, type KbChatMessage } from './KnowledgeChatPanel';
 import { KnowledgeLibrary } from './KnowledgeLibrary';
 import { KnowledgeReview } from './KnowledgeReview';
 
+import { Button, IconButton, Tabs } from '../../shared/ui/primitives';
+import { Menu } from '../../shared/ui/overlays/Menu';
+import { Drawer } from '../../shared/ui/overlays/Drawer';
+import { Alert, LoadingState } from '../../shared/ui/feedback';
+import { useUrlState } from '../../shared/ui/hooks/useUrlState';
+import { PageLayout } from '../../shared/ui/layout/PageLayout';
 /**
  * Company Knowledge (admin). Two places:
  *  - Library: the records by category (certificates, projects, people & CVs, ...), each with its proof files;
@@ -28,17 +33,22 @@ import { KnowledgeReview } from './KnowledgeReview';
  * version and rebuilds company knowledge once.
  */
 
-type Tab = 'library' | 'review';
+export type KnowledgeTab = 'library' | 'review';
+type Tab = KnowledgeTab;
 
-export function KnowledgeView({ onRequestsChanged }: { onRequestsChanged?: () => void } = {}) {
-  const [tab, setTab] = useState<Tab>('library');
-  const [category, setCategory] = useState('certificates');
+export function KnowledgeView({ tab = 'library', onTabChange, onRequestsChanged }: {
+  /** Library or Review, from the URL (/knowledge, /knowledge/review). */
+  tab?: Tab;
+  onTabChange: (tab: Tab) => void;
+  onRequestsChanged?: () => void;
+}) {
+  const setTab = onTabChange;
+  const [category, setCategory] = useUrlState<string>('category', 'certificates');
   const [overview, setOverview] = useState<LibraryOverview | null>(null);
   const [status, setStatus] = useState<BuildStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   const packInput = useRef<HTMLInputElement | null>(null);
 
@@ -130,69 +140,55 @@ export function KnowledgeView({ onRequestsChanged }: { onRequestsChanged?: () =>
   const lastFailure = status?.history[0]?.status === 'failed' ? status.history[0] : null;
 
   return (
-    <div className="wf-shell">
-      <div className="wf-body">
-        <div className="wf-inner">
-          <PageHeader
+    <PageLayout
+            width="wide"
             title="Company Knowledge"
             subtitle={current
               ? `Version ${current.pack_version} · updated ${formatDateTime(current.built_at)}${current.degraded ? ' · keyword search only' : ''}`
               : 'Upload the company data to start.'}
             actions={
               <>
-                <button type="button" className="wf-btn secondary" onClick={() => setAskOpen(true)} disabled={!current}>
-                  <FiMessageSquare size={13} /><span>Ask</span>
-                </button>
+                <Button icon={<FiMessageSquare size={13} />} onClick={() => setAskOpen(true)} disabled={!current}>Ask</Button>
                 {draftCount > 0 && tab === 'library' && ( // the Review tab has its own Publish under the changes
-                  <button type="button" className="wf-btn primary" disabled={Boolean(busy)} onClick={() => void publish()}>
-                    <FiUploadCloud size={13} /><span>{busy === 'publish' ? 'Publishing…' : `Publish ${draftCount} ${draftCount === 1 ? 'change' : 'changes'}`}</span>
-                  </button>
+                  <Button variant="primary" icon={<FiUploadCloud size={13} />} disabled={Boolean(busy)} onClick={() => void publish()}>{busy === 'publish' ? 'Publishing…' : `Publish ${draftCount} ${draftCount === 1 ? 'change' : 'changes'}`}</Button>
                 )}
-                <div className="kn-menu">
-                  <button type="button" className="wf-btn secondary kn-icon-only" aria-haspopup="menu" aria-expanded={menuOpen}
-                    aria-label="More actions" title="More actions"
-                    onClick={() => setMenuOpen((v) => !v)} disabled={Boolean(busy)}>
-                    <FiMoreHorizontal size={15} />
-                  </button>
-                  {menuOpen && (
-                    <div className="kn-menu-list" role="menu" onMouseLeave={() => setMenuOpen(false)}>
-                      <button type="button" role="menuitem" disabled={!current} onClick={() => { setMenuOpen(false); void rebuild(); }}>
-                        <FiRefreshCw size={13} /> Rebuild company knowledge
-                      </button>
-                      <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); packInput.current?.click(); }}>
-                        <FiUpload size={13} /> Upload company data file
-                      </button>
-                    </div>
+                <Menu
+                  label="More actions"
+                  minWidth={240}
+                  items={[
+                    { id: 'rebuild', label: 'Rebuild company knowledge', icon: <FiRefreshCw size={13} />, disabled: !current,
+                      onSelect: () => void rebuild() },
+                    { id: 'upload', label: 'Upload company data file', icon: <FiUpload size={13} />,
+                      onSelect: () => packInput.current?.click() },
+                  ]}
+                  trigger={(props) => (
+                    <IconButton {...props} label="More actions" icon={<FiMoreHorizontal size={15} />} variant="secondary"
+                      disabled={Boolean(busy)} />
                   )}
-                </div>
+                />
                 <input ref={packInput} type="file" accept=".json,application/json" hidden
                   onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
               </>
             }
-          />
+          >
 
-          <nav className="wf-dtabs" role="tablist" aria-label="Company knowledge views">
-            {([['library', 'Library', 0], ['review', 'Review', reviewCount]] as Array<[Tab, string, number]>).map(([id, label, count]) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id}
-                className={`wf-dtab ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
-                {label}
-                {count > 0 && <span className="wf-dtab-count">{count}</span>}
-              </button>
-            ))}
-          </nav>
+          <Tabs<Tab> id="kn-views" label="Company knowledge views" value={tab} onChange={setTab}
+            items={[{ id: 'library', label: 'Library' }, { id: 'review', label: 'Review', count: reviewCount, attention: true }]} />
 
-          {error && <div className="kn-alert error" role="alert"><FiAlertCircle size={14} /><span>{error}</span></div>}
+          {error && (
+            <Alert tone="danger" title="Company knowledge could not be loaded"
+              action={<Button size="sm" onClick={() => void load()}>Retry</Button>}>{error}</Alert>
+          )}
           {lastFailure && (
-            <div className="kn-alert error" role="alert">
-              <FiAlertCircle size={14} />
-              <span>The last update failed; the previous version is still in use. {(lastFailure.errors || []).slice(0, 2).join('; ')}</span>
-            </div>
+            <Alert tone="danger" title="The last update failed">
+              The previous version is still in use. {(lastFailure.errors || []).slice(0, 2).join('; ')}
+            </Alert>
           )}
 
           {!overview ? (
-            <div className="kn-empty">{error ? '' : 'Loading…'}</div>
+            error ? null : <LoadingState label="Loading company knowledge" rows={4} />
           ) : (
-            <div className="kn-tab-body">
+            <div className="kn-tab-body" role="tabpanel" id="kn-views-panel" aria-labelledby={`kn-views-tab-${tab}`}>
               {tab === 'library' ? (
                 <KnowledgeLibrary overview={overview} selected={category} onSelect={setCategory}
                   refreshKey={refreshKey} onChanged={changed} />
@@ -202,12 +198,9 @@ export function KnowledgeView({ onRequestsChanged }: { onRequestsChanged?: () =>
               )}
             </div>
           )}
-        </div>
-      </div>
 
       {askOpen && (
-        <div className="kn-drawer-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setAskOpen(false); }}>
-          <aside className="kn-drawer kn-ask" role="dialog" aria-modal="true" aria-label="Ask company knowledge">
+        <Drawer label="Ask company knowledge" onClose={() => setAskOpen(false)} bodyClassName="kn-ask">
             <KnowledgeChatPanel
               messages={chatMessages}
               chatInput={chatInput}
@@ -217,9 +210,8 @@ export function KnowledgeView({ onRequestsChanged }: { onRequestsChanged?: () =>
               onClearChat={() => setChatMessages([])}
               onClose={() => setAskOpen(false)}
             />
-          </aside>
-        </div>
+          </Drawer>
       )}
-    </div>
+    </PageLayout>
   );
 }

@@ -1,15 +1,19 @@
 import { readableDate } from '../../shared/utils/formatting';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FiAlertCircle, FiArrowRight, FiCheckCircle, FiFileText, FiInbox, FiRefreshCw, FiSearch, FiZap } from 'react-icons/fi';
+import { FiArrowRight, FiInbox, FiRefreshCw } from 'react-icons/fi';
 import { toast } from '../../shared/ui/Toast';
 import { fetchProposals, type ProposalSummary, type RunningProposalJob } from '../../api/proposalApi';
 import { ProposalJobStrip } from './ProposalProgress';
-import { PageHeader } from '../../shared/ui/PageHeader';
-import { StatCard } from '../../shared/ui/StatCard';
 import { ProposalActions } from './ProposalActions';
 import { ProposalWorkspace, STEPS, stepIndex } from './ProposalWorkspace';
 import { errorText } from './ProposalTabs';
 
+import { Button } from '../../shared/ui/primitives';
+
+import { Alert, EmptyState, LoadingState } from '../../shared/ui/feedback';
+import { useUrlState } from '../../shared/ui/hooks/useUrlState';
+import { PageLayout } from '../../shared/ui/layout/PageLayout';
+import { FilterBar, Panel, SearchField, StatFilter, StatFilterGroup } from '../../shared/ui/data';
 /** The Proposals page: every bid past Gate 1 with its progress, and the guided workspace for one of them. */
 
 type Filter = 'all' | 'action' | 'running' | 'done';
@@ -46,8 +50,8 @@ interface Props {
 export function ProposalsView({ selectedId, onSelect, onOpenQualification, runningJobs = [], onJobsChanged }: Props) {
   const [proposals, setProposals] = useState<ProposalSummary[] | null>(null);
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
-  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useUrlState<Filter>('show', 'all', ['all', 'action', 'running', 'done']);
+  const [search, setSearch] = useUrlState<string>('q', '');
 
   const load = useCallback(async () => {
     try {
@@ -84,50 +88,53 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification, runni
     return !search || haystack.includes(search.toLowerCase());
   });
 
+  // an open proposal is its own page (/proposals/:id); Back returns to this list with its filters
+  if (selectedId) {
+    return (
+      <ProposalWorkspace rfpId={selectedId} onBack={() => onSelect(null)} onOpenQualification={onOpenQualification}
+        onJobChange={onJobsChanged} />
+    );
+  }
+
   return (
-    <div className="wf-shell">
-      <div className="wf-body">
-        <div className="wf-inner">
-          <PageHeader
-            title="Proposals"
-            actions={
-              <button type="button" className="wf-btn secondary" onClick={() => void load()}>
-                <FiRefreshCw size={13} /><span>Refresh</span>
-              </button>
-            }
-          />
+    <PageLayout
+      title="Proposals"
+      actions={<Button icon={<FiRefreshCw size={13} />} onClick={() => void load()}>Refresh</Button>}
+    >
+          <StatFilterGroup label="Filter proposals">
+            <StatFilter value={counts.all} label="All proposals" active={filter === 'all'} onClick={() => setFilter('all')} />
+            <StatFilter value={counts.action} label="Need your action" active={filter === 'action'} onClick={() => setFilter('action')} />
+            <StatFilter value={counts.running} label="Working now" active={filter === 'running'} onClick={() => setFilter('running')} />
+            <StatFilter value={counts.done} label="Ready to submit" active={filter === 'done'} onClick={() => setFilter('done')} />
+          </StatFilterGroup>
 
-          <div className="wf-kpi-grid">
-            <StatCard icon={<FiFileText size={16} />} value={counts.all} label="All proposals" active={filter === 'all'} onClick={() => setFilter('all')} />
-            <StatCard icon={<FiAlertCircle size={16} />} value={counts.action} label="Need your action" active={filter === 'action'} onClick={() => setFilter('action')} />
-            <StatCard icon={<FiZap size={16} />} value={counts.running} label="Working now" active={filter === 'running'} onClick={() => setFilter('running')} />
-            <StatCard icon={<FiCheckCircle size={16} />} value={counts.done} label="Ready to submit" active={filter === 'done'} onClick={() => setFilter('done')} />
-          </div>
-
-          {error && <div className="disc-alert error"><FiAlertCircle size={14} /><span>{error}</span></div>}
+          {error && (
+            <Alert tone="danger" title="Proposals could not be loaded" action={<Button size="sm" onClick={() => void load()}>Retry</Button>}>
+              {error}
+            </Alert>
+          )}
 
           {runningJobs.map((job) => <ProposalJobStrip key={job.rfp_id} job={job} onOpen={() => onSelect(job.rfp_id)} />)}
 
-          <section className="wf-workspace-panel">
-            <div className="wf-workspace-filterbar">
-              <div className="wf-dir-search">
-                <FiSearch size={14} />
-                <input type="text" placeholder="Search proposals" value={search} onChange={(e) => setSearch(e.target.value)} />
-              </div>
+          <Panel label="Proposals" flush toolbar={
+            <FilterBar>
+              <SearchField label="Search proposals" value={search} onChange={setSearch} />
               <span className="pp-muted">{shown.length} shown</span>
-            </div>
+            </FilterBar>
+          }>
             <div className="pr-list-body">
 
             {proposals === null ? (
-              <div className="pp-empty">Loading…</div>
+              <LoadingState label="Loading proposals" rows={4} />
             ) : proposals.length === 0 ? (
-              <div className="pr-empty">
-                <FiInbox size={28} />
-                <strong>No proposals yet</strong>
-                <span className="pp-muted">A proposal starts when a bid passes Gate 1 on the Qualification &amp; Review page.</span>
-              </div>
+              <EmptyState icon={<FiInbox />} title="No proposals yet">
+                A proposal starts when a bid passes Gate 1 on the Qualification &amp; Review page.
+              </EmptyState>
             ) : shown.length === 0 ? (
-              <div className="pp-empty">No proposals match this filter.</div>
+              <EmptyState compact title="No proposals match"
+                action={<Button onClick={() => { setFilter('all'); setSearch(''); }}>Clear filters</Button>}>
+                Try another search or filter.
+              </EmptyState>
             ) : (
               <ul className="pr-list">
                 {shown.map((p) => {
@@ -164,14 +171,7 @@ export function ProposalsView({ selectedId, onSelect, onOpenQualification, runni
               </ul>
             )}
             </div>
-          </section>
-        </div>
-      </div>
-      {/* an open proposal sits over the list in a centred dialog */}
-      {selectedId && (
-        <ProposalWorkspace rfpId={selectedId} onBack={() => onSelect(null)} onOpenQualification={onOpenQualification}
-          onJobChange={onJobsChanged} />
-      )}
-    </div>
+          </Panel>
+    </PageLayout>
   );
 }

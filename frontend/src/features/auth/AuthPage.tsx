@@ -1,17 +1,10 @@
 import React, { useState } from 'react';
-import {
-  FiMail,
-  FiLock,
-  FiUser,
-  FiArrowRight,
-  FiAlertCircle,
-  FiEye,
-  FiEyeOff,
-  FiCheck,
-} from 'react-icons/fi';
+import { FiMail, FiLock, FiUser, FiArrowRight, FiEye, FiEyeOff, FiCheck } from 'react-icons/fi';
 import { BrandShieldMark } from '../../shared/assets/BrandIcons';
 import { useAuth } from '../../context/AuthContext';
 
+import { Button, IconButton, Input, Tabs } from '../../shared/ui/primitives';
+import { Alert } from '../../shared/ui/feedback';
 export function AuthPage() {
   const { login, signup } = useAuth();
 
@@ -75,11 +68,11 @@ export function AuthPage() {
 
           <div className="auth-hero-content">
             <h1 className="auth-hero-heading">
-              Citation-grounded qualification and proposal delivery
+              Find, qualify and win the right tenders
             </h1>
             <p className="auth-hero-subtext">
-              Screen live procurement notices against your local company knowledge base, run Gate 1 audits, and export
-              client-ready Business and Technical proposals.
+              Find tenders that fit your company, check every requirement against what you can prove, and write the
+              proposal, with a source behind every answer.
             </p>
           </div>
 
@@ -87,22 +80,22 @@ export function AuthPage() {
             <li className="auth-highlight-item">
               <FiCheck size={14} className="auth-check-icon" aria-hidden="true" />
               <div>
-                <div className="auth-highlight-title">Live portal discovery &amp; triage</div>
-                <div className="auth-highlight-desc">Automated in-domain filtering and company capability fit</div>
+                <div className="auth-highlight-title">Tender discovery</div>
+                <div className="auth-highlight-desc">Procurement portals are swept and matched to your company profile</div>
               </div>
             </li>
             <li className="auth-highlight-item">
               <FiCheck size={14} className="auth-check-icon" aria-hidden="true" />
               <div>
-                <div className="auth-highlight-title">Gate 1 Go / No-Go verification</div>
-                <div className="auth-highlight-desc">Mandatory vs. desirable compliance grounded in local citations</div>
+                <div className="auth-highlight-title">Go / No-go qualification</div>
+                <div className="auth-highlight-desc">Each requirement checked against company knowledge, with citations</div>
               </div>
             </li>
             <li className="auth-highlight-item">
               <FiCheck size={14} className="auth-check-icon" aria-hidden="true" />
               <div>
-                <div className="auth-highlight-title">Sanitized Business &amp; Technical exports</div>
-                <div className="auth-highlight-desc">Branded Word deliverables generated per opportunity</div>
+                <div className="auth-highlight-title">Proposals in Word</div>
+                <div className="auth-highlight-desc">Technical and financial proposals, ready to review and submit</div>
               </div>
             </li>
           </ul>
@@ -117,132 +110,91 @@ export function AuthPage() {
               </h2>
               <p className="auth-form-subtitle">
                 {mode === 'login'
-                  ? 'Access your discovery queues, bid workspaces, and qualification gates.'
-                  : 'Set up your local Bid Studio profile.'}
+                  ? 'Welcome back. Sign in with your work email.'
+                  : 'Create your RFP Bid Studio account.'}
               </p>
             </div>
 
-            <div className="auth-tabs-nav" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'login'}
-                className={`auth-tab-btn ${mode === 'login' ? 'active' : ''}`}
-                onClick={() => {
-                  setMode('login');
-                  setErrorMessage(null);
-                }}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'signup'}
-                className={`auth-tab-btn ${mode === 'signup' ? 'active' : ''}`}
-                onClick={() => {
-                  setMode('signup');
-                  setErrorMessage(null);
-                }}
-              >
-                Create Account
-              </button>
-            </div>
+            <Tabs
+              id="auth-mode"
+              className="auth-tabs"
+              label="Sign in or create an account"
+              value={mode}
+              onChange={(next) => {
+                setMode(next);
+                setErrorMessage(null);
+              }}
+              items={[
+                { id: 'login', label: 'Sign In' },
+                { id: 'signup', label: 'Create Account' },
+              ]}
+            />
 
             {errorMessage && (
-              <div className="auth-error-banner" role="alert">
-                <FiAlertCircle size={15} className="auth-error-icon" />
-                <span>{errorMessage}</span>
-              </div>
+              <Alert tone="danger" className="auth-error">{errorMessage}</Alert>
             )}
 
-            <form onSubmit={handleSubmit} className="auth-main-form" noValidate>
+            <form onSubmit={handleSubmit} className="auth-main-form" noValidate
+              role="tabpanel" id="auth-mode-panel" aria-labelledby={`auth-mode-tab-${mode}`}>
               {mode === 'signup' && (
                 <div className="auth-field-group">
                   <label className="auth-label" htmlFor="fullName">Full name</label>
-                  <div className="auth-input-wrapper">
-                    <FiUser className="auth-input-icon" size={15} />
-                    <input
-                      id="fullName"
-                      type="text"
-                      className="auth-input"
-                      placeholder="Alex Morgan"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      autoComplete="name"
-                      required
-                    />
-                  </div>
+                  <Input
+                    id="fullName"
+                    type="text"
+                    icon={<FiUser size={15} />}
+                    placeholder="Alex Morgan"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    autoComplete="name"
+                    required
+                  />
                 </div>
               )}
 
               <div className="auth-field-group">
                 <label className="auth-label" htmlFor="emailAddress">Work email</label>
-                <div className="auth-input-wrapper">
-                  <FiMail className="auth-input-icon" size={15} />
-                  <input
-                    id="emailAddress"
-                    type="email"
-                    className="auth-input"
-                    placeholder="name@company.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    autoComplete="email"
-                    required
-                  />
-                </div>
+                <Input
+                  id="emailAddress"
+                  type="email"
+                  icon={<FiMail size={15} />}
+                  placeholder="name@company.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                />
               </div>
 
               <div className="auth-field-group">
                 <div className="auth-label-row">
                   <label className="auth-label" htmlFor="userPassword">Password</label>
-                  {mode === 'login' && (
-                    <span className="auth-forgot-hint">Min. 6 characters</span>
+                  {mode === 'signup' && (
+                    <span className="auth-forgot-hint">At least 6 characters</span>
                   )}
                 </div>
                 <div className="auth-input-wrapper">
-                  <FiLock className="auth-input-icon" size={15} />
-                  <input
+                  <Input
                     id="userPassword"
                     type={showPassword ? 'text' : 'password'}
-                    className="auth-input"
+                    icon={<FiLock size={15} />}
+                    className="auth-password-input"
                     placeholder="Enter password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     required
                   />
-                  <button
-                    type="button"
-                    className="auth-eye-btn"
-                    onClick={() => setShowPassword(!showPassword)}
-                    tabIndex={-1}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <FiEyeOff size={15} /> : <FiEye size={15} />}
-                  </button>
+                  <IconButton label={showPassword ? 'Hide password' : 'Show password'} icon={showPassword ? <FiEyeOff size={15} /> : <FiEye size={15} />} size="sm" className="auth-eye-btn" onClick={() => setShowPassword(!showPassword)} />
                 </div>
               </div>
 
-              <button
-                type="submit"
-                className="auth-submit-btn"
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <span className="auth-btn-spinner" />
-                ) : (
-                  <>
-                    <span>{mode === 'login' ? 'Sign In' : 'Create Account'}</span>
-                    <FiArrowRight size={15} className="auth-submit-arrow" />
-                  </>
-                )}
-              </button>
+              <Button type="submit" variant="primary" size="lg" fullWidth loading={isSubmitting}
+                iconEnd={isSubmitting ? undefined : <FiArrowRight size={15} />}>
+                {mode === 'login' ? 'Sign In' : 'Create Account'}
+              </Button>
             </form>
 
-            <div className="auth-form-footer">
-              <p>Connected to local Bid Studio workspace runtime</p>
-            </div>
           </div>
         </div>
       </div>

@@ -1,6 +1,7 @@
-import { FiEye, FiEyeOff, FiKey, FiRefreshCw, FiSave } from 'react-icons/fi';
+import { FiEye, FiEyeOff, FiKey, FiSave, FiCheck } from 'react-icons/fi';
 import type { ProviderConfig } from './settings.types';
 
+import { Badge, Button, IconButton, Input, Select } from '../../shared/ui/primitives';
 interface GlobalModelSectionProps {
   globalProvider: string;
   globalPrimaryModel: string;
@@ -55,9 +56,8 @@ export function GlobalModelSection({
             <label className="settings-label" htmlFor="settings-global-provider">
               Model Provider
             </label>
-            <select
+            <Select
               id="settings-global-provider"
-              className="settings-select"
               value={globalProvider}
               onChange={(e) => onProviderChange(e.target.value)}
             >
@@ -66,34 +66,32 @@ export function GlobalModelSection({
               <option value="anthropic">Anthropic (Claude 3.5 Sonnet &amp; Haiku)</option>
               <option value="openrouter">OpenRouter (DeepSeek R1, Llama 3.3)</option>
               <option value="ollama">Ollama (Local Open-Source Models)</option>
-            </select>
+            </Select>
           </div>
 
           <div className="settings-form-group">
             <label className="settings-label" htmlFor="settings-primary-model">
               Primary model
             </label>
-            <select
+            <Select
               id="settings-primary-model"
-              className="settings-select"
               value={globalPrimaryModel}
               onChange={(e) => onPrimaryModelChange(e.target.value)}
             >
               {currentProviderConfig?.models.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name} {m.isRecommended ? '★ (Recommended)' : ''}
+                  {m.name} {m.isRecommended ? ' (recommended)' : ''}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="settings-form-group">
             <label className="settings-label" htmlFor="settings-fallback-model">
               Fallback model
             </label>
-            <select
+            <Select
               id="settings-fallback-model"
-              className="settings-select"
               value={globalFallbackModel}
               onChange={(e) => onFallbackModelChange(e.target.value)}
             >
@@ -102,7 +100,7 @@ export function GlobalModelSection({
                   {m.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
 
@@ -110,17 +108,16 @@ export function GlobalModelSection({
           <label className="settings-label" htmlFor="settings-global-apikey">
             {(currentProviderConfig?.name || 'Provider').split('(')[0].trim()} API Key
             {currentProviderConfig?.hasKey && (
-              <span style={{ marginLeft: 8, color: 'var(--success)', fontSize: 11, fontWeight: 600 }}>
-                ✓ {currentProviderConfig.maskedKey || 'Key Configured'}
-              </span>
+              <Badge tone="success" className="settings-key-badge" icon={<FiCheck size={11} aria-hidden="true" />}>
+                {currentProviderConfig.maskedKey ? `Key set · ${currentProviderConfig.maskedKey}` : 'Key set'}
+              </Badge>
             )}
           </label>
           <div className="settings-key-wrapper">
-            <input
+            <Input
               id="settings-global-apikey"
               type={showGlobalKey ? 'text' : 'password'}
               autoComplete="new-password"
-              className="settings-input"
               placeholder={
                 currentProviderConfig?.hasKey
                   ? 'Enter a new key, or leave empty to keep the current one'
@@ -129,40 +126,14 @@ export function GlobalModelSection({
               value={globalApiKey}
               onChange={(e) => onApiKeyChange(e.target.value)}
             />
-            <button
-              type="button"
-              className="settings-key-toggle-btn"
-              onClick={onToggleShowKey}
-              title={showGlobalKey ? 'Hide key' : 'Show key'}
-            >
-              {showGlobalKey ? <FiEyeOff size={15} /> : <FiEye size={15} />}
-            </button>
+            <IconButton label={showGlobalKey ? 'Hide key' : 'Show key'} icon={showGlobalKey ? <FiEyeOff size={15} /> : <FiEye size={15} />} size="sm" onClick={onToggleShowKey} />
           </div>
         </div>
 
         <div className="settings-actions-bar">
-          <button
-            type="button"
-            className="settings-btn settings-btn-secondary"
-            onClick={onTest}
-            disabled={isTesting}
-          >
-            {isTesting ? (
-              <FiRefreshCw size={13} style={{ animation: 'spin 0.8s linear infinite' }} />
-            ) : (
-              <FiKey size={13} />
-            )}
-            <span>Test connection</span>
-          </button>
+          <Button icon={<FiKey size={13} />} loading={isTesting} onClick={onTest}>Test connection</Button>
 
-          <button type="submit" className="settings-btn settings-btn-primary" disabled={isSaving}>
-            {isSaving ? (
-              <FiRefreshCw size={13} style={{ animation: 'spin 0.8s linear infinite' }} />
-            ) : (
-              <FiSave size={13} />
-            )}
-            <span>Save</span>
-          </button>
+          <Button type="submit" variant="primary" icon={<FiSave size={13} />} loading={isSaving}>Save</Button>
         </div>
       </form>
     </>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FiAlertTriangle, FiChevronRight, FiFileText, FiLock, FiPlus, FiSearch } from 'react-icons/fi';
+import { FiChevronRight, FiFileText, FiLock, FiPlus } from 'react-icons/fi';
 import {
   fetchCategory,
   knowledgeErrorText,
@@ -7,10 +7,12 @@ import {
   type LibraryOverview,
   type LibraryRecord,
 } from '../../api/knowledgeApi';
-import { DEFAULT_PAGE_SIZE, Pagination, slicePage } from '../../shared/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, FilterBar, Pagination, SearchField, Table, slicePage } from '../../shared/ui/data';
 import { readableDate } from '../../shared/utils/formatting';
 import { RecordPanel } from './RecordPanel';
 
+import { Button, SegmentedControl } from '../../shared/ui/primitives';
+import { Alert, EmptyState, LoadingState } from '../../shared/ui/feedback';
 /** The Library: categories grouped on the left (a number only where something needs attention), the selected
  *  category's records on the right. Only what can cost a bid is coloured; missing proof is a quiet filter. */
 
@@ -125,14 +127,12 @@ export function KnowledgeLibrary({ overview, selected, onSelect, refreshKey, onC
             {category?.description && <p>{category.description}</p>}
           </div>
           {view && !single && (
-            <button type="button" className="wf-btn primary" onClick={() => setEditing(null)}>
-              <FiPlus size={13} /><span>Add</span>
-            </button>
+            <Button variant="primary" icon={<FiPlus size={13} />} onClick={() => setEditing(null)}>Add</Button>
           )}
         </header>
 
         {view?.issues.map((text) => (
-          <div key={text} className="kn-issue" role="alert"><FiAlertTriangle size={14} /><span>{text}</span></div>
+          <Alert key={text} tone="warning">{text}</Alert>
         ))}
         {category?.expiry && nextDeadline && (
           <p className="kn-hint">
@@ -142,34 +142,29 @@ export function KnowledgeLibrary({ overview, selected, onSelect, refreshKey, onC
         )}
 
         {!single && records.length > 0 && (
-          <div className="kn-toolbar">
-            <div className="wf-dir-search">
-              <FiSearch size={14} />
-              <input type="text" placeholder={`Search ${category?.label.toLowerCase() || ''}`} value={search}
-                onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-            </div>
+          <FilterBar className="kn-toolbar">
+            <SearchField label={`Search ${category?.label.toLowerCase() || 'records'}`} value={search}
+              onChange={(v) => { setSearch(v); setPage(1); }} />
             {filters.length > 1 && (
-              <div className="kn-seg" role="group" aria-label="Filter">
-                {filters.map((f) => (
-                  <button key={f} type="button" className={`kn-seg-btn ${filter === f ? 'active' : ''} ${f === 'attention' ? 'attention' : ''}`}
-                    onClick={() => { setFilter(f); setPage(1); }}>
-                    {filterLabel[f]}<span className="kn-seg-count">{counts[f]}</span>
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl label="Filter records" size="sm" value={filter}
+                onChange={(f) => { setFilter(f); setPage(1); }}
+                options={filters.map((f) => ({ value: f, label: filterLabel[f], count: counts[f] }))} />
             )}
-          </div>
+          </FilterBar>
         )}
 
-        {error && <div className="kn-alert error" role="alert">{error}</div>}
+        {error && <Alert tone="danger">{error}</Alert>}
 
         {!view ? (
-          <div className="kn-empty">Loading…</div>
+          <LoadingState label="Loading records" rows={4} />
         ) : shown.length === 0 ? (
-          <div className="kn-empty">{records.length === 0 ? 'No records yet. Use Add to create the first one.' : 'No records match.'}</div>
+          (records.length === 0
+            ? <EmptyState compact title="No records yet">Use Add to create the first one.</EmptyState>
+            : <EmptyState compact title="No records match">Try another search or filter.</EmptyState>)
         ) : (
           <div className="kn-table-wrap">
-            <table className="kn-table">
+           <Table label={category?.label || 'Records'}>
+            <table className="ui-table kn-table">
               <thead>
                 <tr>
                   <th>{single ? 'Record' : 'Name'}</th>
@@ -184,7 +179,9 @@ export function KnowledgeLibrary({ overview, selected, onSelect, refreshKey, onC
                   <tr key={r.pointer} className={r.archived ? 'is-archived' : ''} onClick={() => setEditing(r)}>
                     <td>
                       <div className="kn-cell-main">
-                        <strong>{r.title || '(untitled)'}</strong>
+                        <Button variant="link" className="kn-row-open" onClick={(e) => { e.stopPropagation(); setEditing(r); }}>
+                          {r.title || '(untitled)'}
+                        </Button>
                         {r.subtitle && <span className="kn-muted">{r.subtitle}</span>}
                       </div>
                     </td>
@@ -202,6 +199,7 @@ export function KnowledgeLibrary({ overview, selected, onSelect, refreshKey, onC
                 ))}
               </tbody>
             </table>
+           </Table>
             <Pagination page={safePage} pageSize={DEFAULT_PAGE_SIZE} totalItems={shown.length} onPageChange={setPage} hideOnSinglePage />
           </div>
         )}

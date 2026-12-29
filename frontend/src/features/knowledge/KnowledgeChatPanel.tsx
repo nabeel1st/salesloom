@@ -4,6 +4,7 @@ import type { KnowledgeHit } from '../../api/knowledgeApi';
 import { MarkdownRenderer } from '../../shared/ui/MarkdownRenderer';
 import { useAutoScroll } from '../../shared/hooks/useAutoScroll';
 
+import { Button, IconButton, Input } from '../../shared/ui/primitives';
 export interface KbChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -64,22 +65,13 @@ export function KnowledgeChatPanel({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {messages.length > 0 && (
-            <button
-              type="button"
-              className="kb-btn kb-btn-secondary"
-              style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-              onClick={() => {
+            <Button size="sm" onClick={() => {
                 onClearChat();
                 setOpenCitationIds({});
-              }}
-            >
-              New Chat
-            </button>
+              }}>New Chat</Button>
           )}
           {onClose && (
-            <button type="button" className="kn-icon-btn" onClick={onClose} aria-label="Close">
-              <FiX size={16} />
-            </button>
+            <IconButton label="Close" icon={<FiX size={16} />} onClick={onClose} />
           )}
         </div>
       </div>
@@ -124,15 +116,7 @@ export function KnowledgeChatPanel({
                   {citations.length > 0 && (
                     <div className="kb-chat-citations-row">
                       <div>
-                        <button
-                          type="button"
-                          className="kb-btn kb-btn-secondary"
-                          style={{ height: 29, fontSize: 12, padding: '0 10px' }}
-                          onClick={() => toggleCitations(msg.id)}
-                        >
-                          {isCitationsOpen ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />}
-                          <span>Citations ({citations.length})</span>
-                        </button>
+                        <Button icon={isCitationsOpen ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />} size="sm" aria-expanded={isCitationsOpen} onClick={() => toggleCitations(msg.id)}>Citations ({citations.length})</Button>
                       </div>
 
                       {isCitationsOpen && (
@@ -170,18 +154,14 @@ export function KnowledgeChatPanel({
       </div>
 
       <form onSubmit={handleSubmit} className="kb-query-form">
-        <input
-          type="text"
-          className="kb-query-input"
+        <Input
+          aria-label="Question for company knowledge"
           placeholder="Ask about registrations, financial standing, capabilities, or past projects…"
           value={chatInput}
           onChange={(e) => onInputChange(e.target.value)}
           disabled={isSending}
         />
-        <button type="submit" className="kb-btn kb-btn-primary" disabled={isSending || !chatInput.trim()}>
-          <FiSend size={13} />
-          <span>{isSending ? 'Thinking…' : 'Send'}</span>
-        </button>
+        <Button variant="primary" icon={<FiSend size={13} />} type="submit" loading={isSending} disabled={!chatInput.trim()}>{isSending ? 'Thinking…' : 'Send'}</Button>
       </form>
     </section>
   );

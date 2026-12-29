@@ -3,7 +3,7 @@
   position: fixed;
   top: 68px;
   right: 22px;
-  z-index: 1100; /* above dialogs (Modal 900, Dialog 1000) */
+  z-index: var(--z-toast); /* above every other layer */
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -19,7 +19,7 @@
   padding: 12px 12px 14px 14px;
   background: var(--bg-card);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
   pointer-events: auto;
@@ -30,7 +30,7 @@
 .toast-icon {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -49,35 +49,24 @@
   gap: 3px;
   padding-top: 1px;
 }
-.toast-title { font-size: 13px; color: var(--text-primary); }
+.toast-title { font-size: var(--fs-sm); color: var(--text-primary); }
 .toast-msg {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
-.toast-title + .toast-msg { font-size: 12px; }
+.toast-title + .toast-msg { font-size: var(--fs-xs); }
 
 .toast-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 5px;
-  padding: 5px 10px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--text-on-accent);
-  font-size: 11.5px;
-  font-weight: 600;
+  align-self: flex-start;
+  margin-top: 6px;
 }
 
 .toast-close {
   flex-shrink: 0;
-  padding: 2px;
-  color: var(--text-muted);
 }
-.toast-close:hover { color: var(--text-primary); }
 
 .toast-timer {
   position: absolute;
@@ -87,9 +76,9 @@
   width: 100%;
   background: var(--accent);
   transform-origin: left center;
-  animation: toastTimerShrink 5s linear forwards;
+  animation: toastTimerShrink 4s linear forwards;
 }
-.toast.error .toast-timer { background: var(--danger); }
+.toast.info .toast-timer, .toast-timer.is-long { animation-duration: 6s; }
 .toast.paused .toast-timer { animation-play-state: paused; }
 
 @keyframes toastTimerShrink {

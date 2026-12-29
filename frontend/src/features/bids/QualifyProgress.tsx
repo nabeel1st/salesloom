@@ -3,6 +3,7 @@ import { FiCheck, FiLoader, FiSquare } from 'react-icons/fi';
 import { fetchCrawlStatus, stopDiscoveryJob, type DiscoveryJobState, type PreliminaryVerdict } from '../../api/discoveryApi';
 import { LivePanel, LivePanelHeader, SegmentedBar, formatElapsed } from '../../shared/ui/LivePanel';
 
+import { Button } from '../../shared/ui/primitives';
 /** Qualification of one bid, started from Tender Discovery and followed on Qualification & Review: as a card in the
  *  list while it runs, and as this panel on the bid's own page. The job names the bid it works on (`rfp_id`). */
 
@@ -173,9 +174,7 @@ export function QualifyProgress({ job, onError }: { job: DiscoveryJobState; onEr
           { label: 'Elapsed', value: formatElapsed(job.started_at, now), mono: true },
         ]}
         actions={(
-          <button type="button" className="wf-btn secondary" disabled={stopped} onClick={() => void stop()}>
-            <FiSquare size={12} /><span>{stopped ? 'Stopping…' : 'Stop'}</span>
-          </button>
+          <Button icon={<FiSquare size={12} />} disabled={stopped} onClick={() => void stop()}>{stopped ? 'Stopping…' : 'Stop'}</Button>
         )}
       />
       <SegmentedBar label="Qualification progress" total={100}
@@ -221,7 +220,7 @@ export function QualifyingStrip({ job, onOpen }: { job: DiscoveryJobState; onOpe
       </div>
       <span className="qp-strip-pct">{pct}%</span>
       <span className="qp-card-time">{formatElapsed(job.started_at, now)}</span>
-      <button type="button" className="wf-btn secondary" onClick={onOpen}>Open</button>
+      <Button onClick={onOpen}>Open</Button>
     </section>
   );
 }
