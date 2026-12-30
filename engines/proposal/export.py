@@ -10,6 +10,7 @@ callout boxes for quoted lines, a running header and "Page X of Y" footer, and a
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import re
@@ -594,34 +595,50 @@ def export_proposal(workspace: Path, knowledge, *, override_reason: str = "", ac
     company = _company_name(knowledge, brand)
     tidy = Tidy(package, plan, company) if package.get("requirements") is not None else None
     formats = formats or cfg["export"]["formats"]
-    files, versions, warnings = [], {}, []
-    for doc in plan["documents"]:
-        sections = [s for s in store.sections(plan) if s.get("document") == doc["id"]]
+    all_plan_sections = list(store.sections(plan))
+    store.output.mkdir(parents=True, exist_ok=True)
+
+    def _export_one_doc(doc: Dict[str, Any]) -> tuple[List[Dict[str, Any]], Dict[str, Any], List[str]]:
+        sections = [s for s in all_plan_sections if s.get("document") == doc["id"]]
         if not sections:
-            continue
+            return [], {}, []
         # the same clean-up as at writing time, so hand-edited text and older drafts follow the same rules
         sections = [{**s, "markdown": tidy.section(clean(s.get("markdown") or ""))}
                     if s.get("kind") == "written" and tidy else s for s in sections]
-        versions.update({s["id"]: s.get("version") for s in sections})
+        doc_versions = {s["id"]: s.get("version") for s in sections}
         annex = _annexures(knowledge, sections) if cfg["export"]["include_annexure_list"] and doc["id"] != "financial" else []
         name = proposal_file_name(doc["id"], tender, plan)
         target = store.output / name
         layout = {k: v for k, v in (cfg["templates"].get(doc["id"]) or {}).items() if k != "sections"}
         render_docx(target, doc["title"], plan, sections, company, annex, brand, document_id=doc["id"], tender=tender,
                     layout=layout, assets=store.dir)
-        files.append({"document": doc["id"], "format": "docx", "file": name,
-                      "sha256": hashlib.sha256(target.read_bytes()).hexdigest(), "size_bytes": target.stat().st_size})
+        doc_files = [{"document": doc["id"], "format": "docx", "file": name,
+                      "sha256": hashlib.sha256(target.read_bytes()).hexdigest(), "size_bytes": target.stat().st_size}]
+        doc_warnings: List[str] = []
         if "pdf" in formats:
             pdf = _to_pdf(target)
             if pdf:
-                files.append({"document": doc["id"], "format": "pdf", "file": pdf.name,
-                              "sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(), "size_bytes": pdf.stat().st_size})
+                doc_files.append({"document": doc["id"], "format": "pdf", "file": pdf.name,
+                                  "sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(), "size_bytes": pdf.stat().st_size})
             else:
-                warnings.append("PDF skipped: LibreOffice (soffice) is not installed.")
+                doc_warnings.append("PDF skipped: LibreOffice (soffice) is not installed.")
+        return doc_files, doc_versions, doc_warnings
+
+    docs = list(plan["documents"])
+    if len(docs) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(docs), 4)) as pool:
+            doc_results = list(pool.map(_export_one_doc, docs))
+    else:
+        doc_results = [_export_one_doc(doc) for doc in docs]
+
+    files, versions, warnings = [], {}, []
+    for doc_files, doc_versions, doc_warnings in doc_results:
+        files.extend(doc_files)
+        versions.update(doc_versions)
+        warnings.extend(doc_warnings)
     manifest = {"exported_at": now_iso(), "actor": actor or None, "files": files, "section_versions": versions,
                 "override_reason": override_reason.strip() or None, "blocking_open": len(blocking),
                 "knowledge_build": knowledge.manifest["signature"] if knowledge else None, "warnings": sorted(set(warnings))}
-    store.output.mkdir(parents=True, exist_ok=True)
     _remove_superseded(store.output, {f["file"] for f in files})
     (store.output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

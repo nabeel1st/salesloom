@@ -7,6 +7,7 @@ needs:   proof (an eligibility requirement about the bidder, not yet confirmed: 
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -34,18 +35,25 @@ def map_requirements(workspace: Path, knowledge, cfg: Optional[Dict[str, Any]] =
     store = Store(workspace)
     package = store.need("rfp_package.json", "Mapping")
     per_req = int(cfg["retrieval"]["cards_per_requirement"])
-    rows: List[Dict[str, Any]] = []
-    for req in package["requirements"]:
+    bid_actions = set(cfg["bid_action_types"])
+
+    def _map_one(req: Dict[str, Any]) -> Dict[str, Any]:
         if req.get("not_applicable"):
-            rows.append({"requirement_id": req["id"], "support": "n/a", "cards": []})
-            continue
-        if req["type"] in cfg["bid_action_types"]:
-            rows.append({"requirement_id": req["id"], "support": "bid_action", "cards": [],
-                         "needs": need_of(req, "bid_action")})
-            continue
+            return {"requirement_id": req["id"], "support": "n/a", "cards": []}
+        if req["type"] in bid_actions:
+            return {"requirement_id": req["id"], "support": "bid_action", "cards": [],
+                    "needs": need_of(req, "bid_action")}
         cards = [{"id": c["id"], "score": c["score"]} for c in company_cards(knowledge, req["text"], per_req)]
         support = GATE1_SUPPORT.get(str(req.get("gate1_status") or "").upper()) or ("partial" if cards else "gap")
-        rows.append({"requirement_id": req["id"], "support": support, "cards": cards, "needs": need_of(req, support)})
+        return {"requirement_id": req["id"], "support": support, "cards": cards, "needs": need_of(req, support)}
+
+    reqs_list = package["requirements"]
+    workers = max(1, min(4, len(reqs_list) or 1)) if knowledge is not None else 1
+    if workers == 1:
+        rows: List[Dict[str, Any]] = [_map_one(req) for req in reqs_list]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            rows = list(pool.map(_map_one, reqs_list))
     matrix = {"built_at": now_iso(), "knowledge_build": knowledge.manifest["signature"] if knowledge else None,
               "rows": rows}
     store.write("matrix.json", matrix)

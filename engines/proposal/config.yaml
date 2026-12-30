@@ -13,7 +13,7 @@ models:                        # Groq model per step. Allowed: any Groq model id
 
 llm:
   temperature: 0.2             # Allowed: 0.0-1.0
-  concurrency: 4               # Allowed: 1-8 parallel AI calls (use 1 on the Groq free tier)
+  concurrency: 8               # Allowed: 1-8 parallel AI calls (use 1 on the Groq free tier)
   max_output_tokens:           # Allowed: 512-16000 per call
     extract: 8000
     plan: 8000

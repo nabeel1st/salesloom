@@ -29,8 +29,10 @@ crawling:
   fetcher_chain:                    # Ordered PageFetcherRegistry keys
     - "playwright"
     - "httpx"
-  max_concurrent_portals: 3
-  request_delay_seconds: 1.5
+  max_concurrent_portals: 6
+  max_detail_workers: 4
+  max_download_workers: 4
+  request_delay_seconds: 0.5
   page_timeout_ms: 25000
   http_timeout_seconds: 20
   max_attachment_bytes: 26214400  # 25 MB aligned with API upload ceiling
@@ -41,7 +43,7 @@ crawling:
   snapshot_enabled: true            # Store gzip HTML snapshots under engines/discovery/data/snapshots/
   snapshot_subdir: "snapshots"
   detail_enrichment_enabled: true   # Selectively fetch detail pages for incomplete non-excluded rows
-  detail_enrichment_delay_seconds: 0.75
+  detail_enrichment_delay_seconds: 0.2
 
 level1_domain_filter:
   active_filters:                   # Ordered RelevanceFilterRegistry pipeline keys

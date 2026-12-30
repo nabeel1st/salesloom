@@ -73,7 +73,27 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
 
     covered: set = set()
     planned = {s["id"]: s for s in plan["sections"]}
-    for section in store.sections(plan):
+    all_sections = list(store.sections(plan))
+    if ai is not None:
+        to_recheck = [
+            sec for sec in all_sections
+            if sec.get("kind") == "written"
+            and sec.get("edited")
+            and sec.get("coverage_hash") != _hash(sec.get("markdown") or "")
+        ]
+        if to_recheck:
+            def _recheck_one(sec: Dict[str, Any]) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
+                ps = planned.get(sec["id"], {})
+                ans = recheck_coverage(sec, [reqs[r] for r in ps.get("requirement_ids", []) if r in reqs], ai)
+                return sec, ans
+
+            rechecked = ai.map(_recheck_one, to_recheck) if len(to_recheck) > 1 else [_recheck_one(to_recheck[0])]
+            for sec, ans in rechecked:
+                sec["requirements_answered"] = ans
+                sec["coverage_hash"] = _hash(sec.get("markdown") or "")
+                store.write(f"sections/{sec['id']}.json", sec)  # metadata only: no new version, so open editors stay valid
+
+    for section in all_sections:
         sid, markdown = section["id"], section.get("markdown") or ""
         text_norm = normalize(markdown)
         for match in INPUT_NEEDED.finditer(markdown):
@@ -86,11 +106,6 @@ def run_checks(workspace: Path, knowledge, ai: Optional[Ai] = None, cfg: Optiona
         if section.get("state") == "stale":
             issue("stale", "The brief changed after this section was written: regenerate or review it.", sid, level="warning")
 
-        if ai is not None and section.get("edited") and section.get("coverage_hash") != _hash(markdown):
-            section["requirements_answered"] = recheck_coverage(
-                section, [reqs[r] for r in planned_section.get("requirement_ids", []) if r in reqs], ai)
-            section["coverage_hash"] = _hash(markdown)
-            store.write(f"sections/{sid}.json", section)  # metadata only: no new version, so open editors stay valid
         covered |= {a["id"] for a in section.get("requirements_answered") or []
                     if _sentence_in(str(a.get("sentence") or ""), text_norm)}
 

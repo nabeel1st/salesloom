@@ -7,6 +7,7 @@ Validates local PDF attachments (`MISSING_ATTACHMENT` gate), resolves generic la
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
 import shutil
@@ -462,164 +463,201 @@ def promote_and_qualify(
     from server.core.schemas import PipelineStage, StageRunStatus
     from engines.qualifier.core.engine import PreliminaryVerdict
     from server.orchestrator.runner import OrchestratorRunner
+    from server.shared.io import load_yaml_safe
 
-    runner = OrchestratorRunner(root_dir=base)
-    if groq_client is not None:
-        runner.groq_client = groq_client
+    global_cfg = load_yaml_safe(base / "config.yaml") or {}
+    env_name = str((global_cfg.get("system") or {}).get("environment") or "local").strip().lower()
+    prof = (global_cfg.get("profiles") or {}).get(env_name) or (global_cfg.get("profiles") or {}).get("local") or {}
+    configured_qual_workers = int(prof.get("max_concurrent_qualifications", 1) or 1)
 
     qualified: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
     stopped = False
     total_targets = len(targets)
+    state_lock = threading.Lock()
+    done_count = [0]
 
-    prelim = None
-    for idx, item in enumerate(targets):
-        if prelim is not None:
-            prelim.close()  # a skipped, failed or stopped bid's check must not report into the next bid
+    def _qualify_one(idx: int, item: Dict[str, Any]) -> None:
+        nonlocal stopped
         if cancel_event is not None and cancel_event.is_set():
-            stopped = True
-            break
+            with state_lock:
+                stopped = True
+            return
         dk = str(item.get("dedup_key") or "").strip()
         if not dk:
-            continue
+            return
         clean_title = re.sub(r"^(?:[>»•|]+|\-\s+)+", "", str(item.get("title") or "")).strip() or "Selected tender"
         step_pct_start = round((idx / max(1, total_targets)) * 100)
         item_rfp = planned_rfp_id(base, dk, rfp_id if dedup_key else None)
+        runner = OrchestratorRunner(root_dir=base)
+        if groq_client is not None:
+            runner.groq_client = groq_client
 
         def report(step: int, pct: int, text: str) -> None:
             # every update names the bid, so its qualification page can follow the progress
             if progress_cb:
-                progress_cb({"items_done": idx, "items_total": total_targets, "step_index": step, "steps_total": 4,
-                             "progress_pct": pct, "current_title": clean_title, "current_step": text, "rfp_id": item_rfp})
+                with state_lock:
+                    overall_pct = pct if total_targets == 1 else min(99, round(((done_count[0] + (pct - step_pct_start) / 100.0) / max(1, total_targets)) * 100))
+                    progress_cb({"items_done": done_count[0], "items_total": total_targets, "step_index": step, "steps_total": 4,
+                                 "progress_pct": overall_pct, "current_title": clean_title, "current_step": text, "rfp_id": item_rfp})
 
-        if progress_cb:
+        if progress_cb and total_targets == 1:
             progress_cb({"preliminary": None})  # the previous bid's preliminary verdict is not this one's
-        prelim = PreliminaryVerdict.create(base, title=clean_title, groq_client=groq_client,
-                                           on_result=lambda res: progress_cb and progress_cb({"preliminary": res}))
+        prelim = PreliminaryVerdict.create(
+            base,
+            title=clean_title,
+            groq_client=groq_client,
+            on_result=(lambda res: progress_cb and progress_cb({"preliminary": res})) if total_targets == 1 else None,
+        )
         reading = ReadingProgress()
 
-        def on_reading_start(files: List[Path], _report=report, _start=step_pct_start, _reading=reading) -> None:
-            _reading.plan(files)
-            _report(2, max(20, _start + round(20 / max(1, total_targets))),
-                    f"Reading the tender: {_reading.documents} document(s), {_reading.total_pages} pages...")
+        def on_reading_start(files: List[Path]) -> None:
+            reading.plan(files)
+            report(2, max(20, step_pct_start + round(20 / max(1, total_targets))),
+                   f"Reading the tender: {reading.documents} document(s), {reading.total_pages} pages...")
 
-        def on_reading_event(kind: str, data: Dict[str, Any], _report=report, _start=step_pct_start,
-                             _reading=reading, _prelim=prelim) -> None:
+        def on_reading_event(kind: str, data: Dict[str, Any]) -> None:
             if kind in {"page_read", "priority_ready"}:
-                share, text = _reading.update(kind, data)
-                _report(2, _start + round((20 + 40 * share) / max(1, total_targets)), text)
-            if _prelim is not None:
-                _prelim.on_event(kind, data)
-
-        report(1, max(8, step_pct_start + round(8 / max(1, total_targets))),
-               "Checking attachments, downloading missing files and unpacking archives...")
-        promo = promote_tender_to_workspace(
-            base,
-            dedup_key=dk,
-            rfp_id=rfp_id if dedup_key else None,
-            download_if_missing=download_if_missing,
-            cancel_event=cancel_event,
-            on_reading=on_reading_start,
-            on_event=on_reading_event,
-        )
-        p_status = promo.get("status")
-        if p_status == "STOPPED" or (cancel_event is not None and cancel_event.is_set()):
-            stopped = True
-            break
-        if p_status in {"NOT_FOUND", "MISSING_ATTACHMENT"}:
-            skipped.append(promo)
-            continue
-
-        target_rfp = str(promo["rfp_id"])
-        item_rfp = target_rfp
-        ws_dir = Path(promo["workspace"])
-        qual_json = ws_dir / "artifacts" / "01_qualification.json"
-        if p_status == "ALREADY_PROMOTED" and qual_json.is_file() and not force_rerun and not promo.get("requires_requalify"):
-            skipped.append({**promo, "reason": "Workspace already evaluated and up to date."})
-            continue
-
-        if p_status == "ALREADY_PROMOTED" and (force_rerun or promo.get("requires_requalify")):
-            report(2, max(20, step_pct_start + round(20 / max(1, total_targets))), "Re-reading the tender documents...")
-            try:
-                from server.core.pipeline import BidPipeline
-
-                bp = BidPipeline(root_dir=base)
-                sm_exist = StateManager(ws_dir)
-                in_dir = ws_dir / "input"
-                in_files = sorted(p for p in in_dir.iterdir() if p.is_file()) if in_dir.is_dir() else []
-                if in_files:
-                    bp._parse_and_write_artifacts(
-                        in_files, ws_dir / "artifacts", rfp_id=target_rfp, cancel_event=cancel_event,
-                        on_event=on_reading_event,
-                    )
-                if cancel_event is not None and cancel_event.is_set():
-                    stopped = True
-                    break
-                st_exist = sm_exist.load()
-                if PipelineStage.QUALIFICATION.value in st_exist.stage_runs:
-                    st_exist.stage_runs[PipelineStage.QUALIFICATION.value].status = StageRunStatus.NOT_STARTED
-                st_exist.current_stage = PipelineStage.QUALIFICATION
-                sm_exist.save(st_exist)
-            except InterruptedError:
-                stopped = True
-                break
-            except Exception as exc:
-                errors.append({"dedup_key": dk, "rfp_id": target_rfp, "error": f"Re-extraction failed: {exc}"})
-                continue
-
-        if cancel_event is not None and cancel_event.is_set():
-            stopped = True
-            break
-
-        report(3, max(65, step_pct_start + round(65 / max(1, total_targets))),
-               "Checking the requirements against company knowledge...")
+                share, text = reading.update(kind, data)
+                report(2, step_pct_start + round((20 + 40 * share) / max(1, total_targets)), text)
+            if prelim is not None:
+                prelim.on_event(kind, data)
 
         try:
-            report(4, max(80, step_pct_start + round(80 / max(1, total_targets))),
-                   "Writing the qualification report (overview, gaps and compliance matrix)...")
-            stage_res = runner.run_stage(target_rfp, stage=PipelineStage.QUALIFICATION.value, auto_advance=False)
-            st = StateManager(ws_dir).load()
-            gate_rec = st.stage_runs.get(PipelineStage.QUALIFICATION.value)
-            qual_payload = json.loads(qual_json.read_text(encoding="utf-8")) if qual_json.is_file() else {}
-            rec_label = str(qual_payload.get("recommendation") or st.qualification_decision or "NO-GO")
-            early = prelim.close() if prelim is not None else None
-            changed = bool(early and early.get("verdict") and early["verdict"] != rec_label)
-            if early:
-                atomic_write_json(ws_dir / "evidence" / ".reader_cache" / "preliminary_verdict.json",
-                                  {**early, "final_verdict": rec_label, "changed": changed})
+            report(1, max(8, step_pct_start + round(8 / max(1, total_targets))),
+                   "Checking attachments, downloading missing files and unpacking archives...")
+            promo = promote_tender_to_workspace(
+                base,
+                dedup_key=dk,
+                rfp_id=rfp_id if dedup_key else None,
+                download_if_missing=download_if_missing,
+                cancel_event=cancel_event,
+                on_reading=on_reading_start,
+                on_event=on_reading_event,
+            )
+            p_status = promo.get("status")
+            if p_status == "STOPPED" or (cancel_event is not None and cancel_event.is_set()):
+                with state_lock:
+                    stopped = True
+                return
+            if p_status in {"NOT_FOUND", "MISSING_ATTACHMENT"}:
+                with state_lock:
+                    skipped.append(promo)
+                return
+
+            target_rfp = str(promo["rfp_id"])
+            item_rfp = target_rfp
+            ws_dir = Path(promo["workspace"])
+            qual_json = ws_dir / "artifacts" / "01_qualification.json"
+            if p_status == "ALREADY_PROMOTED" and qual_json.is_file() and not force_rerun and not promo.get("requires_requalify"):
+                with state_lock:
+                    skipped.append({**promo, "reason": "Workspace already evaluated and up to date."})
+                return
+
+            if p_status == "ALREADY_PROMOTED" and (force_rerun or promo.get("requires_requalify")):
+                report(2, max(20, step_pct_start + round(20 / max(1, total_targets))), "Re-reading the tender documents...")
+                try:
+                    from server.core.pipeline import BidPipeline
+
+                    bp = BidPipeline(root_dir=base)
+                    sm_exist = StateManager(ws_dir)
+                    in_dir = ws_dir / "input"
+                    in_files = sorted(p for p in in_dir.iterdir() if p.is_file()) if in_dir.is_dir() else []
+                    if in_files:
+                        bp._parse_and_write_artifacts(
+                            in_files, ws_dir / "artifacts", rfp_id=target_rfp, cancel_event=cancel_event,
+                            on_event=on_reading_event,
+                        )
+                    if cancel_event is not None and cancel_event.is_set():
+                        with state_lock:
+                            stopped = True
+                        return
+                    st_exist = sm_exist.load()
+                    if PipelineStage.QUALIFICATION.value in st_exist.stage_runs:
+                        st_exist.stage_runs[PipelineStage.QUALIFICATION.value].status = StageRunStatus.NOT_STARTED
+                    st_exist.current_stage = PipelineStage.QUALIFICATION
+                    sm_exist.save(st_exist)
+                except InterruptedError:
+                    with state_lock:
+                        stopped = True
+                    return
+                except Exception as exc:
+                    with state_lock:
+                        errors.append({"dedup_key": dk, "rfp_id": target_rfp, "error": f"Re-extraction failed: {exc}"})
+                    return
+
+            if cancel_event is not None and cancel_event.is_set():
+                with state_lock:
+                    stopped = True
+                return
+
+            report(3, max(65, step_pct_start + round(65 / max(1, total_targets))),
+                   "Checking the requirements against company knowledge...")
 
             try:
-                append_notification(
-                    base,
-                    target_rfp,
-                    f"Qualification Ready: {target_rfp}",
-                    f"Discovery tender evaluated ({rec_label})."
-                    + (f" The preliminary verdict was {early['verdict']}: the full reading changed it." if changed else "")
-                    + " Review 01_overview_and_gaps.md & Compliance Matrix.",
-                    kind="review_ready",
-                )
-            except Exception:
-                pass
+                report(4, max(80, step_pct_start + round(80 / max(1, total_targets))),
+                       "Writing the qualification report (overview, gaps and compliance matrix)...")
+                stage_res = runner.run_stage(target_rfp, stage=PipelineStage.QUALIFICATION.value, auto_advance=False)
+                st = StateManager(ws_dir).load()
+                gate_rec = st.stage_runs.get(PipelineStage.QUALIFICATION.value)
+                qual_payload = json.loads(qual_json.read_text(encoding="utf-8")) if qual_json.is_file() else {}
+                rec_label = str(qual_payload.get("recommendation") or st.qualification_decision or "NO-GO")
+                early = prelim.close() if prelim is not None else None
+                changed = bool(early and early.get("verdict") and early["verdict"] != rec_label)
+                if early:
+                    atomic_write_json(ws_dir / "evidence" / ".reader_cache" / "preliminary_verdict.json",
+                                      {**early, "final_verdict": rec_label, "changed": changed})
 
-            qualified.append(
-                {
-                    "dedup_key": dk,
-                    "rfp_id": target_rfp,
-                    "workspace": str(ws_dir),
-                    "recommendation": rec_label,
-                    "current_stage": st.current_stage.value,
-                    "gate_status": gate_rec.status.value if gate_rec else StageRunStatus.AWAITING_GATE.value,
-                    "artifacts": stage_res.get("artifacts_produced", []),
-                    "token_usage": stage_res.get("token_usage", {}),
-                    "execution_telemetry": (qual_payload.get("key_facts_and_figures") or {}).get("execution_telemetry", {}),
-                }
-            )
-        except Exception as exc:
-            errors.append({"dedup_key": dk, "rfp_id": target_rfp, "error": str(exc)})
+                try:
+                    append_notification(
+                        base,
+                        target_rfp,
+                        f"Qualification Ready: {target_rfp}",
+                        f"Discovery tender evaluated ({rec_label})."
+                        + (f" The preliminary verdict was {early['verdict']}: the full reading changed it." if changed else "")
+                        + " Review 01_overview_and_gaps.md & Compliance Matrix.",
+                        kind="review_ready",
+                    )
+                except Exception:
+                    pass
 
-    if prelim is not None:
-        prelim.close()
+                with state_lock:
+                    qualified.append(
+                        {
+                            "dedup_key": dk,
+                            "rfp_id": target_rfp,
+                            "workspace": str(ws_dir),
+                            "recommendation": rec_label,
+                            "current_stage": st.current_stage.value,
+                            "gate_status": gate_rec.status.value if gate_rec else StageRunStatus.AWAITING_GATE.value,
+                            "artifacts": stage_res.get("artifacts_produced", []),
+                            "token_usage": stage_res.get("token_usage", {}),
+                            "execution_telemetry": (qual_payload.get("key_facts_and_figures") or {}).get("execution_telemetry", {}),
+                        }
+                    )
+            except Exception as exc:
+                with state_lock:
+                    errors.append({"dedup_key": dk, "rfp_id": target_rfp, "error": str(exc)})
+        finally:
+            if prelim is not None:
+                prelim.close()
+            with state_lock:
+                done_count[0] += 1
+
+    qual_workers = max(1, min(configured_qual_workers, total_targets, 4))
+    if qual_workers == 1:
+        for idx, item in enumerate(targets):
+            if cancel_event is not None and cancel_event.is_set():
+                stopped = True
+                break
+            _qualify_one(idx, item)
+    else:
+        with ThreadPoolExecutor(max_workers=qual_workers) as pool:
+            futs = [pool.submit(_qualify_one, idx, item) for idx, item in enumerate(targets)]
+            for fut in as_completed(futs):
+                fut.result()
+
     return {
         "status": "stopped" if stopped or (cancel_event is not None and cancel_event.is_set()) else "completed",
         "mode": mode,

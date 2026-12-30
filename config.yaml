@@ -17,10 +17,10 @@ system:
 profiles:
   local:
     llm_tier: "free"              # Allowed: free | paid. Picks the limits under llm.catalog.<model>.limits
-    max_parallel_calls: 6         # AI calls in flight at once, per model (the rate limiter still paces them to the key's limits)
-    max_render_parallel: 2        # PDF pages rendered to images at once (memory: 5–15 MB each)
-    max_scan_workers: 3           # processes scanning PDF pages at once (CPU cores; ~150–250 MB each)
-    max_concurrent_qualifications: 1
+    max_parallel_calls: 8         # AI calls in flight at once, per model (the rate limiter still paces them to the key's limits)
+    max_render_parallel: 4        # PDF pages rendered to images at once (memory: 5–15 MB each)
+    max_scan_workers: 4           # processes scanning PDF pages at once (CPU cores; ~150–250 MB each)
+    max_concurrent_qualifications: 3
   staging:
     llm_tier: "free"
     max_parallel_calls: 6

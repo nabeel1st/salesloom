@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Set, Tuple
 from urllib.parse import urljoin, urlparse
+import uuid
 import zipfile
 
 import httpx
@@ -54,7 +55,7 @@ _PW_EXECUTOR_LOCK = threading.Lock()
 _PW_EXECUTOR: Optional[ThreadPoolExecutor] = None
 
 
-def _acquire_domain_semaphore(host: str, max_concurrency: int = 2) -> threading.Semaphore:
+def _acquire_domain_semaphore(host: str, max_concurrency: int = 4) -> threading.Semaphore:
     key = (host or "default").lower()
     cap = max(1, min(int(max_concurrency), 8))
     with _DOMAIN_LOCK:
@@ -419,7 +420,7 @@ def fetch_html_via_playwright(
         asyncio.get_running_loop()
         with _PW_EXECUTOR_LOCK:
             if _PW_EXECUTOR is None:
-                _PW_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pw-discovery")
+                _PW_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pw-discovery")
         return _PW_EXECUTOR.submit(_playwright_worker, url, **opts).result()
     except RuntimeError:
         return _playwright_worker(url, **opts)
@@ -751,6 +752,7 @@ def download_tender_attachment(
     http_client: Optional[httpx.Client] = None,
     resolve_dns: bool = False,
     extra_headers: Optional[Dict[str, str]] = None,
+    record_lock: Optional[threading.Lock] = None,
 ) -> Tuple[Optional[AttachmentVersion], bool]:
     """Streams attachments in 64 KB chunks, enforces size/magic/ZIP/PDF caps, and tracks corrigenda. When the HTTP
     client cannot connect to the portal at all (a transport/TLS failure, not an HTTP error), the file is fetched
@@ -759,7 +761,7 @@ def download_tender_attachment(
     files_dir.mkdir(parents=True, exist_ok=True)
     safe_base = sanitize_filename(filename_from_url(attachment_url) or "attachment")
     client = http_client or httpx.Client(timeout=timeout_seconds, headers={"User-Agent": "RFP-Bid-Engine/2.0"})
-    tmp_path = files_dir / f".dl_{int(time.time() * 1000)}_{safe_base}.tmp"
+    tmp_path = files_dir / f".dl_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}_{safe_base}.tmp"
     try:
         try:
             total, ctype, cdisp = _stream_to_file(client, attachment_url, tmp_path, allowed_domains=allowed_domains,
@@ -792,25 +794,32 @@ def download_tender_attachment(
                     raise ValueError(f"ZIP '{safe_base}' exceeds member or uncompressed payload safety caps.")
 
         sha256 = compute_sha256(tmp_path)
-        if any(att.sha256 == sha256 for att in record.attachments):
-            tmp_path.unlink(missing_ok=True)
-            return None, False
-        ver_num = len(record.attachments) + 1
-        # A corrigendum is a changed file: different bytes from a link already downloaded, or under a name already
-        # held. A tender's other documents (a different link and name) are not. A changed file keeps its name + " - v2".
-        same_name = (files_dir / safe_base).exists()
-        is_corr = same_name or any(a.source_url == attachment_url for a in record.attachments)
-        versioned_name = f"{Path(safe_base).stem} - v{ver_num}{Path(safe_base).suffix}" if same_name else safe_base
-        os.replace(tmp_path, files_dir / versioned_name)
-        entry = AttachmentVersion(version=ver_num, filename=versioned_name, relative_path=f"files/{versioned_name}", source_url=attachment_url, sha256=sha256, size_bytes=total)
-        record.attachments.append(entry)
-        if is_corr:
-            record.lifecycle_status = TenderLifecycleStatus.CORRIGENDUM_DETECTED
-            record.corrigenda_history.append({"detected_at": datetime.now(timezone.utc).isoformat(), "version": str(ver_num), "filename": versioned_name, "sha256": sha256, "source_url": attachment_url})
-        elif record.lifecycle_status in (TenderLifecycleStatus.DISCOVERED, TenderLifecycleStatus.L1_PASSED):
-            record.lifecycle_status = TenderLifecycleStatus.DOWNLOADED
-        save_tender_archive_atomically(archive_dir, record)
-        return entry, is_corr
+
+        def _commit_record() -> Tuple[Optional[AttachmentVersion], bool]:
+            if any(att.sha256 == sha256 for att in record.attachments):
+                tmp_path.unlink(missing_ok=True)
+                return None, False
+            ver_num = len(record.attachments) + 1
+            # A corrigendum is a changed file: different bytes from a link already downloaded, or under a name already
+            # held. A tender's other documents (a different link and name) are not. A changed file keeps its name + " - v2".
+            same_name = (files_dir / safe_base).exists()
+            is_corr = same_name or any(a.source_url == attachment_url for a in record.attachments)
+            versioned_name = f"{Path(safe_base).stem} - v{ver_num}{Path(safe_base).suffix}" if same_name else safe_base
+            os.replace(tmp_path, files_dir / versioned_name)
+            entry = AttachmentVersion(version=ver_num, filename=versioned_name, relative_path=f"files/{versioned_name}", source_url=attachment_url, sha256=sha256, size_bytes=total)
+            record.attachments.append(entry)
+            if is_corr:
+                record.lifecycle_status = TenderLifecycleStatus.CORRIGENDUM_DETECTED
+                record.corrigenda_history.append({"detected_at": datetime.now(timezone.utc).isoformat(), "version": str(ver_num), "filename": versioned_name, "sha256": sha256, "source_url": attachment_url})
+            elif record.lifecycle_status in (TenderLifecycleStatus.DISCOVERED, TenderLifecycleStatus.L1_PASSED):
+                record.lifecycle_status = TenderLifecycleStatus.DOWNLOADED
+            save_tender_archive_atomically(archive_dir, record)
+            return entry, is_corr
+
+        if record_lock is not None:
+            with record_lock:
+                return _commit_record()
+        return _commit_record()
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise

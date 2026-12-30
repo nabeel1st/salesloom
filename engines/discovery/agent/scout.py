@@ -445,18 +445,44 @@ class DiscoveryToolRuntime:
         )
         src_lookup = {s.portal_id: s for s in load_portal_sources(self.root_dir, include_seed_file=True, only_enabled=False, resolve_dns=False)}
         downloaded, errors, corr = [], [], 0
-        for u in urls:
+        rec_lock = threading.Lock()
+        dl_workers = max(1, min(int((self.cfg.get("crawling") or {}).get("max_download_workers", 4) or 4), len(urls) or 1, 8))
+
+        def _download_one(u: str) -> Tuple[Optional[Dict[str, Any]], int, Optional[str]]:
             try:
                 dl_pid, dl_ref_url = url_sources.get(u, (portal_id, rec.detail_url))
                 dl_src = src_lookup.get(dl_pid)
                 dl_headers = get_portal_auth_headers_and_state(self.root_dir, dl_src)[0] if dl_src is not None else None
-                ver, is_corr = download_tender_attachment(u, archive_dir=arch_dir, record=rec, allowed_domains=self._allowed(dl_pid, dl_ref_url), max_bytes=self.max_attachment_bytes, timeout_seconds=self.http_timeout, http_client=self.http_client, resolve_dns=self.resolve_dns, extra_headers=dl_headers)
+                ver, is_corr = download_tender_attachment(
+                    u,
+                    archive_dir=arch_dir,
+                    record=rec,
+                    allowed_domains=self._allowed(dl_pid, dl_ref_url),
+                    max_bytes=self.max_attachment_bytes,
+                    timeout_seconds=self.http_timeout,
+                    http_client=self.http_client,
+                    resolve_dns=self.resolve_dns,
+                    extra_headers=dl_headers,
+                    record_lock=rec_lock,
+                )
                 if ver is not None:
-                    self.attachments_downloaded += 1
-                    corr += int(is_corr)
-                    downloaded.append(ver.model_dump())
+                    return ver.model_dump(), int(is_corr), None
+                return None, 0, None
             except Exception as exc:
-                errors.append(redact_secrets(f"{u}: {exc}", root_dir=self.root_dir))
+                return None, 0, redact_secrets(f"{u}: {exc}", root_dir=self.root_dir)
+
+        if dl_workers == 1:
+            results = [_download_one(u) for u in urls]
+        else:
+            with ThreadPoolExecutor(max_workers=dl_workers) as pool:
+                results = list(pool.map(_download_one, urls))
+        for item_dump, is_corr_int, err_txt in results:
+            if item_dump is not None:
+                self.attachments_downloaded += 1
+                corr += is_corr_int
+                downloaded.append(item_dump)
+            elif err_txt:
+                errors.append(err_txt)
         with session_scope(self.root_dir, database_url=self.database_url) as session:
             sync_archive_record_to_db(session, rec, archive_dir=arch_dir)
         return {"dedup_key": dedup_key, "downloaded_count": len(downloaded), "corrigenda_detected": corr, "files": downloaded, "errors": errors}
@@ -938,17 +964,33 @@ class DiscoveryScoutAgent:
                     for item in summary["items"]:
                         pass
                 dl_count = 0
-                for item in summary["items"]:
+                dl_targets = [
+                    it for it in summary["items"]
+                    if (download_in_domain and it["l1_status"] == "CANDIDATE_IN_DOMAIN")
+                    or (it["l1_status"] != "IGNORED_OUT_OF_DOMAIN" and float(it.get("l1_score") or 0.0) >= L1_MATCH_STRONG)
+                ]
+                item_workers = max(1, min(int((self.cfg.get("crawling") or {}).get("max_download_workers", 4) or 4), len(dl_targets) or 1, 6))
+
+                def _post_process_item(item: Dict[str, Any]) -> int:
                     if cancel_event is not None and cancel_event.is_set():
-                        break
+                        return 0
                     if download_in_domain and item["l1_status"] == "CANDIDATE_IN_DOMAIN":
-                        with db_lock:
-                            res_dl = self.runtime.tool_download_tender_files(dedup_key=item["dedup_key"])
-                        dl_count += int(res_dl.get("downloaded_count", 0))
-                    elif item["l1_status"] != "IGNORED_OUT_OF_DOMAIN" and float(item.get("l1_score") or 0.0) >= L1_MATCH_STRONG:
-                        # Automatically collect lightweight attachment links + metadata for all Strong Fits (no binary bloat)
-                        with db_lock:
-                            self.runtime.tool_discover_tender_links(dedup_key=item["dedup_key"])
+                        res_dl = self.runtime.tool_download_tender_files(dedup_key=item["dedup_key"])
+                        return int(res_dl.get("downloaded_count", 0))
+                    # Automatically collect lightweight attachment links + metadata for all Strong Fits (no binary bloat)
+                    self.runtime.tool_discover_tender_links(dedup_key=item["dedup_key"])
+                    return 0
+
+                if item_workers == 1:
+                    for item in dl_targets:
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
+                        dl_count += _post_process_item(item)
+                else:
+                    with ThreadPoolExecutor(max_workers=item_workers) as item_pool:
+                        futs = [item_pool.submit(_post_process_item, item) for item in dl_targets]
+                        for fut in as_completed(futs):
+                            dl_count += fut.result()
                 rep = {
                     "portal_id": src.portal_id, "status": st.value, "method": method, "duration_s": dt,
                     "listings": summary["recorded_count"], "in_domain": summary["in_domain_count"],

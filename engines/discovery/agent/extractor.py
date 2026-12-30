@@ -6,11 +6,13 @@ for nav-skip labels, generic icon link labels, status tokens, and downloadable e
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 import hashlib
 import html as html_lib
 from pathlib import Path
 import re
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
@@ -964,10 +966,9 @@ def enrich_incomplete_listings(
 
     dl_exts, _, _, _ = _ext_dict_sets(dictionaries)
     allowed = allowed_domain_set(source)
-    fetched = 0
-
+    candidates: List[ScrapedListing] = []
     for item in listings:
-        if fetched >= max_fetches or (cancel_check is not None and cancel_check()):
+        if len(candidates) >= max_fetches:
             break
         if skip_detail_urls and item.detail_url in skip_detail_urls:
             continue
@@ -985,9 +986,33 @@ def enrich_incomplete_listings(
         verdict = evaluate_domain_relevance(item, dictionaries=dictionaries)
         if verdict.status == DomainFilterStatus.IGNORED_OUT_OF_DOMAIN:
             continue
+        candidates.append(item)
 
-        if fetched > 0 and delay_s > 0.0:
-            time.sleep(delay_s)
+    if not candidates:
+        return 0
+
+    configured_workers = int(crawl_cfg.get("max_detail_workers", scout_cfg.get("max_detail_workers", 4)) or 4)
+    workers = max(1, min(configured_workers, len(candidates), 8))
+    snap_lock = threading.Lock()
+    rate_lock = threading.Lock()
+    last_hit = [0.0]
+
+    def _enrich_one(item: ScrapedListing) -> int:
+        if cancel_check is not None and cancel_check():
+            return 0
+        if delay_s > 0.0:
+            wait_s = 0.0
+            with rate_lock:
+                now = time.monotonic()
+                if last_hit[0] > 0.0 and (now - last_hit[0]) < delay_s:
+                    wait_s = delay_s - (now - last_hit[0])
+                    last_hit[0] = now + wait_s
+                else:
+                    last_hit[0] = now
+            if wait_s > 0.0:
+                time.sleep(wait_s)
+        if cancel_check is not None and cancel_check():
+            return 0
 
         html, code, final_url, method, blocked = _fetch_with_optional_auth(
             item.detail_url,
@@ -1001,12 +1026,12 @@ def enrich_incomplete_listings(
             dictionaries=dictionaries,
             auth_adapter_fn=auth_adapter_fn,
         )
-        fetched += 1
         if blocked is not None or not (html or "").strip():
-            continue
+            return 1
         target_url = final_url or item.detail_url
         if snapshot_cb is not None:
-            snapshot_cb(item.detail_url, target_url, html, int(code or 200), method)
+            with snap_lock:
+                snapshot_cb(item.detail_url, target_url, html, int(code or 200), method)
 
         soup = _strip_layout_chrome(BeautifulSoup(html, "html.parser"))
         for tag in soup.find_all(["script", "style", "noscript", "svg"]):
@@ -1045,5 +1070,18 @@ def enrich_incomplete_listings(
         for att in extra_atts:
             if att not in item.attachment_urls:
                 item.attachment_urls.append(att)
+        return 1
+
+    fetched = 0
+    if workers == 1:
+        for item in candidates:
+            if cancel_check is not None and cancel_check():
+                break
+            fetched += _enrich_one(item)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_enrich_one, item) for item in candidates]
+            for fut in as_completed(futs):
+                fetched += fut.result()
 
     return fetched
