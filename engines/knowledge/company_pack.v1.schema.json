@@ -454,6 +454,28 @@
           "ocr_quality": { "enum": ["good", "partial", "needs_ocr"] }
         }
       }
+    },
+
+    "other_facts": {
+      "type": "array",
+      "description": "Additional company facts, declarations, or statuses that do not fit the standard sections (e.g. original manufacturer status, special accreditations, general eligibility declarations).",
+      "x-sensitivity": "public",
+      "x-key": "id",
+      "x-card": { "title": "Other company information: {label}", "body": ["topic", "statement", "effective_date", "notes"] },
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "statement"],
+        "properties": {
+          "id": { "$ref": "#/$defs/slug" },
+          "label": { "type": "string", "minLength": 2, "description": "Short clear label for this fact, e.g. Original Manufacturer Status" },
+          "topic": { "type": ["string", "null"], "description": "Optional grouping tag, e.g. Eligibility, Manufacturing, Compliance" },
+          "statement": { "type": "string", "minLength": 5, "description": "Exact factual statement as provided by the company or bid team." },
+          "effective_date": { "$ref": "#/$defs/date_or_null" },
+          "notes": { "type": ["string", "null"] },
+          "evidence_ids": { "$ref": "#/$defs/evidence_ids" }
+        }
+      }
     }
   },
 

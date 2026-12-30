@@ -45,8 +45,14 @@ def apply_change(pack: Dict[str, Any], change: Dict[str, Any]) -> Dict[str, Any]
     updated = copy.deepcopy(pack)
     try:
         parent = updated
-        for part in parts[:-1]:
-            parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+        for idx, part in enumerate(parts[:-1]):
+            if isinstance(parent, list):
+                parent = parent[int(part)]
+            elif part not in parent and op == "add" and idx == len(parts) - 2 and parts[-1] == "-":
+                parent[part] = []
+                parent = parent[part]
+            else:
+                parent = parent[part]
         last = parts[-1]
         if isinstance(parent, list):
             if op == "add":

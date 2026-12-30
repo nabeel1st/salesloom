@@ -73,7 +73,7 @@ build:
 # Allowed: any card section from the schema (e.g. company, registrations, capabilities.domains, projects, key_personnel,
 # policy.exclusions, policy.commercial_limits). Sections a profile may not see are left out automatically.
 profile:
-  sections: [company, registrations, capabilities.domains, key_personnel, policy.exclusions, policy.commercial_limits]
+  sections: [company, registrations, capabilities.domains, key_personnel, policy.exclusions, policy.commercial_limits, other_facts]
 
 api:
   max_pack_upload_mb: 10          # largest company_pack.json accepted by PUT /api/company/pack. Allowed: 1-100
@@ -112,6 +112,10 @@ library:
     - {id: policies, label: Policies, group: Company, section: policy.exclusions, title: "{statement}",
        subtitle: "{severity} flag", columns: {Awaiting confirmation: "{proposed}"},
        description: "Work the company does not bid for; tenders that match are flagged."}
+    - {id: other, label: Other information, group: Company, section: other_facts, title: "{label}",
+       subtitle: "{topic}", columns: {Statement: "{statement}"}, proof: [evidence_ids],
+       proof_label: Supporting document, proof_category: other,
+       description: "Additional company facts, statuses and declarations that do not fit another section."}
     - {id: certificates, label: Certificates & registrations, group: Eligibility, section: registrations, title: "{authority}",
        subtitle: "{kind} · {number}", columns: {Standing: "{status}", Expires: "{expiry_date}"},
        expiry: expiry_date, never_expires: non_expiring, expiry_required: true, proof: [evidence_ids], proof_label: Certificate,
@@ -243,6 +247,17 @@ library:
           proposed: {label: Awaiting management confirmation, help: "Unconfirmed policies are shown but not applied."}
         auto: {id: "slug:statement"}
         defaults: {proposed: false, patterns: []}
+      other:
+        intro: A company fact, status or declaration that does not fit one of the standard categories.
+        sections:
+          - {title: Details, fields: [label, topic, statement, effective_date, notes]}
+        fields:
+          label: {label: Label, help: "Short descriptive title, e.g. Original Manufacturer Status."}
+          topic: {label: Topic, help: "Optional grouping, e.g. Eligibility, Manufacturing, Compliance."}
+          statement: {label: Statement, help: "The exact company fact as it should be recorded."}
+          effective_date: {label: Effective date, help: "Optional date this fact took effect or was verified."}
+        auto: {id: "slug:label"}
+        defaults: {evidence_ids: []}
       certificates:
         intro: A registration or certificate tenders ask for. Attach the certificate as proof.
         prefill: true

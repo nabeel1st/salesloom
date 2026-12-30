@@ -360,10 +360,31 @@ def propose_for_request(suggestion_id: str, *, llm: Optional[Callable[[str, str]
         "updates (index from the records list), or 'add' a new record, or 'none' when it is not company knowledge. "
         "Return ONLY JSON: {\"category\": id, \"action\": \"update\"|\"add\"|\"none\", \"index\": number|null, "
         "\"fields\": {only the fields to set, using the listed field names and allowed values}, \"explanation\": "
-        "one sentence}. Copy values exactly as the request or document states them; never invent a value. Dates are "
+        "one sentence}. "
+        "STRICT RULES: "
+        "1. NEVER update company.legal_name, company.entity_type, or company.incorporation unless the answer EXPLICITLY "
+        "asks to rename the company or correct its registered legal name/incorporation details. Mentioning the company's "
+        "name or short name as the subject of a sentence (e.g. 'App In Snap delivers end-to-end software solutions') is NOT a name change. "
+        "2. Only choose a specific category (company, capabilities, policies, certificates, oem, projects, people) when the "
+        "fact genuinely fits that category's fields. "
+        "3. If the answer states a real company fact, status, or declaration that does NOT fit any specific category "
+        "(for example, being an original manufacturer, a general eligibility status, or another company declaration), "
+        "choose category 'other' with action 'add' (or 'update' if an existing 'other' record covers the same topic), "
+        "setting a clear descriptive 'label', optional 'topic', and the exact factual 'statement'. "
+        "4. Copy values exactly as the request or document states them; never invent a value. Dates are "
         "YYYY-MM-DD (or YYYY-MM / YYYY when no day is given).")
-    user = json.dumps({"requirement": target.get("requirement"), "answer": target.get("note"), "tender": target.get("rfp_id"),
-                       "document": document or None, "categories": catalog}, ensure_ascii=False)
+    company_info = view.get("company") or {}
+    user = json.dumps({
+        "requirement": target.get("requirement"),
+        "answer": target.get("note"),
+        "tender": target.get("rfp_id"),
+        "existing_company": {
+            "legal_name": company_info.get("legal_name"),
+            "aliases": company_info.get("aliases") or [],
+        },
+        "document": document or None,
+        "categories": catalog,
+    }, ensure_ascii=False)
     try:
         raw = (llm or _llm)(system, user)
         answer = json.loads(raw)
@@ -375,6 +396,25 @@ def propose_for_request(suggestion_id: str, *, llm: Optional[Callable[[str, str]
                 "message": "The AI found no company record to change: choose one, or reject the request."}
     cat = category(answer["category"])
     fields = answer.get("fields") if isinstance(answer.get("fields"), dict) else {}
+
+    # Guardrail: never allow an implicit legal_name overwrite when the user didn't ask to rename the company
+    note_text = str(target.get("note") or "").strip()
+    note_lower = note_text.lower()
+    explicit_rename = any(phrase in note_lower for phrase in ("legal name", "company name", "rename", "changed name", "name change", "registered name"))
+    if cat["id"] == "company" and "legal_name" in fields and not explicit_rename:
+        fields = {k: v for k, v in fields.items() if k != "legal_name"}
+        if not fields and any(c["category"] == "other" for c in catalog) and note_text:
+            cat = category("other")
+            answer = {
+                "category": "other",
+                "action": "add",
+                "index": None,
+                "explanation": "Recorded as a new entry under Other information instead of altering the company legal name.",
+            }
+            req_title = str(target.get("requirement") or "").strip()
+            label = (req_title[:80] if req_title else note_text[:80]).strip(" .:-") or "Company fact"
+            fields = {"label": label, "topic": "Eligibility", "statement": note_text}
+
     index = answer.get("index") if answer["action"] == "update" and not cat.get("single") else None
     current = get_pointer(view, _pointer(cat) if cat.get("single") else f"{_pointer(cat)}/{int(index)}") \
         if (cat.get("single") or isinstance(index, int)) else None
