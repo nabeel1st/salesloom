@@ -396,12 +396,22 @@ def _fact_strength(value: str, match_rank: int) -> Tuple[int, ...]:
 
 
 def _drop_settled_gaps(report: QualificationReport) -> None:
-    """A gap whose requirements all ended GREEN is settled: the overview is written beside the statuses, not after."""
+    """Prunes GREEN req_ids from gaps and drops gaps whose requirements all ended GREEN."""
     green = {it.req_id.upper() for it in report.requirements if it.status == TrafficLight.GREEN}
     facts = report.key_facts_and_figures
-    facts["critical_gaps_and_remediation"] = [
-        g for g in facts.get("critical_gaps_and_remediation") or []
-        if not (ids := {str(i).strip().upper() for i in g.get("affected_req_ids") or []}) or not ids <= green]
+    kept: List[Dict[str, Any]] = []
+    for g in facts.get("critical_gaps_and_remediation") or []:
+        if not isinstance(g, dict):
+            continue
+        raw_ids = g.get("affected_req_ids") or []
+        if raw_ids:
+            remaining = [rid for rid in raw_ids if str(rid).strip().upper() not in green]
+            if not remaining:
+                continue
+            kept.append({**g, "affected_req_ids": remaining})
+        else:
+            kept.append(g)
+    facts["critical_gaps_and_remediation"] = kept
 
 
 PRELIMINARY_ITEM_SCHEMA = {k: REQUIREMENT_SCHEMA[k] for k in (
@@ -501,25 +511,52 @@ class QualificationEngine:
                     names[alias.lower()] = name
         return names
 
-    def _ground_citations(self, raw_citations: Any, pack: Optional[QualificationPack]) -> List[CitedEvidence]:
-        """Keeps only citations that exist: a company evidence card id, or an uploaded proof file of the pack."""
+    @staticmethod
+    def _human_remark_responses(pack: Optional[QualificationPack]) -> Dict[str, str]:
+        """Maps uppercase req_id -> latest Bid Team Response recorded in `pack.human_remarks`."""
+        remarks = (pack.human_remarks or "").strip() if pack is not None else ""
+        if not remarks:
+            return {}
+        pattern = re.compile(
+            r"\[RESOLVED GAP\s*·\s*([A-Z0-9_-]+)\][^\n]*?->\s*Bid Team Response:\s*(.+?)(?=\n\s*\n\[RESOLVED GAP|\Z)",
+            re.S | re.I,
+        )
+        found: Dict[str, str] = {}
+        for m in pattern.finditer(remarks):
+            rid = m.group(1).strip().upper()
+            resp = re.sub(r"\s+", " ", m.group(2)).strip()
+            if rid and resp:
+                found[rid] = resp
+        return found
+
+    def _ground_citations(self, raw_citations: Any, pack: Optional[QualificationPack], *, req_id: Optional[str] = None) -> List[CitedEvidence]:
+        """Keeps only citations that exist: a company evidence card id, an uploaded proof file, or a recorded bid team response."""
         if not isinstance(raw_citations, list):
             return []
         knowledge = self.pack_assembler.knowledge
         vault = self._vault_files(pack) if pack is not None else {}
+        human_map = self._human_remark_responses(pack)
         grounded: List[CitedEvidence] = []
         for entry in raw_citations:
             ref = entry if isinstance(entry, str) else (
                 entry.get("id") or entry.get("card_id") or entry.get("source_file") or "" if isinstance(entry, dict) else "")
             ref = str(ref).strip().strip("[]")
+            ref_low = ref.lower()
             card = knowledge.card(ref, PROFILE) if ref else None
             if card is not None:
                 grounded.append(CitedEvidence(source_file="company_knowledge", section_path=card["id"],
                                               page_or_row=", ".join(card.get("evidence_ids") or []) or "N/A",
                                               snippet=card["text"][:320], document_id=card["id"]))
-            elif ref.lower() in vault:
-                grounded.append(CitedEvidence(source_file=f"evidence/{vault[ref.lower()]}", section_path="Uploaded proof",
+            elif ref_low in vault:
+                grounded.append(CitedEvidence(source_file=f"evidence/{vault[ref_low]}", section_path="Uploaded proof",
                                               snippet=str(entry.get("snippet") if isinstance(entry, dict) else "") or "Uploaded proof file"))
+            elif human_map and (ref_low.startswith("human_remarks") or ref_low.startswith("bid_team_response") or ref_low == "human_review"):
+                target_rid = ref.split(":", 1)[1].strip().upper() if ":" in ref else (req_id or "").strip().upper()
+                resp = human_map.get(target_rid) or (human_map.get((req_id or "").strip().upper()) if req_id else None)
+                if resp:
+                    label_rid = target_rid if target_rid in human_map else (req_id or "REVIEW").strip().upper()
+                    grounded.append(CitedEvidence(source_file="human_remarks", section_path=f"Bid Team Response ({label_rid})",
+                                                  page_or_row="Gate 1 review", snippet=resp[:320]))
         return grounded
 
     def _check_criteria(self, raw_criteria: Any) -> List[Dict[str, Any]]:
@@ -570,6 +607,7 @@ class QualificationEngine:
                                         page_or_row=", ".join(v["evidence_ids"]) or "N/A", snippet=f"{v['verdict']}: {v['reason']}")
                           for v in verdicts if v["verdict"] == "MET"]
         uploaded = [c for c in citations if c.source_file.startswith("evidence/")]
+        human_verified = [c for c in citations if c.source_file.startswith("evidence/") or c.source_file == "human_remarks"]
         outcomes = {v["verdict"] for v in verdicts}
         if "NOT_MET" in outcomes:
             if uploaded:
@@ -577,8 +615,8 @@ class QualificationEngine:
             return TrafficLight.RED, [], f"Company data check: {reasons}"
         if outcomes == {"MET"}:
             return TrafficLight.GREEN, fact_citations + citations, None
-        if status == TrafficLight.GREEN and uploaded:
-            return TrafficLight.GREEN, uploaded + fact_citations, None
+        if status == TrafficLight.GREEN and human_verified:
+            return TrafficLight.GREEN, human_verified + fact_citations, None
         return TrafficLight.YELLOW, citations, f"Company data incomplete: {reasons}"
 
     # ------------------------------------------------------------------ prompts (one builder per call kind)
@@ -665,6 +703,8 @@ class QualificationEngine:
         if overview:
             rules = ["The overview fields come from the verified requirements, clauses, key facts, evaluation criteria and "
                      "the company sections: nothing else.", GAP_KIND_RULE,
+                     "Do NOT list a requirement as a blocker, gap, or open question when Human Review Remarks (a Bid Team "
+                     "Response) or Attached Supporting Proof Files confirm the company meets or will provide it.",
                      CRITERIA_RULE_FACTS, EVALUATION_RULE,
                      "`open_questions_for_team`: what the bid team must confirm or decide before submission.",
                      "`fact_actions`: only for key facts the bid team must act on (arrange, attend, obtain, confirm, "
@@ -677,8 +717,10 @@ class QualificationEngine:
         else:
             rules = ["`statuses`: one per listed requirement, by `req_id`, judged against the company sections only. GREEN = "
                      "met, with a criterion or a cited card or proof; YELLOW = unknown; RED = clear mismatch.",
-                     "When Human Review Remarks or Attached Supporting Proof Files verify a requirement, mark it GREEN and "
-                     "cite the proof as `evidence/<file name>`.", CRITERIA_RULE_FACTS, CRITERIA_RULE_CARDS]
+                     "When Human Review Remarks (a Bid Team Response) or Attached Supporting Proof Files confirm that the "
+                     "company fulfills or will provide a requirement, mark it GREEN and cite `human_remarks:<req_id>` (for "
+                     "a Bid Team Response) or `evidence/<file name>` (for an uploaded proof file).",
+                     CRITERIA_RULE_FACTS, CRITERIA_RULE_CARDS]
             schema = {"statuses": [STATUS_ITEM_SCHEMA]}
         parts = [f"Gate 1 {'overview' if overview else 'statuses'} for RFP '{pack.rfp_id}'.", _json_block("Required JSON format", schema)]
         if not overview and pack.red_flag_rules:
@@ -877,13 +919,19 @@ class QualificationEngine:
                 "major_items": merged.get("major_items") or [],
                 "submission_deadline": None if NOT_STATED_RE.match(str(deadline or "not stated")) else deadline}
 
-    def _judge(self, raw: Dict[str, Any], pack: Optional[QualificationPack],
+    def _judge(self, raw: Dict[str, Any], pack: Optional[QualificationPack], *, req_id: Optional[str] = None,
                ) -> Tuple[TrafficLight, List[CitedEvidence], Optional[str], List[Dict[str, Any]]]:
         """One requirement's status (full and preliminary runs alike): company facts decide when the model wrote
         criteria; otherwise its status stands with only the citations that exist. Returns (status, citations,
         gap reason, fact verdicts)."""
+        rid = (req_id or str(raw.get("req_id") or "")).strip().upper() or None
         status = _normalize_status(raw.get("status"))
-        citations = self._ground_citations(raw.get("citations"), pack)
+        citations = self._ground_citations(raw.get("citations"), pack, req_id=rid)
+        if status == TrafficLight.GREEN and not citations and pack is not None and rid:
+            human_resp = self._human_remark_responses(pack).get(rid)
+            if human_resp:
+                citations = [CitedEvidence(source_file="human_remarks", section_path=f"Bid Team Response ({rid})",
+                                           page_or_row="Gate 1 review", snippet=human_resp[:320])]
         reason = str(raw.get("gap_reason") or "").strip() or None
         verdicts = self._check_criteria(raw.get("criteria"))
         if verdicts:
@@ -898,11 +946,14 @@ class QualificationEngine:
         for idx, raw in enumerate(_extract_raw_requirements(payload)):
             rid = str(raw.get("req_id") or "").strip() or f"REQ-{idx + 1:03d}"
             r_text = str(raw.get("requirement_text") or "").strip() or f"Requirement {rid}"
-            status, citations, gap_reason, verdicts = self._judge(raw, pack)
+            status, citations, gap_reason, verdicts = self._judge(raw, pack, req_id=rid)
             rec_action = str(raw.get("recommended_action") or "").strip() or None
+            human_confirmed = any(c.source_file == "human_remarks" or c.source_file.startswith("evidence/") for c in citations)
             if verdicts:
                 fact_checks[rid] = verdicts
-            elif _is_standard_form(r_text) and status in {TrafficLight.RED, TrafficLight.GREEN}:
+            elif _is_standard_form(r_text) and status in {TrafficLight.RED, TrafficLight.GREEN} and not (
+                status == TrafficLight.GREEN and human_confirmed
+            ):
                 # submission forms, NDAs, indemnities and evaluation rules are prepared, never RED or falsely GREEN
                 status, citations = TrafficLight.YELLOW, []
                 gap_reason = gap_reason or "Standard bid submission form or commercial rule — prepare/verify prior to submission."
