@@ -202,12 +202,13 @@ def approve_suggestion(suggestion_id: str, *, actor: str, changes: Optional[List
     return {"suggestion": target, "build": build_knowledge(actor=actor)}
 
 
-def reject_suggestion(suggestion_id: str, *, actor: str, reason: str) -> Dict[str, Any]:
+def reject_suggestion(suggestion_id: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
+    clean_reason = (reason or "").strip() or None
     with _LOCK:
         suggestions = _load()
         target = _pending(suggestions, suggestion_id)
-        target.update(status="rejected", decided_by=actor, decided_at=now_iso(), decision_reason=reason)
+        target.update(status="rejected", decided_by=actor, decided_at=now_iso(), decision_reason=clean_reason)
         _save(suggestions)
         shutil.rmtree(path("pending_dir") / suggestion_id, ignore_errors=True)
-    audit("suggestion.rejected", actor, suggestion_id=suggestion_id, reason=reason)
+    audit("suggestion.rejected", actor, suggestion_id=suggestion_id, reason=clean_reason)
     return target

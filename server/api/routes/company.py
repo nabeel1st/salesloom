@@ -78,7 +78,7 @@ class ArchiveRequest(BaseModel):
 
 
 class RejectRequest(BaseModel):
-    reason: str = Field(min_length=1)
+    reason: str = ""
 
 
 def _knowledge():
@@ -340,5 +340,6 @@ def get_file(evidence: Optional[str] = None, suggestion: Optional[str] = None, r
 
 
 @router.post("/suggestions/{suggestion_id}/reject")
-def reject(suggestion_id: str, body: RejectRequest, user: dict = Depends(require_permission("knowledge.suggestion.approve"))) -> dict:
-    return _call(reject_suggestion, suggestion_id, actor=user["email"], reason=body.reason)
+def reject(suggestion_id: str, body: Optional[RejectRequest] = None,
+           user: dict = Depends(require_permission("knowledge.suggestion.approve"))) -> dict:
+    return _call(reject_suggestion, suggestion_id, actor=user["email"], reason=(body.reason if body else ""))

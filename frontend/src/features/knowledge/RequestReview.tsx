@@ -94,10 +94,10 @@ export function RequestReview({ request, categories, onDone }: {
 
   const reject = async () => {
     const reason = await askText({
-      title: 'Reject this request?', message: 'Company knowledge is not changed. The reason is kept with the request.',
-      label: 'Reason', placeholder: 'e.g. The certificate has expired', required: true, confirmLabel: 'Reject', tone: 'danger',
+      title: 'Reject this request?', message: 'Company knowledge is not changed. Any reason you add is kept with the request.',
+      label: 'Reason', placeholder: 'e.g. The certificate has expired', confirmLabel: 'Reject', tone: 'danger',
     });
-    if (!reason?.trim()) return;
+    if (reason === null) return;
     await act(async () => {
       await rejectSuggestion(request.id, reason.trim());
       return 'Request rejected.';

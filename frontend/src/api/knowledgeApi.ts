@@ -403,7 +403,7 @@ export function knowledgeFieldErrors(err: unknown): Record<string, string> {
   return detail && typeof detail === 'object' && detail.fields ? detail.fields : {};
 }
 
-export async function rejectSuggestion(id: string, reason: string): Promise<Suggestion> {
+export async function rejectSuggestion(id: string, reason = ''): Promise<Suggestion> {
   return (await gatewayRequest<Suggestion>(`/company/suggestions/${encodeURIComponent(id)}/reject`, {
     method: 'POST', body: { reason }, timeoutMs: 15000,
   })).data;
