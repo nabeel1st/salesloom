@@ -22,6 +22,9 @@ export function qualifyOutcome(job: DiscoveryJobState): { type: 'ok' | 'err'; te
   if (errors.length) return { type: 'err', text: `The qualification of "${title}" failed: ${errors[0].error || 'unknown error'}` };
   if (skipped.length) {
     const s = skipped[0];
+    if (s.status === 'ALREADY_PROMOTED') {
+      return { type: 'ok', text: `"${title}" is already qualified and up to date.` };
+    }
     return { type: 'err', text: `"${title}" was not qualified: ${s.reason || (s.status === 'MISSING_ATTACHMENT'
       ? 'its documents are not downloaded. Use Fetch Files on its card first.' : 'the tender was not found.')}` };
   }
