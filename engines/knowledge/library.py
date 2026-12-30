@@ -421,7 +421,13 @@ def propose_for_request(suggestion_id: str, *, llm: Optional[Callable[[str, str]
     if answer["action"] == "update" and not isinstance(current, dict):
         current, index = None, None  # an index that does not exist: treat as a new record
     proposed = {**(current or {}), **fields}
-    errors = [] if cat.get("single") else record_errors(cat["section"], proposed)
+    if cat.get("single"):
+        errors = []
+    else:
+        completed = forms.complete(cat["id"], proposed, view, index=index, previous=current)
+        raw_errors = record_errors(cat["section"], completed)
+        readable = forms.readable_errors(cat["id"], [f"/rec{e}" for e in raw_errors], "/rec")
+        errors = list(readable.values()) if readable else raw_errors
     return {"category": cat["id"], "index": index, "current": current, "proposed": proposed, "errors": errors,
             "explanation": str(answer.get("explanation") or ""), "sent_to_llm": True,
             "message": "Proposed by AI from the request: check every value before approving."}
