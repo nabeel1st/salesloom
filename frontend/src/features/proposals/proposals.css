@@ -49,6 +49,7 @@
 /* The proposal documents (ProposalDocuments.tsx): one tab per document, read like the Word file, each with its download. */
 .pd-tabs-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   border-bottom: 1px solid var(--border-subtle); }
+.pd-tabs-edit { padding-bottom: 6px; }
 .pd-tabs { border-bottom: 0; margin: 0; overflow: visible; }
 .pd-doc { max-width: 900px; width: 100%; margin: 4px auto 0; padding: 32px 40px 40px; border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle); background: var(--bg-card); display: flex; flex-direction: column; gap: 26px; }
@@ -56,8 +57,18 @@
 .pd-doc-head h2 { margin: 0; font-size: var(--fs-2xl); font-weight: var(--fw-semibold); letter-spacing: -0.02em; color: var(--text-primary); }
 .pd-doc-kicker { font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-text); }
 .pd-section { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 16px; }
+.pd-section.is-editing { padding: 14px 16px; margin: 0 -16px; border-radius: var(--radius-md); background: var(--bg-subtle); border: 1px solid var(--accent-border); }
 .pd-section-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding-bottom: 6px;
   border-bottom: 1px solid var(--border-subtle); font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text-primary); }
+.pd-section-title-text { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.pd-section-actions { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.pd-edited-chip { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-full); font-size: var(--fs-xs); font-weight: var(--fw-semibold); background: var(--accent-soft); color: var(--accent-text); }
+.pd-editor { display: flex; flex-direction: column; gap: 10px; }
+.pd-editor-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pd-editor-modes { display: inline-flex; align-items: center; gap: 4px; }
+.pd-editor-textarea { width: 100%; min-height: 180px; resize: vertical; line-height: 1.55; }
+.pd-editor-preview { padding: 14px 16px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle); background: var(--bg-card); }
+.pd-editor-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .pd-body { padding: 0; border: 0; background: none; }
 /* Draft text reads like the document: justified paragraphs and list items (tables and headings stay left). */
 .pd-body p, .pd-body li { max-width: none; text-align: justify; hyphens: auto; }

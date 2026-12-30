@@ -240,7 +240,7 @@ export const saveInputs = (rfpId: string, inputs: Partial<BidInputs>) =>
 export const fetchSection = (rfpId: string, sectionId: string) =>
   call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}`);
 export const saveSection = (rfpId: string, sectionId: string, markdown: string, baseVersion: number) =>
-  call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}`, 'PUT', { markdown, base_version: baseVersion });
+  call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}`, 'PUT', { markdown, base_version: baseVersion }, 90000);
 export const regenerateSection = (rfpId: string, sectionId: string, instruction: string) =>
   call<Section>(`${base(rfpId)}/sections/${encodeURIComponent(sectionId)}/regenerate`, 'POST', { instruction }, 300000);
 /** Stores the images the app drew for the Solution Diagrams (PNG data URLs by diagram id) and any drawing errors. */

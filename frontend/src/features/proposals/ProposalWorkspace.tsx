@@ -247,7 +247,18 @@ export function ProposalWorkspace({ rfpId, onBack, onOpenQualification, onJobCha
       </section>
 
       {overview.has_package && documents.length > 0 && (
-        <ProposalDocuments rfpId={rfpId} overview={overview} refreshKey={refreshKey} tab={openTab} onTabChange={setDocTab} />
+        <ProposalDocuments
+          rfpId={rfpId}
+          overview={overview}
+          refreshKey={refreshKey}
+          tab={openTab}
+          onTabChange={setDocTab}
+          canEdit={!working && ['DRAFTING', 'FINAL_REVIEW', 'COMPLETED'].includes(stage)}
+          onSectionSaved={() => {
+            void reload();
+            setRefreshKey((k) => k + 1);
+          }}
+        />
       )}
     </div>
     </DetailPage>
